@@ -311,6 +311,19 @@ def test_club_7d_leaderboard_weekly_target_and_broadcast_day_index_base():
     assert bs["completion_rate"] == bs["month_progress_pct"]
 
     # Create a simple active plan and verify deterministic day_index_base + workout feedback aliases
+    from utils.points_engine import refresh_user_point_balances
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO user_points_ledger (
+                id, user_id, source_type, source_key, points, raw_score,
+                event_date, title, formula_desc, meta_json, created_at, updated_at
+            ) VALUES (?, ?, 'admin_adjust', ?, 500, 500.0, '2026-10-15', '测试积分', '测试积分', '{}', '2026-10-15T00:00:00+08:00', '2026-10-15T00:00:00+08:00')
+            """,
+            (f"seed_p1_{ts}", uid, f"seed_p1_{ts}"),
+        )
+        refresh_user_point_balances(conn, uid)
+        conn.commit()
     token = _make_jwt(uid)
     auth_headers = {"Authorization": f"Bearer {token}"}
     gen_res = client.post(

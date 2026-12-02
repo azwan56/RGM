@@ -99,14 +99,46 @@ def test_self_service_club_creation_requires_three_watch_bound_referrals():
     assert res_blocked_2.status_code == 403
     assert "2/3" in res_blocked_2.json()["detail"]
 
-    # 6. The 3rd invited user binds their watch -> 3/3 qualified, unlocks club creation!
+    # 6. The 3rd invited user binds their watch -> 3/3 qualified referrals, but 0 points -> blocked on points (500 required)
     LocalStore.upsert_profile(invited_uids[2], {"garmin_connected": 1})
+
+    elig_no_pts = client.get(f"/api/team/creation-eligibility/{inviter_uid}").json()
+    assert elig_no_pts["invited_count"] == 3
+    assert elig_no_pts["referral_unlocked"] is True
+    assert elig_no_pts["points_sufficient"] is False
+    assert elig_no_pts["can_create_club"] is False
+
+    res_no_pts = client.post("/api/team/clubs", json={
+        "owner_id": inviter_uid,
+        "name": f"零积分拦截团_{ts}",
+        "city": "上海",
+    })
+    assert res_no_pts.status_code == 400
+    assert "500" in res_no_pts.json()["detail"]
+
+    # Seed 650 points -> now fully unlocked! Creating deducts 500 available points while preserving lifetime_points
+    import sqlite3
+    from utils.local_store import DB_PATH
+    from utils.points_engine import get_user_points_summary, refresh_user_point_balances
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.execute(
+            """
+            INSERT INTO user_points_ledger (
+                id, user_id, source_type, source_key, points, raw_score,
+                event_date, title, formula_desc, meta_json, created_at, updated_at
+            ) VALUES (?, ?, 'admin_adjust', ?, 650, 650.0, '2026-10-15', '测试积分', '测试补发650分', '{}', '2026-10-15T00:00:00+08:00', '2026-10-15T00:00:00+08:00')
+            """,
+            (f"seed_sc_{ts}", inviter_uid, f"seed_sc_{ts}"),
+        )
+        refresh_user_point_balances(conn, inviter_uid)
+        conn.commit()
 
     elig_3 = client.get(f"/api/team/creation-eligibility/{inviter_uid}").json()
     assert elig_3["invited_count"] == 3
     assert elig_3["pending_watch_count"] == 0
     assert elig_3["remaining_count"] == 0
     assert elig_3["can_create_club"] is True
+    assert elig_3["points_sufficient"] is True
     assert len(elig_3["invited_users"]) == 3
 
     # 7. Create club now succeeds!
@@ -115,12 +147,15 @@ def test_self_service_club_creation_requires_three_watch_bound_referrals():
         "owner_id": inviter_uid,
         "name": f"浦东晨光战队_{ts % 1000}",
         "city": "上海",
-        "description": "满3位绑表新用户解锁的自建跑团",
+        "description": "满3位绑表新用户+500积分解锁的自建跑团",
         "join_mode": "invite",
         "invite_code": custom_code,
     })
     assert create_res.status_code == 200
     club = create_res.json()["club"]
+    assert create_res.json()["points_spent"] == 500
+    assert create_res.json()["available_points"] == 150
+    assert get_user_points_summary(inviter_uid)["lifetime_points"] == 650
     assert club["owner_id"] == inviter_uid
     assert club["org_id"] is None
     assert club["join_mode"] == "invite"

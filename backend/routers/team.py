@@ -86,6 +86,8 @@ class CreateClubEventRequest(BaseModel):
     repeat_weeks: Optional[int] = 1 # 1, 2, 4, 8
     visibility_mode: Optional[str] = "registered_only" # 'registered_only' | 'club_members' | 'public'
     recap_note: Optional[str] = None
+    open_scope: Optional[str] = "club_only" # 'club_only' | 'open_public'
+    publish_to_plaza: Optional[bool] = False
 
 class JoinEventRequest(BaseModel):
     user_id: str
@@ -459,9 +461,19 @@ def get_club_creation_eligibility(uid: str):
 def create_club(req: CreateClubRequest):
     """
     Self-service running club creation.
-    Requires the user to have invited at least 3 new users who bound a watch (or be a super admin).
+    Requires:
+      1) Inviting >= 3 watch-bound new users OR admin-granted referral bypass; AND
+      2) Spending 500 available Wanpao Points (non-waivable for regular runners).
     Organization (大群) creation remains closed.
     """
+    import uuid as _uuid
+    from utils.points_engine import (
+        CLUB_CREATE_POINTS_COST,
+        InsufficientPointsError,
+        revert_spent_points,
+        spend_user_points,
+    )
+
     owner_id = (req.owner_id or "").strip()
     if not owner_id:
         raise HTTPException(status_code=400, detail="缺少创建人用户ID")
@@ -473,12 +485,12 @@ def create_club(req: CreateClubRequest):
         raise HTTPException(status_code=400, detail="跑团名称不能超过 30 个字符")
 
     eligibility = LocalStore.get_referral_status(owner_id, required_count=3)
-    if not eligibility.get("can_create_club"):
+    if not eligibility.get("referral_unlocked"):
         invited = eligibility.get("invited_count", 0)
         remaining = eligibility.get("remaining_count", 3)
         raise HTTPException(
             status_code=403,
-            detail=f"自建跑团需累计成功邀请满 3 位新用户注册并绑定运动手表后解锁（当前已达标 {invited}/3 位，还差 {remaining} 位）。快去分享邀请跑友加入并绑定手表吧！"
+            detail=f"自建跑团需累计成功邀请满 3 位新用户注册并绑定运动手表后解锁（当前已达标 {invited}/3 位，还差 {remaining} 位），或由平台管理员直接授权开团门槛豁免！"
         )
 
     custom_code = (req.invite_code or "").strip().upper() or None
@@ -505,6 +517,27 @@ def create_club(req: CreateClubRequest):
         target_org_id = clean_org_id
         org_name = org_obj.get("name")
 
+    canon_owner = LocalStore.resolve_user_id(owner_id)
+    is_super = canon_owner in ("admin", "super_admin")
+    spend_res: Optional[Dict[str, Any]] = None
+    spend_key = f"club_create:{canon_owner}:{int(time.time() * 1000)}_{_uuid.uuid4().hex[:8]}"
+    if not is_super:
+        try:
+            spend_res = spend_user_points(
+                canon_owner,
+                cost=CLUB_CREATE_POINTS_COST,
+                source_type="club_create_spend",
+                source_key=spend_key,
+                title=f"创建跑团：{club_name}",
+                formula_desc=f"自建新跑团固定消耗 {CLUB_CREATE_POINTS_COST} 积分",
+                meta_dict={"club_name": club_name, "city": city, "org_id": target_org_id},
+            )
+        except InsufficientPointsError as ipe:
+            raise HTTPException(
+                status_code=400,
+                detail=f"开设新跑团需消耗 {CLUB_CREATE_POINTS_COST} 积分，您当前可用 {ipe.available} 积分（还差 {ipe.remaining} 积分）。请先通过跑步打卡或赛事完赛赚取积分！",
+            )
+
     try:
         club = LocalStore.create_club(
             owner_id=owner_id,
@@ -519,12 +552,23 @@ def create_club(req: CreateClubRequest):
         if org_name:
             club["org_name"] = org_name
     except ValueError as e:
+        if spend_res is not None:
+            revert_spent_points(canon_owner, source_type="club_create_spend", source_key=spend_key)
         raise HTTPException(status_code=400, detail=str(e))
+    except Exception:
+        if spend_res is not None:
+            revert_spent_points(canon_owner, source_type="club_create_spend", source_key=spend_key)
+        raise
 
     return {
         "success": True,
-        "message": f"恭喜！跑团【{club['name']}】创建成功，您已成为跑团团长！",
-        "club": club
+        "message": (
+            f"恭喜！跑团【{club['name']}】创建成功，您已成为跑团团长！"
+            + (f"（已消耗 {CLUB_CREATE_POINTS_COST} 积分）" if spend_res else "")
+        ),
+        "club": club,
+        "points_spent": CLUB_CREATE_POINTS_COST if spend_res else 0,
+        "available_points": spend_res.get("available_points") if spend_res else None,
     }
 
 
@@ -670,13 +714,22 @@ def _generate_club_invite_wxacode(
                 width=280,
                 env_version=eff_env,
             )
-            if not img_bytes and inviter_uid:
-                img_bytes = wechat_client.get_wxacode_unlimit(
-                    scene=f"inv={inviter_uid[:16]}"[:32],
-                    page="pages/team/team",
-                    width=280,
-                    env_version=eff_env,
-                )
+            if not img_bytes and (safe_code or inviter_uid):
+                scene_parts = []
+                if safe_code:
+                    scene_parts.append(f"c={safe_code[:12]}")
+                if inviter_uid:
+                    clean_inv = "".join(c for c in inviter_uid if c.isalnum() or c in ("_", "-"))
+                    if clean_inv:
+                        scene_parts.append(f"u={clean_inv[:16]}")
+                fallback_scene = "&".join(scene_parts)[:32]
+                if fallback_scene:
+                    img_bytes = wechat_client.get_wxacode_unlimit(
+                        scene=fallback_scene,
+                        page="pages/team/team",
+                        width=280,
+                        env_version=eff_env,
+                    )
             if img_bytes and len(img_bytes) >= 500:
                 with open(file_path, "wb") as f:
                     f.write(img_bytes)
@@ -698,6 +751,27 @@ def _generate_club_invite_wxacode(
             pass
 
     return {"qrcode_url": qrcode_url, "qrcode_base64": qrcode_b64}
+
+
+@router.get("/invite-by-code")
+def get_club_invite_by_code(
+    invite_code: str,
+    user_id: Optional[str] = None,
+    inviter_uid: Optional[str] = None,
+):
+    """Resolves a club invite card by its invite_code (used by unlimited wxacode `c=<code>` fallback)."""
+    clean_code = (invite_code or "").strip().upper()
+    if not clean_code:
+        raise HTTPException(status_code=400, detail="缺少跑团邀请码")
+    club = LocalStore._fetch_club_row("UPPER(invite_code) = ?", clean_code)
+    if not club:
+        raise HTTPException(status_code=404, detail="无效的跑团邀请码或跑团不存在")
+    return get_club_invite_info(
+        club_id=club["id"],
+        invite_code=clean_code,
+        user_id=user_id,
+        inviter_uid=inviter_uid,
+    )
 
 
 @router.get("/{club_id}/invite-info")
@@ -863,7 +937,7 @@ def get_club_share_info(
         f"{schedule_line}"
         f"{code_line}\n"
         f"👉 加入方式：\n"
-        f"1️⃣ 微信打开「万跑跑团助手」小程序，在跑团页输入邀请码{f'【{invite_code}】' if invite_code else '一键入团'}；\n"
+        f"1️⃣ 微信打开「万跑团」小程序，在跑团页输入邀请码{f'【{invite_code}】' if invite_code else '一键入团'}；\n"
         f"2️⃣ 或直接点击下方链接一键加入：\n{web_invite_url}"
     )
 
@@ -1032,6 +1106,45 @@ def get_club_members_list(
 
     members = LocalStore.get_club_members(club_id)
     return {"members": members}
+
+
+class SetPrimaryClubRequest(BaseModel):
+    user_id: Optional[str] = None
+    club_id: str
+
+
+@router.get("/primary-club/{uid}")
+def get_primary_club_status_endpoint(uid: str):
+    """Returns the runner's globally unique primary club and switch cooldown status."""
+    return LocalStore.get_primary_club_status(uid)
+
+
+@router.put("/primary-club")
+def set_primary_club_endpoint(req: SetPrimaryClubRequest, request: Request = None):
+    """
+    Sets the runner's globally unique primary club (7-day cooldown after 1st switch, 30-day thereafter).
+    """
+    token_uid = getattr(getattr(request, "state", None), "user_id", None) if request else None
+    token_is_sa = bool(getattr(getattr(request, "state", None), "is_super_admin", False)) if request else False
+    hdr_uid = (request.headers.get("x-user-id") or "").strip() if request else ""
+    target_uid = (req.user_id or token_uid or hdr_uid or "").strip()
+    if is_strict_auth_mode() and not token_uid and not token_is_sa:
+        raise HTTPException(status_code=401, detail="安全拦截：请先登录后再设置主要跑团")
+    if token_uid and not token_is_sa and not LocalStore.is_super_admin(token_uid):
+        if target_uid and LocalStore.resolve_user_id(target_uid) != LocalStore.resolve_user_id(token_uid):
+            raise HTTPException(status_code=403, detail="安全拦截：仅可修改本人主要跑团")
+        target_uid = token_uid
+    if not target_uid:
+        raise HTTPException(status_code=400, detail="缺少用户标识")
+    try:
+        res = LocalStore.set_user_primary_club(target_uid, req.club_id)
+        return {
+            "success": True,
+            "message": f"已将【{res.get('primary_club_name') or '所选跑团'}】设为您的主要跑团！",
+            **res,
+        }
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
 
 
 class RemindMemberSetupRequest(BaseModel):
@@ -1476,34 +1589,43 @@ def create_club_event(club_id: str, req: CreateClubEventRequest):
         raise HTTPException(status_code=404, detail="跑团不存在")
     if club.get("status") == "paused":
         raise HTTPException(status_code=400, detail="该跑团当前处于暂停状态，暂停发布新活动与消息！")
+    if club.get("status") == "closed":
+        raise HTTPException(status_code=400, detail="该赛事参加者团已在赛后满 1 周自动关闭，无法继续发布活动")
+    if club.get("status") == "pending_publish":
+        raise HTTPException(status_code=400, detail="该赛事参加者团尚在审核准备中，暂未对外发布")
 
     from utils.wechat import wechat_client
     op_prof = LocalStore.get_profile(req.operator_uid) if req.operator_uid else {}
     ugc_txt = "\n".join(str(x) for x in (req.title, req.location, req.location_detail, req.rules, req.recap_note) if x)
     wechat_client.ensure_ugc_text_safe(ugc_txt, openid=(op_prof or {}).get("wechat_openid"), scene=2)
 
-    event_id = LocalStore.create_club_event(club_id, {
-        "title": req.title,
-        "event_type": req.event_type or "group_run",
-        "start_date": req.start_date,
-        "end_date": req.end_date,
-        "meet_time": req.meet_time,
-        "location": req.location,
-        "location_detail": req.location_detail,
-        "latitude": req.latitude,
-        "longitude": req.longitude,
-        "cover_image": req.cover_image,
-        "target_km": req.target_km,
-        "pace_requirement": req.pace_requirement,
-        "max_participants": req.max_participants,
-        "rules": req.rules,
-        "operator_uid": req.operator_uid,
-        "creator_id": req.operator_uid,
-        "repeat_rule": req.repeat_rule or "none",
-        "repeat_weeks": req.repeat_weeks or 1,
-        "visibility_mode": req.visibility_mode or "registered_only",
-        "recap_note": req.recap_note or ""
-    })
+    try:
+        event_id = LocalStore.create_club_event(club_id, {
+            "title": req.title,
+            "event_type": req.event_type or "group_run",
+            "start_date": req.start_date,
+            "end_date": req.end_date,
+            "meet_time": req.meet_time,
+            "location": req.location,
+            "location_detail": req.location_detail,
+            "latitude": req.latitude,
+            "longitude": req.longitude,
+            "cover_image": req.cover_image,
+            "target_km": req.target_km,
+            "pace_requirement": req.pace_requirement,
+            "max_participants": req.max_participants,
+            "rules": req.rules,
+            "operator_uid": req.operator_uid,
+            "creator_id": req.operator_uid,
+            "repeat_rule": req.repeat_rule or "none",
+            "repeat_weeks": req.repeat_weeks or 1,
+            "visibility_mode": req.visibility_mode or "registered_only",
+            "recap_note": req.recap_note or "",
+            "open_scope": req.open_scope or "club_only",
+            "publish_to_plaza": bool(req.publish_to_plaza),
+        })
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     msg = f"约跑【{req.title}】发布成功！"
     if req.repeat_rule == "weekly" and (req.repeat_weeks or 1) > 1:
         msg = f"已成功创建未来 {req.repeat_weeks} 周的例跑【{req.title}】！"
@@ -1540,10 +1662,8 @@ def get_club_event_qrcode_endpoint(club_id: str, event_id: str, env_version: Opt
 
     eff_env = env_version if env_version in ("release", "trial", "develop") else "release"
     safe_eid = "".join(c for c in event_id if c.isalnum() or c in ("_", "-"))[:40]
-    filename = f"wxacode_v2_{eff_env}_{safe_eid}.jpg"
     avatar_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "avatars")
     os.makedirs(avatar_dir, exist_ok=True)
-    file_path = os.path.join(avatar_dir, filename)
 
     ev = None
     eff_club_id = club_id if (club_id and club_id != "auto") else "club_fudan_gobi_main"
@@ -1558,7 +1678,17 @@ def get_club_event_qrcode_endpoint(club_id: str, event_id: str, env_version: Opt
     except Exception:
         pass
 
-    qr_path = f"pages/team/team?club_id={eff_club_id}&action=join_club&invite_code={club_code}&event_id={event_id}"
+    is_open_public = bool(ev and ev.get("open_scope") == "open_public")
+    filename = (
+        f"wxacode_v2_open_{eff_env}_{safe_eid}.jpg"
+        if is_open_public
+        else f"wxacode_v2_{eff_env}_{safe_eid}.jpg"
+    )
+    file_path = os.path.join(avatar_dir, filename)
+    if is_open_public:
+        qr_path = f"pages/group-run/group-run?club_id={eff_club_id}&event_id={event_id}&open=1"
+    else:
+        qr_path = f"pages/team/team?club_id={eff_club_id}&action=join_club&invite_code={club_code}&event_id={event_id}"
 
     if not os.path.exists(file_path) or os.path.getsize(file_path) < 500:
         img_bytes = wechat_client.get_wxacode_by_path(
@@ -1569,7 +1699,7 @@ def get_club_event_qrcode_endpoint(club_id: str, event_id: str, env_version: Opt
         if not img_bytes:
             img_bytes = wechat_client.get_wxacode_unlimit(
                 scene=f"e={event_id}"[:32],
-                page="pages/team/team",
+                page="pages/group-run/group-run" if is_open_public else "pages/team/team",
                 width=280,
                 env_version=eff_env
             )
@@ -1643,38 +1773,61 @@ def get_club_event_qrcode_endpoint(club_id: str, event_id: str, env_version: Opt
 
 
 @router.put("/{club_id}/events/{event_id}")
-def update_club_event_endpoint(club_id: str, event_id: str, req: CreateClubEventRequest):
-    """Allows Club Owner, Coach, or Creator to edit an existing event."""
+def update_club_event_endpoint(club_id: str, event_id: str, req: CreateClubEventRequest, request: Request = None):
+    """Allows Club Owner, Coach, or Creator to edit an existing event (super_admin only for is_race_primary)."""
     club = LocalStore.get_club(club_id)
     if not club:
         raise HTTPException(status_code=404, detail="跑团不存在")
     if club.get("status") == "paused":
         raise HTTPException(status_code=400, detail="该跑团当前处于暂停状态，暂停修改活动与消息！")
 
+    token_uid = getattr(getattr(request, "state", None), "user_id", None) if request else None
+    token_is_sa = bool(getattr(getattr(request, "state", None), "is_super_admin", False)) if request else False
+    eff_op = "rgm_super_admin" if token_is_sa else (token_uid or req.operator_uid)
+    is_sa = token_is_sa or (bool(eff_op) and LocalStore.is_super_admin(eff_op))
+
+    try:
+        existing_ev = LocalStore.get_club_event_detail(club_id, event_id, user_id=eff_op)
+        if existing_ev and existing_ev.get("is_race_primary") == 1 and not is_sa:
+            raise HTTPException(status_code=403, detail="赛事官方主日程受平台保护，仅超级管理员可修改")
+    except ValueError:
+        pass
+
     from utils.wechat import wechat_client
     op_prof = LocalStore.get_profile(req.operator_uid) if req.operator_uid else {}
     ugc_txt = "\n".join(str(x) for x in (req.title, req.location, req.location_detail, req.rules, req.recap_note) if x)
     wechat_client.ensure_ugc_text_safe(ugc_txt, openid=(op_prof or {}).get("wechat_openid"), scene=2)
 
-    LocalStore.update_club_event(club_id, event_id, {
-        "title": req.title,
-        "event_type": req.event_type or "group_run",
-        "start_date": req.start_date,
-        "end_date": req.end_date,
-        "meet_time": req.meet_time,
-        "location": req.location,
-        "location_detail": req.location_detail,
-        "latitude": req.latitude,
-        "longitude": req.longitude,
-        "cover_image": req.cover_image,
-        "target_km": req.target_km,
-        "pace_requirement": req.pace_requirement,
-        "max_participants": req.max_participants,
-        "rules": req.rules,
-        "repeat_rule": req.repeat_rule,
-        "visibility_mode": req.visibility_mode,
-        "recap_note": req.recap_note
-    })
+    try:
+        fields_set = getattr(req, "model_fields_set", None)
+        if fields_set is None:
+            fields_set = getattr(req, "__fields_set__", set())
+        LocalStore.update_club_event(club_id, event_id, {
+            "operator_uid": eff_op,
+            "title": req.title,
+            "event_type": req.event_type or "group_run",
+            "start_date": req.start_date,
+            "end_date": req.end_date,
+            "meet_time": req.meet_time,
+            "location": req.location,
+            "location_detail": req.location_detail,
+            "latitude": req.latitude,
+            "longitude": req.longitude,
+            "cover_image": req.cover_image,
+            "target_km": req.target_km,
+            "pace_requirement": req.pace_requirement,
+            "max_participants": req.max_participants,
+            "rules": req.rules,
+            "repeat_rule": req.repeat_rule,
+            "visibility_mode": req.visibility_mode,
+            "recap_note": req.recap_note,
+            "open_scope": req.open_scope if "open_scope" in fields_set else None,
+            "publish_to_plaza": req.publish_to_plaza if "publish_to_plaza" in fields_set else None,
+        })
+    except PermissionError as pe:
+        raise HTTPException(status_code=403, detail=str(pe))
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
     return {"message": f"约跑【{req.title}】更新成功！"}
 
 
@@ -1689,22 +1842,44 @@ def archive_club_event_endpoint(club_id: str, event_id: str, operator_uid: Optio
 
 
 @router.delete("/{club_id}/events/{event_id}")
-def delete_club_event_endpoint(club_id: str, event_id: str, operator_uid: Optional[str] = None):
-    """Allows Club Owner, Coach, or Creator to delete an event."""
+def delete_club_event_endpoint(club_id: str, event_id: str, operator_uid: Optional[str] = None, request: Request = None):
+    """Allows Club Owner, Coach, or Creator to delete an event (super_admin only for is_race_primary)."""
     club = LocalStore.get_club(club_id)
     if not club:
         raise HTTPException(status_code=404, detail="跑团不存在")
     if club.get("status") == "paused":
         raise HTTPException(status_code=400, detail="该跑团当前处于暂停状态，暂停操作活动！")
 
-    LocalStore.delete_club_event(club_id, event_id)
+    token_uid = getattr(getattr(request, "state", None), "user_id", None) if request else None
+    token_is_sa = bool(getattr(getattr(request, "state", None), "is_super_admin", False)) if request else False
+    eff_op = "rgm_super_admin" if token_is_sa else (token_uid or operator_uid)
+    is_sa = token_is_sa or (bool(eff_op) and LocalStore.is_super_admin(eff_op))
+
+    try:
+        existing_ev = LocalStore.get_club_event_detail(club_id, event_id, user_id=eff_op)
+        if existing_ev and existing_ev.get("is_race_primary") == 1 and not is_sa:
+            raise HTTPException(status_code=403, detail="赛事官方主日程受平台保护，仅超级管理员可删除")
+    except ValueError:
+        pass
+
+    try:
+        LocalStore.delete_club_event(club_id, event_id, operator_uid=eff_op)
+    except PermissionError as pe:
+        raise HTTPException(status_code=403, detail=str(pe))
     return {"message": "活动已成功删除"}
 
 
 @router.post("/{club_id}/events/{event_id}/join")
 def join_club_event_endpoint(club_id: str, event_id: str, req: JoinEventRequest):
-    """Allows a runner (member or newcomer) to join a group run event, activate account, and auto-join the club."""
+    """Allows a runner (member or newcomer) to join a group run event, activate account, and auto-join the club (skipped for open_public)."""
     try:
+        eff_auto_join_club = True if req.auto_join_club is None else bool(req.auto_join_club)
+        try:
+            ev_detail = LocalStore.get_club_event_detail(club_id, event_id, user_id=req.user_id)
+            if ev_detail.get("open_scope") == "open_public":
+                eff_auto_join_club = False
+        except ValueError:
+            pass
         res = LocalStore.join_club_event(
             club_id,
             event_id,
@@ -1715,7 +1890,7 @@ def join_club_event_endpoint(club_id: str, event_id: str, req: JoinEventRequest)
             display_name=req.display_name,
             avatar_url=req.avatar_url,
             phone=req.phone,
-            auto_join_club=True if req.auto_join_club is None else bool(req.auto_join_club),
+            auto_join_club=eff_auto_join_club,
             join_event=True if req.join_event is None else bool(req.join_event),
             inviter_uid=req.inviter_uid,
         )
@@ -1848,7 +2023,7 @@ def get_club_leaderboard(
                 "avatar_url": m.get("avatar_url"),
                 "role": "free_runner",
                 "distance_km": float(m.get("month_km") or 0.0),
-                "target_km": float(m.get("monthly_target_km") or 200.0),
+                "target_km": float(m.get("monthly_target_km") or 0.0),
                 "completion_rate": float(m.get("completion_rate") or 0.0),
                 "runs_count": int(m.get("total_runs_count") or 0),
             })
@@ -2071,7 +2246,8 @@ def get_club_periodic_report(
     year: Optional[int] = Query(None, description="年份，如 2026"),
     period_index: Optional[int] = Query(None, description="周序号(1-53)或月份(1-12)"),
     period_offset: Optional[int] = Query(None, description="周期偏移: 0=本周期, -1=上一周期"),
-    trail_mode: str = Query("include", pattern="^(include|exclude_pace|exclude_all)$", description="越野跑统计口径: include(默认包含), exclude_pace(仅去除越野配速), exclude_all(去除越野跑量与配速)")
+    trail_mode: str = Query("include", pattern="^(include|exclude_pace|exclude_all)$", description="越野跑统计口径: include(默认包含), exclude_pace(仅去除越野配速), exclude_all(去除越野跑量与配速)"),
+    member_scope: str = Query("primary_only", pattern="^(primary_only|all)$", description="成员范围: primary_only(默认仅主跑团成员), all(全员)")
 ):
     """
     专属跑团周报与月报查询与制作。
@@ -2098,7 +2274,8 @@ def get_club_periodic_report(
             year=year,
             period_index=period_index,
             period_offset=period_offset,
-            trail_mode=trail_mode
+            trail_mode=trail_mode,
+            member_scope=member_scope
         )
         return report
     except Exception as e:
@@ -2114,7 +2291,8 @@ def export_club_periodic_report(
     year: Optional[int] = Query(None, description="年份，如 2026"),
     period_index: Optional[int] = Query(None, description="周序号(1-53)或月份(1-12)"),
     period_offset: Optional[int] = Query(None, description="周期偏移: 0=本周期, -1=上一周期"),
-    trail_mode: str = Query("include", pattern="^(include|exclude_pace|exclude_all)$", description="越野跑统计口径: include(默认包含), exclude_pace(仅去除越野配速), exclude_all(去除越野跑量与配速)")
+    trail_mode: str = Query("include", pattern="^(include|exclude_pace|exclude_all)$", description="越野跑统计口径: include(默认包含), exclude_pace(仅去除越野配速), exclude_all(去除越野跑量与配速)"),
+    member_scope: str = Query("primary_only", pattern="^(primary_only|all)$", description="成员范围: primary_only(默认仅主跑团成员), all(全员)")
 ):
     """
     导出跑团周报与月报微信转发格式文本。
@@ -2141,7 +2319,8 @@ def export_club_periodic_report(
             year=year,
             period_index=period_index,
             period_offset=period_offset,
-            trail_mode=trail_mode
+            trail_mode=trail_mode,
+            member_scope=member_scope
         )
         forward_text = report.get("forward_text", "")
         club_name = report.get("club_name", club_id)
@@ -2236,6 +2415,8 @@ def update_club_info_by_owner(club_id: str, req: UpdateClubInfoOwnerRequest):
         if clean_org_id in ("", "none", "independent"):
             update_data["org_id"] = None
         else:
+            if (club.get("club_type") or "regular") == "race_squad":
+                raise HTTPException(status_code=400, detail="赛事参加者团为全平台临时公共跑团，不支持挂靠到任何大群/组织")
             org_obj = LocalStore.get_organization(clean_org_id)
             if not org_obj:
                 raise HTTPException(status_code=404, detail="所选归属大群不存在")
@@ -2481,6 +2662,450 @@ def assign_club_event_pacer_endpoint(
         raise HTTPException(status_code=500, detail=f"指派约跑领跑兔失败: {str(e)}")
 
 
+# ── Phase 4: Club Member Archive & Zero-Intermediary Dues Management ──
+
+class ClubArchiveConfigUpdateRequest(BaseModel):
+    operator_uid: str
+    field_rules: Optional[List[Dict[str, Any]]] = None
+    dues_config: Optional[Dict[str, Any]] = None
+    health_declaration_doc: Optional[Dict[str, Any]] = None
+
+
+class ClubMemberArchiveSubmitRequest(BaseModel):
+    user_id: str
+    real_name: Optional[str] = None
+    gender: Optional[str] = None
+    date_of_birth: Optional[str] = None
+    phone: Optional[str] = None
+    id_card: Optional[str] = None
+    passport_number: Optional[str] = None
+    emergency_contact: Optional[str] = None
+    emergency_contact_name: Optional[str] = None
+    emergency_contact_phone: Optional[str] = None
+    clothing_size: Optional[str] = None
+    shoe_size: Optional[str] = None
+    marathon_pb: Optional[str] = None
+    health_declaration: Optional[Any] = None
+    extra_data: Optional[Dict[str, Any]] = None
+
+
+class ClubDuesSubmitRequest(BaseModel):
+    user_id: str
+    proof_image_url: str
+    amount_yuan: Optional[float] = None
+    period_label: Optional[str] = None
+    payer_note: Optional[str] = None
+
+
+class ClubDuesVerifyRequest(BaseModel):
+    operator_uid: str
+    action: str  # 'approve' | 'reject'
+    verify_note: Optional[str] = None
+    valid_until: Optional[str] = None
+
+
+class ClubDuesManualMarkRequest(BaseModel):
+    operator_uid: str
+    target_user_id: str
+    amount_yuan: Optional[float] = None
+    period_label: Optional[str] = None
+    valid_until: Optional[str] = None
+    note: Optional[str] = None
+
+
+class ClubDuesRemindRequest(BaseModel):
+    operator_uid: str
+
+
+@router.get("/{club_id}/member-archive/config")
+def get_club_member_archive_config_endpoint(club_id: str):
+    from utils.club_dues_store import get_club_archive_config
+    try:
+        return get_club_archive_config(club_id)
+    except ValueError as ve:
+        raise HTTPException(status_code=404, detail=str(ve))
+
+
+@router.put("/{club_id}/member-archive/config")
+def update_club_member_archive_config_endpoint(club_id: str, req: ClubArchiveConfigUpdateRequest):
+    from utils.club_dues_store import update_club_archive_config
+    try:
+        cfg = update_club_archive_config(
+            club_id=club_id,
+            operator_uid=req.operator_uid,
+            field_rules=req.field_rules,
+            dues_config=req.dues_config,
+            health_declaration_doc=req.health_declaration_doc,
+        )
+        return {"success": True, "message": "跑团成员档案字段与会费设置已保存！", **cfg}
+    except PermissionError as pe:
+        raise HTTPException(status_code=403, detail=str(pe))
+    except ValueError as ve:
+        raise HTTPException(status_code=404, detail=str(ve))
+
+
+@router.post("/{club_id}/member-archive/upload-qr")
+async def upload_club_dues_qr_endpoint(
+    club_id: str,
+    operator_uid: str = Query(...),
+    file: UploadFile = File(...),
+):
+    if not (LocalStore.is_club_owner(club_id, operator_uid) or LocalStore.is_super_admin(operator_uid)):
+        raise HTTPException(status_code=403, detail="只有跑团团长或平台超级管理员有权上传会费收款码")
+    orig_name = file.filename or "club_dues_qr.jpg"
+    contents = await file.read()
+    ext = validate_uploaded_image_bytes(contents, orig_name)
+    avatars_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "avatars")
+    os.makedirs(avatars_dir, exist_ok=True)
+    rand = hashlib.md5(f"{club_id}_{time.time()}_{orig_name}".encode()).hexdigest()[:8]
+    filename = f"club_dues_qr_{int(time.time())}_{rand}{ext}"
+    with open(os.path.join(avatars_dir, filename), "wb") as f:
+        f.write(contents)
+    url = f"https://rgm.vanpower.net/api/avatars/{filename}"
+    return {"success": True, "url": url, "qr_url": url}
+
+
+@router.post("/{club_id}/member-archive/my-profile")
+def submit_club_member_archive_endpoint(club_id: str, req: ClubMemberArchiveSubmitRequest):
+    from utils.club_dues_store import upsert_club_member_profile
+    try:
+        data = req.model_dump(exclude_unset=True) if hasattr(req, "model_dump") else req.dict(exclude_unset=True)
+        uid = data.pop("user_id")
+        prof = upsert_club_member_profile(club_id=club_id, user_id=uid, data=data)
+        return {"success": True, "message": "跑团成员档案已保存！", "profile": prof}
+    except PermissionError as pe:
+        raise HTTPException(status_code=403, detail=str(pe))
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+
+
+@router.get("/{club_id}/member-archive/roster")
+def get_club_member_archive_roster_endpoint(
+    club_id: str,
+    operator_uid: Optional[str] = None,
+    user_id: Optional[str] = None,
+    status_filter: Optional[str] = None,
+    request: Request = None,
+):
+    from utils.club_dues_store import get_club_archive_roster
+    eff_uid = operator_uid or user_id or (request.headers.get("x-user-id") if request else None)
+    if not eff_uid:
+        raise HTTPException(status_code=400, detail="缺少用户标识")
+    try:
+        return get_club_archive_roster(club_id=club_id, viewer_uid=eff_uid, status_filter=status_filter)
+    except PermissionError as pe:
+        raise HTTPException(status_code=403, detail=str(pe))
+    except ValueError as ve:
+        raise HTTPException(status_code=404, detail=str(ve))
+
+
+@router.get("/{club_id}/member-archive/export")
+def export_club_member_archive_endpoint(
+    club_id: str,
+    operator_uid: str = Query(...),
+):
+    from utils.club_dues_store import export_club_archive_csv
+    import urllib.parse
+    try:
+        csv_text = export_club_archive_csv(club_id=club_id, operator_uid=operator_uid)
+        filename = urllib.parse.quote(f"跑团档案与会费台账_{club_id}.csv")
+        headers = {
+            "Content-Disposition": f"attachment; filename*=UTF-8''{filename}",
+            "Content-Type": "text/csv; charset=utf-8",
+        }
+        return PlainTextResponse(content=csv_text, headers=headers)
+    except PermissionError as pe:
+        raise HTTPException(status_code=403, detail=str(pe))
+    except ValueError as ve:
+        raise HTTPException(status_code=404, detail=str(ve))
+
+
+@router.post("/{club_id}/dues/upload-proof")
+async def upload_club_dues_proof_endpoint(
+    club_id: str,
+    user_id: str = Query(...),
+    file: UploadFile = File(...),
+):
+    orig_name = file.filename or "dues_proof.jpg"
+    contents = await file.read()
+    ext = validate_uploaded_image_bytes(contents, orig_name)
+    avatars_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "avatars")
+    os.makedirs(avatars_dir, exist_ok=True)
+    rand = hashlib.md5(f"{club_id}_{user_id}_{time.time()}_{orig_name}".encode()).hexdigest()[:8]
+    filename = f"club_dues_proof_{int(time.time())}_{rand}{ext}"
+    with open(os.path.join(avatars_dir, filename), "wb") as f:
+        f.write(contents)
+    url = f"https://rgm.vanpower.net/api/avatars/{filename}"
+    return {"success": True, "url": url, "proof_image_url": url}
+
+
+@router.post("/{club_id}/dues/submit")
+def submit_club_dues_endpoint(club_id: str, req: ClubDuesSubmitRequest):
+    from utils.club_dues_store import submit_club_dues_proof
+    try:
+        rec = submit_club_dues_proof(
+            club_id=club_id,
+            user_id=req.user_id,
+            proof_image_url=req.proof_image_url,
+            amount_yuan=req.amount_yuan,
+            period_label=req.period_label,
+            payer_note=req.payer_note,
+        )
+        return {"success": True, "message": "缴费凭证已提交，请等待团长核销确认！", "record": rec}
+    except PermissionError as pe:
+        raise HTTPException(status_code=403, detail=str(pe))
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+
+
+@router.post("/{club_id}/dues/{record_id}/verify")
+def verify_club_dues_endpoint(club_id: str, record_id: str, req: ClubDuesVerifyRequest):
+    from utils.club_dues_store import verify_club_dues_record
+    try:
+        rec = verify_club_dues_record(
+            club_id=club_id,
+            record_id=record_id,
+            operator_uid=req.operator_uid,
+            action=req.action,
+            verify_note=req.verify_note,
+            valid_until=req.valid_until,
+        )
+        msg = "会费核销已通过！" if req.action.lower() == "approve" else "已驳回该会费凭证"
+        return {"success": True, "message": msg, "record": rec}
+    except PermissionError as pe:
+        raise HTTPException(status_code=403, detail=str(pe))
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+
+
+@router.post("/{club_id}/dues/manual-mark")
+def manual_mark_club_dues_endpoint(club_id: str, req: ClubDuesManualMarkRequest):
+    from utils.club_dues_store import manual_mark_club_dues_paid
+    try:
+        rec = manual_mark_club_dues_paid(
+            club_id=club_id,
+            target_user_id=req.target_user_id,
+            operator_uid=req.operator_uid,
+            amount_yuan=req.amount_yuan,
+            period_label=req.period_label,
+            valid_until=req.valid_until,
+            note=req.note,
+        )
+        return {"success": True, "message": "已将该成员会费标记为「已缴费」！", "record": rec}
+    except PermissionError as pe:
+        raise HTTPException(status_code=403, detail=str(pe))
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+
+
+@router.post("/{club_id}/dues/remind-unpaid")
+def remind_unpaid_club_dues_endpoint(club_id: str, req: ClubDuesRemindRequest):
+    from utils.club_dues_store import remind_unpaid_club_dues
+    try:
+        res = remind_unpaid_club_dues(club_id=club_id, operator_uid=req.operator_uid)
+        return {"success": True, "message": f"已向 {res['reminded_count']} 位待缴费/即将到期队员发送站内提醒！", **res}
+    except PermissionError as pe:
+        raise HTTPException(status_code=403, detail=str(pe))
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
 
 
 
+
+
+
+
+# ── Monthly Mileage Target & Compensation Rules (Strictly Club Owner Only for Config/Execute) ──
+
+class ClubMileageRuleConfigRequest(BaseModel):
+    operator_uid: Optional[str] = None
+    enabled: Optional[bool] = None
+    target_mode: Optional[str] = None  # 'member_self' | 'club_fixed'
+    fixed_target_km: Optional[float] = None
+    default_target_km: Optional[float] = None
+    shortfall_rate_x: Optional[float] = None
+    excess_rate_y: Optional[float] = None
+    shortfall_cap_yuan: Optional[float] = None
+    excess_cap_yuan: Optional[float] = None
+    member_scope: Optional[str] = None  # 'all' | 'primary_only'
+    trail_mode: Optional[str] = None  # 'include' | 'exclude_all'
+    compensation_note: Optional[str] = None
+
+
+class ClubMemberMonthlyTargetRequest(BaseModel):
+    user_id: Optional[str] = None
+    ym: Optional[str] = None
+    target_km: float
+    note: Optional[str] = ""
+
+
+class ClubMileageRuleExecuteRequest(BaseModel):
+    operator_uid: Optional[str] = None
+    ym: Optional[str] = None
+    notify_members: bool = True
+
+
+class ClubMileageSettlementMarkRequest(BaseModel):
+    operator_uid: Optional[str] = None
+    status: str  # 'pending' | 'settled' | 'waived'
+    note: Optional[str] = ""
+
+
+def _resolve_team_caller(request: Optional[Request], explicit_uid: Optional[str] = None) -> Optional[str]:
+    if not request:
+        return explicit_uid
+    token_uid = getattr(getattr(request, "state", None), "user_id", None)
+    token_is_sa = bool(getattr(getattr(request, "state", None), "is_super_admin", False))
+    if is_strict_auth_mode() and not token_uid and not token_is_sa:
+        raise HTTPException(status_code=401, detail="安全拦截：请先登录后操作")
+    if token_is_sa:
+        return explicit_uid or token_uid
+    if token_uid:
+        if explicit_uid and not LocalStore.is_super_admin(token_uid):
+            if LocalStore.resolve_user_id(explicit_uid) != LocalStore.resolve_user_id(token_uid):
+                raise HTTPException(status_code=403, detail="安全拦截：操作人身份与当前登录会话不一致")
+        return token_uid
+    return explicit_uid
+
+
+@router.get("/{club_id}/mileage-rule/overview")
+def get_club_mileage_rule_overview_endpoint(
+    club_id: str,
+    operator_uid: Optional[str] = None,
+    user_id: Optional[str] = None,
+    ym: Optional[str] = None,
+    request: Request = None,
+):
+    from utils.club_mileage_rule_store import get_club_mileage_rule_overview
+    eff_uid = _resolve_team_caller(request, operator_uid or user_id or (request.headers.get("x-user-id") if request else None))
+    if not eff_uid:
+        raise HTTPException(status_code=400, detail="缺少用户标识")
+    try:
+        return get_club_mileage_rule_overview(club_id=club_id, viewer_uid=eff_uid, ym=ym)
+    except PermissionError as pe:
+        raise HTTPException(status_code=403, detail=str(pe))
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+
+
+@router.put("/{club_id}/mileage-rule/config")
+def update_club_mileage_rule_config_endpoint(
+    club_id: str,
+    req: ClubMileageRuleConfigRequest,
+    request: Request = None,
+):
+    from utils.club_mileage_rule_store import update_club_mileage_rule_config
+    eff_op = _resolve_team_caller(request, req.operator_uid)
+    if not eff_op:
+        raise HTTPException(status_code=400, detail="缺少团长身份标识")
+    try:
+        patch = req.model_dump(exclude_unset=True) if hasattr(req, "model_dump") else req.dict(exclude_unset=True)
+        patch.pop("operator_uid", None)
+        res = update_club_mileage_rule_config(club_id=club_id, operator_uid=eff_op, patch=patch)
+        return {"success": True, "message": "跑团月度跑量与补偿规则已保存！", **res}
+    except PermissionError as pe:
+        raise HTTPException(status_code=403, detail=str(pe))
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+
+
+@router.post("/{club_id}/mileage-rule/my-target")
+def set_club_member_monthly_target_endpoint(
+    club_id: str,
+    req: ClubMemberMonthlyTargetRequest,
+    request: Request = None,
+):
+    from utils.club_mileage_rule_store import set_member_monthly_target
+    eff_uid = _resolve_team_caller(request, req.user_id)
+    if not eff_uid:
+        raise HTTPException(status_code=400, detail="缺少队员身份标识")
+    try:
+        rec = set_member_monthly_target(
+            club_id=club_id,
+            user_id=eff_uid,
+            ym=req.ym,
+            target_km=req.target_km,
+            note=req.note or "",
+        )
+        return {"success": True, "message": f"{rec['ym']} 月度跑量目标（{rec['target_km']} km）已保存！", "target": rec}
+    except PermissionError as pe:
+        raise HTTPException(status_code=403, detail=str(pe))
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+
+
+@router.post("/{club_id}/mileage-rule/execute")
+def execute_club_mileage_rule_endpoint(
+    club_id: str,
+    req: ClubMileageRuleExecuteRequest,
+    request: Request = None,
+):
+    from utils.club_mileage_rule_store import execute_club_mileage_rule
+    eff_op = _resolve_team_caller(request, req.operator_uid)
+    if not eff_op:
+        raise HTTPException(status_code=400, detail="缺少团长身份标识")
+    try:
+        res = execute_club_mileage_rule(
+            club_id=club_id,
+            operator_uid=eff_op,
+            ym=req.ym,
+            notify_members=req.notify_members,
+        )
+        return {"success": True, "message": f"已完成 {res['ym']} 月度跑量规则结算并存档！", **res}
+    except PermissionError as pe:
+        raise HTTPException(status_code=403, detail=str(pe))
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+
+
+@router.post("/{club_id}/mileage-rule/settlements/{item_id}/mark")
+def mark_club_mileage_settlement_endpoint(
+    club_id: str,
+    item_id: str,
+    req: ClubMileageSettlementMarkRequest,
+    request: Request = None,
+):
+    from utils.club_mileage_rule_store import mark_mileage_settlement_item
+    eff_op = _resolve_team_caller(request, req.operator_uid)
+    if not eff_op:
+        raise HTTPException(status_code=400, detail="缺少团长身份标识")
+    try:
+        item = mark_mileage_settlement_item(
+            club_id=club_id,
+            item_id=item_id,
+            operator_uid=eff_op,
+            status=req.status,
+            note=req.note or "",
+        )
+        return {"success": True, "message": "结算状态已更新！", "item": item}
+    except PermissionError as pe:
+        raise HTTPException(status_code=403, detail=str(pe))
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+
+
+@router.get("/{club_id}/mileage-rule/export")
+def export_club_mileage_settlement_endpoint(
+    club_id: str,
+    operator_uid: Optional[str] = Query(None),
+    ym: Optional[str] = Query(None),
+    request: Request = None,
+):
+    from utils.club_mileage_rule_store import export_club_mileage_settlement_csv
+    import urllib.parse
+    eff_op = _resolve_team_caller(request, operator_uid)
+    if not eff_op:
+        raise HTTPException(status_code=400, detail="缺少团长身份标识")
+    try:
+        csv_text = export_club_mileage_settlement_csv(club_id=club_id, operator_uid=eff_op, ym=ym)
+        ym_tag = ym or "current"
+        filename = urllib.parse.quote(f"跑团月度跑量规则结算_{club_id}_{ym_tag}.csv")
+        headers = {
+            "Content-Disposition": f"attachment; filename*=UTF-8''{filename}",
+            "Content-Type": "text/csv; charset=utf-8",
+        }
+        return PlainTextResponse(content=csv_text, headers=headers)
+    except PermissionError as pe:
+        raise HTTPException(status_code=403, detail=str(pe))
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))

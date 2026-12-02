@@ -70,6 +70,9 @@ export default function CoachPage() {
   }
 
   const racePresets = [
+    { label: "🏜️ 戈壁挑战赛 (4天121K)", race: "玄奘之路商学院戈壁挑战赛", time: "14:00:00", type: "gobi" },
+    { label: "🤝 戈壁友谊赛 (3天88K)", race: "商学院戈壁友谊赛", time: "11:00:00", type: "gobi" },
+    { label: "🚐 环淀山湖人车接力", race: "2026第六届商学院环淀山湖人车接力赛", time: "6:00:00", type: "relay" },
     { label: "🏔️ 武功山 50K (越野)", race: "武功山 50K", time: "8:00:00", type: "trail" },
     { label: "🏅 无锡马拉松 (全马)", race: "无锡马拉松", time: "3:15:00", type: "marathon" },
     { label: "⚡ 上海半马 (半马)", race: "上海半程马拉松", time: "1:35:00", type: "half" },
@@ -446,7 +449,12 @@ export default function CoachPage() {
                           if (r.target_time) setTargetTime(r.target_time);
                           if (r.race_type) {
                             const rt = String(r.race_type).toLowerCase();
-                            if (rt.includes("越野") || rt.includes("trail") || rt.includes("50k") || rt.includes("100k") || rt.includes("160")) {
+                            const rn = String(r.name || "").toLowerCase();
+                            if (rt.includes("接力") || rt.includes("relay") || rn.includes("接力") || rn.includes("relay")) {
+                              setRaceType("relay");
+                            } else if (rt.includes("戈壁") || rt.includes("gobi") || rn.includes("戈壁") || rn.includes("玄奘") || rn.includes("gobi")) {
+                              setRaceType("gobi");
+                            } else if (rt.includes("越野") || rt.includes("trail") || rt.includes("50k") || rt.includes("100k") || rt.includes("160")) {
                               setRaceType("trail");
                             } else if (rt.includes("半")) {
                               setRaceType("half");
@@ -465,7 +473,7 @@ export default function CoachPage() {
                             : "bg-[#18181c] border-white/10 text-zinc-300 hover:border-purple-500/50 hover:text-white"
                         }`}
                       >
-                        <span>{r.race_type?.includes("越野") ? "🏔️" : "🏅"}</span>
+                        <span>{r.race_type?.includes("越野") ? "🏔️" : r.race_type?.includes("戈壁") ? "🏜️" : r.race_type?.includes("接力") ? "🚐" : "🏅"}</span>
                         <span>{r.name}</span>
                         <span className={`text-[10px] px-1.5 py-0.5 rounded border font-bold ${tierBadgeClass}`}>
                           {tier} 标
@@ -487,7 +495,11 @@ export default function CoachPage() {
                     const val = e.target.value;
                     setTargetRace(val);
                     const lower = val.toLowerCase();
-                    if (lower.includes("越野") || lower.includes("trail") || lower.includes("ultra") || lower.includes("50k") || lower.includes("100k") || lower.includes("武功山") || lower.includes("崇礼") || lower.includes("柴古") || lower.includes("utmb") || lower.includes("160")) {
+                    if (lower.includes("接力") || lower.includes("relay") || lower.includes("淀山湖") || lower.includes("越山向海")) {
+                      setRaceType("relay");
+                    } else if (lower.includes("戈壁") || lower.includes("玄奘") || lower.includes("gobi")) {
+                      setRaceType("gobi");
+                    } else if (lower.includes("越野") || lower.includes("trail") || lower.includes("ultra") || lower.includes("50k") || lower.includes("100k") || lower.includes("武功山") || lower.includes("崇礼") || lower.includes("柴古") || lower.includes("utmb") || lower.includes("160")) {
                       setRaceType("trail");
                     } else if (lower.includes("半马") || lower.includes("半程") || lower.includes("half")) {
                       setRaceType("half");
@@ -499,7 +511,7 @@ export default function CoachPage() {
                       setRaceType("marathon");
                     }
                   }}
-                  placeholder="例如: 武功山 50K / 无锡马拉松 / 上海马拉松"
+                  placeholder="例如: 武功山 50K / 戈壁挑战赛 / 环淀山湖人车接力"
                   className="w-full bg-[#18181c] border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-500"
                 />
               </div>
@@ -512,6 +524,8 @@ export default function CoachPage() {
                   className="w-full bg-[#18181c] border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-500"
                 >
                   <option value="trail">越野超马 (山地爬升 D+ / 时间负荷)</option>
+                  <option value="gobi">戈壁挑战/友谊赛 (多日背靠背戈壁耐力)</option>
+                  <option value="relay">人车/团队接力赛 (分段巡航与快速恢复)</option>
                   <option value="marathon">全程马拉松 (100% MP 配速收敛)</option>
                   <option value="half">半程马拉松 (LT2 乳酸门槛巡航)</option>
                   <option value="10k">10公里场地/路跑 (VO2max 峰值刺激)</option>

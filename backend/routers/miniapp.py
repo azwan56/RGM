@@ -12,7 +12,7 @@ import logging
 import re
 import time
 from datetime import datetime, date, timedelta
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Tuple
 from fastapi import APIRouter, HTTPException, Query, Request, Header
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
@@ -25,7 +25,6 @@ from utils.encryption import decrypt_string
 from utils.garmin_adapter import GarminAdapter
 from utils.security import is_safe_external_url, safe_fetch_external_bytes, is_strict_auth_mode
 from utils.coros_adapter import CorosAdapter
-from utils.captain_cheer import enrich_activities_with_captain_cheer, generate_activity_captain_cheer
 
 logger = logging.getLogger("router_miniapp")
 router = APIRouter()
@@ -71,6 +70,23 @@ def get_miniapp_dashboard_data(
             "display_name": "微信跑者",
             "garmin_connected": False,
         }
+        if any(
+            profile.get(k)
+            for k in (
+                "garmin_connected",
+                "coros_connected",
+                "apple_watch_connected",
+                "huawei_connected",
+                "suunto_connected",
+            )
+        ) and int(profile.get("lifetime_points") or 0) == 0:
+            try:
+                from utils.points_engine import sync_watch_bind_welcome_bonus
+                pts_res = sync_watch_bind_welcome_bonus(eff_uid)
+                profile["lifetime_points"] = int(pts_res.get("lifetime_points") or 0)
+                profile["available_points"] = int(pts_res.get("available_points") or 0)
+            except Exception as pe:
+                logger.warning(f"[miniapp] sync_watch_bind_welcome_bonus skipped: {pe}")
         dash_privacy_cache: Dict[str, Dict[str, Any]] = {eff_uid: profile}
         hide_dash_bio = (
             is_cross_viewer
@@ -108,14 +124,15 @@ def get_miniapp_dashboard_data(
         goal = LocalStore.get_goal(eff_uid, unread_notif_out=unread_notif_holder)
         monthly_targets = goal.get("monthly_targets")
         if monthly_targets and isinstance(monthly_targets, list) and len(monthly_targets) >= today.month:
-            target_km = float(monthly_targets[today.month - 1] or goal.get("target_distance") or 200.0)
+            m_val = monthly_targets[today.month - 1]
+            target_km = float(m_val) if m_val is not None and float(m_val) > 0 else float(goal.get("target_distance") or 0.0)
         else:
-            target_km = float(goal.get("target_distance") or 200.0)
+            target_km = float(goal.get("target_distance") or 0.0)
 
         # 2.1 Weekly Progress (respect locked current_week_target when next week was modified)
         weekly_progress = LocalStore.get_weekly_stats(
             eff_uid,
-            target_km=goal.get("current_week_target") or goal.get("weekly_target"),
+            target_km=goal.get("current_week_target") if goal.get("current_week_target") is not None else goal.get("weekly_target"),
             goal_info=goal,
         )
 
@@ -158,10 +175,6 @@ def get_miniapp_dashboard_data(
         remaining_km = max(0.0, round(target_km - current_km, 1))
         daily_req = round(remaining_km / days_left, 1)
 
-        try:
-            enrich_activities_with_captain_cheer(month_acts, preloaded_clubs_by_uid=clubs_by_uid)
-        except Exception as cc_ex:
-            logger.warning(f"[miniapp] Dashboard month captain cheer skipped: {cc_ex}")
         formatted_month_acts = []
         for a in month_acts:
             dist_m = float(a.get("distance_meters") or 0)
@@ -198,8 +211,8 @@ def get_miniapp_dashboard_data(
                 "exclude_mode": a.get("exclude_mode") or "normal",
                 "ai_journal": filtered_journal,
                 "is_critique_hidden": j_hidden,
-                "captain_cheer": a.get("captain_cheer"),
-                "captain_cheer_meta": a.get("captain_cheer_meta"),
+                "captain_cheer": None,
+                "captain_cheer_meta": None,
                 "has_gps_track": has_gps,
                 "map_image_url": a.get("map_image_url")
             })
@@ -232,10 +245,6 @@ def get_miniapp_dashboard_data(
                         c_upd.commit()
                 except Exception as fb_ex:
                     logger.warning(f"[miniapp] Fallback critique persist skipped: {fb_ex}")
-            try:
-                enrich_activities_with_captain_cheer(fallback_src, preloaded_clubs_by_uid=clubs_by_uid)
-            except Exception as cc_ex:
-                logger.warning(f"[miniapp] Dashboard fallback captain cheer skipped: {cc_ex}")
             for a in fallback_src:
                 dist_m = float(a.get("distance_meters") or 0)
                 dist_km = round(dist_m / 1000.0, 2)
@@ -271,8 +280,8 @@ def get_miniapp_dashboard_data(
                     "exclude_mode": a.get("exclude_mode") or "normal",
                     "ai_journal": filtered_journal,
                     "is_critique_hidden": j_hidden,
-                    "captain_cheer": a.get("captain_cheer"),
-                    "captain_cheer_meta": a.get("captain_cheer_meta"),
+                    "captain_cheer": None,
+                    "captain_cheer_meta": None,
                     "has_gps_track": has_gps,
                     "map_image_url": a.get("map_image_url")
                 })
@@ -554,6 +563,8 @@ def get_miniapp_dashboard_data(
                 "is_coach_or_owner": LocalStore.is_user_coach_or_owner(
                     eff_uid, preloaded_clubs=user_clubs, preloaded_orgs=user_orgs
                 ),
+                "lifetime_points": int(profile.get("lifetime_points") or 0),
+                "available_points": int(profile.get("available_points") or 0),
             },
             "vdot": current_vdot,
             "fitness_form": fitness_form,
@@ -617,12 +628,14 @@ def get_miniapp_dashboard_data(
                 "resting_heart_rate": None,
                 "max_heart_rate": None,
                 "vo2max": None,
+                "lifetime_points": 0,
+                "available_points": 0,
             },
             "progress": {
                 "current_month_km": 0.0,
-                "target_month_km": 200.0,
+                "target_month_km": 0.0,
                 "progress_pct": 0.0,
-                "remaining_km": 200.0,
+                "remaining_km": 0.0,
                 "days_left_in_month": 14,
                 "daily_required_km": 0.0,
             },
@@ -632,12 +645,12 @@ def get_miniapp_dashboard_data(
                 "week_start": "",
                 "week_end": "",
                 "current_week_km": 0.0,
-                "target_week_km": 50.0,
+                "target_week_km": 0.0,
                 "total_runs": 0,
                 "progress_pct": 0.0,
-                "remaining_km": 50.0,
+                "remaining_km": 0.0,
                 "days_left_in_week": 7,
-                "daily_required_km": 7.1,
+                "daily_required_km": 0.0,
                 "daily_breakdown": []
             },
             "monthly_trend": {
@@ -653,7 +666,7 @@ def get_miniapp_dashboard_data(
                 "total_runs": 0,
                 "avg_monthly_km": 0.0,
                 "projected_year_km": 0.0,
-                "target_year_km": 2400.0,
+                "target_year_km": 0.0,
                 "progress_pct": 0.0,
                 "best_month": {
                     "name": f"{today.month}月",
@@ -699,10 +712,6 @@ def get_miniapp_activities(
         and not LocalStore.can_view_confidential_runner_data(resolved_viewer, canon_uid)
     )
     acts = LocalStore.get_recent_activities(eff_uid, limit=limit)
-    try:
-        enrich_activities_with_captain_cheer(acts)
-    except Exception as cc_ex:
-        logger.warning(f"[miniapp] Recent activities captain cheer skipped: {cc_ex}")
     formatted = []
     for a in acts:
         dist_m = float(a.get("distance_meters") or 0)
@@ -738,8 +747,8 @@ def get_miniapp_activities(
             "exclude_mode": a.get("exclude_mode") or "normal",
             "ai_journal": filtered_j,
             "is_critique_hidden": j_hidden,
-            "captain_cheer": a.get("captain_cheer"),
-            "captain_cheer_meta": a.get("captain_cheer_meta"),
+            "captain_cheer": None,
+            "captain_cheer_meta": None,
             "has_gps_track": has_gps,
             "map_image_url": a.get("map_image_url")
         })
@@ -783,10 +792,6 @@ def get_user_month_activities(
     target_month = month or today.month
 
     acts = LocalStore.get_month_activities(eff_uid, target_year, target_month)
-    try:
-        enrich_activities_with_captain_cheer(acts)
-    except Exception as cc_ex:
-        logger.warning(f"[miniapp] Month activities captain cheer skipped: {cc_ex}")
     formatted = []
     total_meters = 0.0
     for a in acts:
@@ -827,8 +832,8 @@ def get_user_month_activities(
             "exclude_mode": a.get("exclude_mode") or "normal",
             "ai_journal": filtered_j,
             "is_critique_hidden": j_hidden,
-            "captain_cheer": a.get("captain_cheer"),
-            "captain_cheer_meta": a.get("captain_cheer_meta"),
+            "captain_cheer": None,
+            "captain_cheer_meta": None,
             "has_gps_track": has_gps,
             "map_image_url": a.get("map_image_url")
         })
@@ -879,6 +884,11 @@ def get_activity_track(
         )
         eff_viewer = str(raw_viewer).strip() or None
         owner_uid = track_row.get("user_id")
+        is_self_owner = bool(
+            eff_viewer
+            and owner_uid
+            and LocalStore.resolve_user_id(eff_viewer) == LocalStore.resolve_user_id(str(owner_uid))
+        )
         if eff_viewer and owner_uid and not LocalStore.can_view_specific_workout_records(eff_viewer, owner_uid):
             raise HTTPException(
                 status_code=403,
@@ -1019,12 +1029,15 @@ def get_activity_track(
                         segment_analysis_out["updated_ai_journal"]
                     )
 
-        eff_club_id = str(club_id).strip() if isinstance(club_id, str) and club_id.strip() else None
-        captain_cheer, captain_cheer_meta = generate_activity_captain_cheer(track_row, club_id=eff_club_id)
+        # Club captain auto-commentary disabled
+        captain_cheer = None
+        captain_cheer_meta = None
 
         dist_m = float(track_row.get("distance_meters") or 0)
         act_payload = {
             "id": track_row["id"],
+            "user_id": owner_uid,
+            "is_owner": is_self_owner,
             "name": track_row.get("name"),
             "sport_type": track_row.get("sport_type"),
             "start_time": track_row.get("start_time"),
@@ -1043,6 +1056,7 @@ def get_activity_track(
         if is_gps_hidden:
             return {
                 "success": True,
+                "is_owner": is_self_owner,
                 "is_gps_hidden": True,
                 "is_biometrics_hidden": is_bio_hidden,
                 "is_segment_hidden": is_segment_hidden,
@@ -1087,6 +1101,7 @@ def get_activity_track(
 
         return {
             "success": True,
+            "is_owner": is_self_owner,
             "is_gps_hidden": False,
             "is_biometrics_hidden": is_bio_hidden,
             "is_segment_hidden": is_segment_hidden,
@@ -1186,6 +1201,829 @@ def list_miniapp_support_tickets(
 
 class FaceFocusDetectRequest(BaseModel):
     image_base64: str
+
+
+class RevivePhotoRequest(BaseModel):
+    image_base64: str
+    style: str = "revival"
+
+
+class RenderRevivalPosterRequest(BaseModel):
+    illustration_base64: Optional[str] = ""
+    poster_style: str = "revival"
+    font_style: str = "bold"
+    is_raw_photo: bool = False
+    photo_focus_x: float = 0.5
+    photo_focus_y: float = 0.22
+    runner_name: str = "跑者"
+    avatar_base64: Optional[str] = ""
+    qrcode_base64: Optional[str] = ""
+    date_str: str = ""
+    title: str = "户外跑步"
+    distance_km: float = 0.0
+    avg_pace_str: str = "—"
+    duration_str: str = "00:00"
+    avg_hr: Optional[int] = None
+    elevation_gain_m: Optional[float] = 0.0
+    is_race: bool = False
+    show_daily_plan: bool = False
+    plan_text: Optional[str] = ""
+    highlight_tag: Optional[str] = ""
+    commentary: Optional[str] = ""
+    is_critique_hidden: bool = False
+    hide_commentary: bool = False
+
+
+PHOTO_REVIVAL_NO_TEXT_PROMPT = (
+    "将这张照片重新绘制成白纸上的小幅水彩、彩色铅笔与干刷手绘插画，完整保留人物容貌特征、眼镜、帽子、"
+    "服饰与水景/远景构图，完全重绘为温暖质感的手绘插画艺术（不要照片滤镜感）。"
+    "让手绘插画集中在画面中央约45%的区域，四周是干净留白的米白色水彩棉纸(#F8F7F2)，"
+    "色彩仅集中在中央手绘插画内部。严禁出现任何文字、字母、数字、签名或水印。"
+)
+
+PHOTO_ZINE_NO_TEXT_PROMPT = (
+    "将这张照片制作成极简独立志（Minimal Zine）彩色孔版印刷剪裁贴片，完整保留人物容貌特征、眼镜、帽子、"
+    "姿态、服饰以及环境原有自然色彩（务必保持彩色画面，严禁转为黑白灰度，严禁出现蓝色色块或双联拼贴）。"
+    "照片边缘呈现轻柔的手撕毛边与微细印刷网点颗粒质感，平整贴合在带有植物纤维与天然浅斑点的复古暖米色手工桑皮纸(#F0E6D0)中央，"
+    "四周留有干净纸边。严禁出现任何文字、字母、数字、日期、签名或水印。"
+)
+
+
+def _create_cotton_paper_canvas(width: int = 768, height: Optional[int] = None):
+    """Creates a handmade warm off-white #F7F6F0 cotton/washi paper canvas with subtle organic fibers."""
+    import math
+    import numpy as np
+    from PIL import Image, ImageDraw
+
+    w = width
+    h = height or width
+    rng = np.random.default_rng(42)
+    base = np.zeros((h, w, 3), dtype=np.float32)
+    base[:, :, 0] = 247.0
+    base[:, :, 1] = 246.0
+    base[:, :, 2] = 240.0
+    noise = rng.normal(0.0, 1.8, (h, w, 1)).astype(np.float32)
+    paper_arr = np.clip(base + noise, 236, 255).astype(np.uint8)
+    im = Image.fromarray(paper_arr, mode="RGB")
+
+    # Add delicate sparse plant/cotton paper fibers like handmade watercolor/washi paper
+    draw = ImageDraw.Draw(im)
+    fiber_count = max(70, min(360, int(w * h * 0.00014)))
+    fiber_colors = [(222, 217, 206), (214, 209, 198), (229, 225, 215)]
+    for i in range(fiber_count):
+        x0 = float(rng.uniform(4, w - 4))
+        y0 = float(rng.uniform(4, h - 4))
+        ang = float(rng.uniform(0, math.pi * 2))
+        length = float(rng.uniform(3.0, 9.5))
+        x1 = x0 + math.cos(ang) * length
+        y1 = y0 + math.sin(ang) * length
+        draw.line((x0, y0, x1, y1), fill=fiber_colors[i % 3], width=1)
+    return im
+
+
+def _create_zine_paper_canvas(width: int = 768, height: Optional[int] = None):
+    """Creates a #F0E6D0 warm antique mulberry plant-fiber zine paper field with organic flecks and fibers."""
+    import math
+    import numpy as np
+    from PIL import Image, ImageDraw, ImageFilter
+
+    w = width
+    h = height or width
+    rng = np.random.default_rng(73)
+    base = np.zeros((h, w, 3), dtype=np.float32)
+    base[:, :, 0] = 240.0
+    base[:, :, 1] = 230.0
+    base[:, :, 2] = 208.0
+
+    # Subtle low-frequency handmade paper clouds
+    low_h = max(16, h // 24)
+    low_w = max(16, w // 24)
+    mottle_sm = rng.normal(0.0, 4.0, (low_h, low_w)).astype(np.float32)
+    mottle_im = Image.fromarray(np.clip(mottle_sm + 128.0, 0, 255).astype(np.uint8), mode="L").resize(
+        (w, h), Image.Resampling.BILINEAR
+    ).filter(ImageFilter.GaussianBlur(radius=9))
+    mottle = (np.asarray(mottle_im, dtype=np.float32) - 128.0)[:, :, None]
+
+    grain = rng.normal(0.0, 2.2, (h, w, 1)).astype(np.float32)
+    paper_arr = np.clip(base + mottle * 0.72 + grain, 208, 250).astype(np.uint8)
+    im = Image.fromarray(paper_arr, mode="RGB")
+
+    draw = ImageDraw.Draw(im)
+    # Multi-tone organic plant flecks (straw, olive, warm charcoal, soft ochre)
+    fleck_count = max(140, min(720, int(w * h * 0.00030)))
+    fleck_colors = [
+        (196, 176, 132),
+        (162, 154, 128),
+        (108, 102, 92),
+        (212, 198, 168),
+        (142, 132, 112),
+    ]
+    for i in range(fleck_count):
+        fx = int(rng.integers(3, max(4, w - 3)))
+        fy = int(rng.integers(3, max(4, h - 3)))
+        rx = 1 if (i % 4) else 2
+        ry = 1 if (i % 6) else 2
+        c = fleck_colors[i % len(fleck_colors)]
+        draw.ellipse((fx, fy, fx + rx, fy + ry), fill=c)
+
+    # Organic handmade mulberry plant fibers (short straight & gently bent threads)
+    fiber_count = max(130, min(680, int(w * h * 0.00028)))
+    fiber_colors = [
+        (196, 176, 132),
+        (162, 154, 128),
+        (224, 212, 186),
+        (134, 124, 108),
+        (206, 190, 150),
+    ]
+    for i in range(fiber_count):
+        x0 = float(rng.uniform(4, w - 4))
+        y0 = float(rng.uniform(4, h - 4))
+        ang = float(rng.uniform(0, math.pi * 2))
+        length = float(rng.uniform(3.5, 13.0))
+        x1 = x0 + math.cos(ang) * length * 0.55
+        y1 = y0 + math.sin(ang) * length * 0.55
+        ang2 = ang + float(rng.uniform(-0.45, 0.45))
+        x2 = x1 + math.cos(ang2) * length * 0.45
+        y2 = y1 + math.sin(ang2) * length * 0.45
+        col = fiber_colors[i % len(fiber_colors)]
+        draw.line((x0, y0, x1, y1), fill=col, width=1)
+        draw.line((x1, y1, x2, y2), fill=col, width=1)
+    return im
+
+
+def _prepare_revival_input_square(
+    img_bytes: bytes,
+    focus: Optional[Dict[str, Any]] = None,
+    size: int = 768,
+) -> bytes:
+    """
+    Normalizes any user photo to a valid 768x768 (#F8F7F2 bordered) square so DashScope wanx2.1-imageedit
+    receives >= 512px dimensions and sees a pre-framed vignette with generous paper margins.
+    """
+    import io
+    import numpy as np
+    from PIL import Image, ImageFilter, ImageOps
+
+    paper = _create_cotton_paper_canvas(size, size)
+    with Image.open(io.BytesIO(img_bytes)) as raw:
+        im = ImageOps.exif_transpose(raw).convert("RGB")
+        w, h = im.size
+        fx = float((focus or {}).get("focus_x", 0.5))
+        fy = float((focus or {}).get("focus_y", 0.24))
+        side = min(w, h)
+        cx = int(fx * w)
+        cy = int(max(side * 0.36, min(h - side * 0.36, fy * h + side * 0.08)))
+        left = max(0, min(w - side, cx - side // 2))
+        top = max(0, min(h - side, cy - side // 2))
+        sq = im.crop((left, top, left + side, top + side))
+
+        vig_size = 512
+        sq = sq.resize((vig_size, vig_size), Image.Resampling.LANCZOS)
+
+        yy, xx = np.mgrid[0:vig_size, 0:vig_size].astype(np.float32)
+        dx = (xx - vig_size / 2.0) / (vig_size * 0.46)
+        dy = (yy - vig_size / 2.0) / (vig_size * 0.46)
+        dist = np.sqrt(dx * dx + dy * dy)
+        theta = np.arctan2(dy, dx)
+        wobble = 0.055 * np.sin(5.0 * theta + 0.5) + 0.036 * np.cos(9.0 * theta - 1.0)
+        alpha_arr = np.clip((0.98 - (dist - wobble)) / 0.18, 0.0, 1.0)
+        alpha_img = Image.fromarray((alpha_arr * 255.0).astype(np.uint8), mode="L").filter(
+            ImageFilter.GaussianBlur(radius=6)
+        )
+        pad = (size - vig_size) // 2
+        paper.paste(sq, (pad, pad), alpha_img)
+
+    out = io.BytesIO()
+    paper.save(out, format="JPEG", quality=92)
+    return out.getvalue()
+
+
+def _mount_on_paper_canvas(img_bytes: bytes, size: int = 768, add_halftone_dots: bool = True) -> bytes:
+    """Feathers an existing illustration onto a #F8F7F2 square cotton-paper canvas with optional halftone dots."""
+    import io
+    import numpy as np
+    from PIL import Image, ImageDraw, ImageFilter, ImageOps
+
+    paper = _create_cotton_paper_canvas(size, size)
+    with Image.open(io.BytesIO(img_bytes)) as raw:
+        im = ImageOps.exif_transpose(raw).convert("RGB")
+        im.thumbnail((size - 24, size - 24), Image.Resampling.LANCZOS)
+        w, h = im.size
+
+        # Soft organic perimeter fade so illustration dissolves seamlessly into #F8F7F2
+        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+        dx = np.minimum(xx, (w - 1) - xx) / max(1.0, min(w, h) * 0.15)
+        dy = np.minimum(yy, (h - 1) - yy) / max(1.0, min(w, h) * 0.15)
+        edge_alpha = np.clip(np.minimum(dx, dy), 0.0, 1.0)
+        mask_arr = (edge_alpha * 255.0).astype(np.uint8)
+        mask = Image.fromarray(mask_arr, mode="L").filter(ImageFilter.GaussianBlur(radius=5))
+        px = (size - w) // 2
+        py = (size - h) // 2
+
+        if add_halftone_dots:
+            draw = ImageDraw.Draw(paper)
+            dot_clusters = [
+                (px + int(w * 0.14), py + int(h * 0.72), -1, 1),
+                (px + int(w * 0.86), py + int(h * 0.70), 1, 1),
+            ]
+            for bx, by, sx, sy in dot_clusters:
+                for row in range(5):
+                    for col in range(5):
+                        if row + col > 6:
+                            continue
+                        rad = max(1.0, 2.8 - (row + col) * 0.34)
+                        dx_dot = bx + col * 10 * sx + (row % 2) * 5 * sx
+                        dy_dot = by + row * 9 * sy
+                        draw.ellipse((dx_dot - rad, dy_dot - rad, dx_dot + rad, dy_dot + rad), fill=(86, 84, 80))
+
+        paper.paste(im, (px, py), mask)
+
+    out = io.BytesIO()
+    paper.save(out, format="JPEG", quality=88, optimize=True)
+    return out.getvalue()
+
+
+def _mount_on_zine_paper_canvas(img_bytes: bytes, size: int = 1024) -> bytes:
+    """Feathers an existing zine artwork onto a #DFDDD5 raw flecked archive paper canvas."""
+    import io
+    import numpy as np
+    from PIL import Image, ImageFilter, ImageOps
+
+    paper = _create_zine_paper_canvas(size, size)
+    with Image.open(io.BytesIO(img_bytes)) as raw:
+        im = ImageOps.exif_transpose(raw).convert("RGB")
+        im.thumbnail((size - 24, size - 24), Image.Resampling.LANCZOS)
+        w, h = im.size
+
+        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+        dx = np.minimum(xx, (w - 1) - xx) / max(1.0, min(w, h) * 0.14)
+        dy = np.minimum(yy, (h - 1) - yy) / max(1.0, min(w, h) * 0.14)
+        edge_alpha = np.clip(np.minimum(dx, dy), 0.0, 1.0)
+        mask = Image.fromarray((edge_alpha * 255.0).astype(np.uint8), mode="L").filter(
+            ImageFilter.GaussianBlur(radius=5)
+        )
+        px = (size - w) // 2
+        py = (size - h) // 2
+        paper.paste(im, (px, py), mask)
+
+    out = io.BytesIO()
+    paper.save(out, format="JPEG", quality=88, optimize=True)
+    return out.getvalue()
+
+
+def _box_filter_2d(arr: "np.ndarray", r: int) -> "np.ndarray":
+    """Fast O(1)-per-pixel 2D box mean filter using edge padding and cumulative sums."""
+    import numpy as np
+
+    if r <= 0:
+        return arr.astype(np.float32, copy=False)
+    a = arr.astype(np.float32, copy=False)
+    h, w = a.shape[:2]
+    padded = np.pad(a, ((r + 1, r), (r + 1, r)), mode="edge")
+    # Zero out the extra top/left strip used for clean integral differences
+    padded[:1, :] = 0.0
+    padded[:, :1] = 0.0
+    csum = np.cumsum(np.cumsum(padded, axis=0), axis=1)
+    y0, y1 = 0, 2 * r + 1
+    x0, x1 = 0, 2 * r + 1
+    win_sum = (
+        csum[y1 : y1 + h, x1 : x1 + w]
+        - csum[y0 : y0 + h, x1 : x1 + w]
+        - csum[y1 : y1 + h, x0 : x0 + w]
+        + csum[y0 : y0 + h, x0 : x0 + w]
+    )
+    area = float((2 * r + 1) * (2 * r + 1))
+    return win_sum / area
+
+
+def _guided_filter_rgb(img_01: "np.ndarray", r: int, eps: float) -> "np.ndarray":
+    """
+    Edge-preserving He et al. Guided Filter on [0, 1] RGB array using luminance guide I.
+    Flattens broad surfaces into silky watercolor washes while preserving crisp contours.
+    """
+    import numpy as np
+
+    guide = (
+        0.299 * img_01[:, :, 0]
+        + 0.587 * img_01[:, :, 1]
+        + 0.114 * img_01[:, :, 2]
+    ).astype(np.float32)
+    mean_i = _box_filter_2d(guide, r)
+    mean_ii = _box_filter_2d(guide * guide, r)
+    var_i = np.maximum(mean_ii - mean_i * mean_i, 0.0)
+
+    out = np.empty_like(img_01, dtype=np.float32)
+    denom = var_i + float(eps)
+    for c in range(3):
+        p = img_01[:, :, c]
+        mean_p = _box_filter_2d(p, r)
+        mean_ip = _box_filter_2d(guide * p, r)
+        cov_ip = mean_ip - mean_i * mean_p
+        a = cov_ip / denom
+        b = mean_p - a * mean_i
+        mean_a = _box_filter_2d(a, r)
+        mean_b = _box_filter_2d(b, r)
+        out[:, :, c] = np.clip(mean_a * guide + mean_b, 0.0, 1.0)
+    return out
+
+
+def _stylize_photo_revival_local(img_bytes: bytes, focus: Optional[Dict[str, Any]] = None) -> bytes:
+    """
+    Pure classical digital-image-processing watercolor + fine ink/graphite illustration filter
+    (NumPy + Pillow only — zero AI / neural networks) mounted on #F7F6F0 cotton paper.
+    """
+    import io
+    import numpy as np
+    from PIL import Image, ImageDraw, ImageFilter, ImageOps
+
+    size = 768
+    vig_size = 540
+    paper = _create_cotton_paper_canvas(size, size)
+
+    with Image.open(io.BytesIO(img_bytes)) as raw:
+        im = ImageOps.exif_transpose(raw).convert("RGB")
+        w, h = im.size
+        # Focus-aware square crop around primary runner head/subject
+        fx = float((focus or {}).get("focus_x", 0.5))
+        fy = float((focus or {}).get("focus_y", 0.25))
+        side = min(w, h)
+        cx = int(fx * w)
+        cy = int(max(side * 0.36, min(h - side * 0.36, fy * h + side * 0.08)))
+        left = max(0, min(w - side, cx - side // 2))
+        top = max(0, min(h - side, cy - side // 2))
+        sq = im.crop((left, top, left + side, top + side)).resize(
+            (vig_size, vig_size), Image.Resampling.LANCZOS
+        )
+
+        img_01 = np.asarray(sq, dtype=np.float32) / 255.0
+
+        # 1. 2-pass crisp edge-preserving Guided Filter watercolor wash (preserves facial & clothing detail)
+        pass1 = _guided_filter_rgb(img_01, r=5, eps=0.009)
+        pass2 = _guided_filter_rgb(pass1, r=3, eps=0.004)
+
+        # 2. Painterly saturation lift + gentle warm brightness
+        lum_w = (0.299 * pass2[:, :, 0] + 0.587 * pass2[:, :, 1] + 0.114 * pass2[:, :, 2])[:, :, None]
+        sat_lift = np.clip(lum_w + (pass2 - lum_w) * 1.24, 0.0, 1.0)
+        warmed = np.clip(
+            sat_lift * np.array([1.05, 1.04, 1.01], dtype=np.float32)[None, None, :],
+            0.0,
+            1.0,
+        )
+
+        # Smooth watercolor pigment steps (subtle flat washes without harsh banding)
+        wash = np.clip(
+            warmed - 0.18 * np.sin(2.0 * np.pi * warmed * 7.0) / (2.0 * np.pi),
+            0.0,
+            1.0,
+        )
+
+        # Watercolor backrun rim pooling where wash transitions across edges
+        wash_blur = np.stack([_box_filter_2d(wash[:, :, c], r=4) for c in range(3)], axis=2)
+        rim_delta = np.clip(wash_blur - wash - 0.012, 0.0, 0.25)
+        wash = np.clip(wash * (1.0 - rim_delta * 0.58), 0.0, 1.0)
+
+        # Translucent paper highlight bleed toward #F7F6F0 cotton paper
+        paper_rgb = np.array([247.0 / 255.0, 246.0 / 255.0, 240.0 / 255.0], dtype=np.float32)[None, None, :]
+        lum_cur = 0.299 * wash[:, :, 0] + 0.587 * wash[:, :, 1] + 0.114 * wash[:, :, 2]
+        hi_bleed = np.clip((lum_cur - 0.80) / 0.20, 0.0, 0.52)[:, :, None]
+        wash = np.clip(wash * (1.0 - hi_bleed) + paper_rgb * hi_bleed, 0.0, 1.0)
+
+        # 3. Crisp hand-drawn fine-liner ink (XDoG) + color-dodge graphite pencil contours
+        gray_im = sq.convert("L")
+        gray_01 = np.asarray(gray_im, dtype=np.float32) / 255.0
+        g1 = np.asarray(gray_im.filter(ImageFilter.GaussianBlur(radius=0.7)), dtype=np.float32) / 255.0
+        g2 = np.asarray(gray_im.filter(ImageFilter.GaussianBlur(radius=1.8)), dtype=np.float32) / 255.0
+        dog = g1 - 0.96 * g2
+        ink = np.where(dog >= 0.0, 1.0, 1.0 + np.tanh(26.0 * dog)).astype(np.float32)
+
+        inv_im = Image.fromarray(((1.0 - gray_01) * 255.0).astype(np.uint8), mode="L")
+        inv_blur = np.asarray(inv_im.filter(ImageFilter.GaussianBlur(radius=4.0)), dtype=np.float32) / 255.0
+        pencil = np.clip(gray_01 / np.maximum(1.0 - inv_blur, 0.06), 0.0, 1.0)
+
+        line_mask = np.clip(0.62 * ink + 0.38 * (0.45 + 0.55 * pencil), 0.28, 1.0)
+        line_strength = (1.0 - line_mask) * np.where(lum_cur > 0.65, 0.65, 0.88)
+        ink_rgb = np.array([46.0 / 255.0, 42.0 / 255.0, 38.0 / 255.0], dtype=np.float32)[None, None, :]
+        sketched = np.clip(
+            wash * (1.0 - line_strength[:, :, None]) + ink_rgb * line_strength[:, :, None],
+            0.0,
+            1.0,
+        )
+
+        # 4. Cold-press paper tooth grain multiply
+        rng_tooth = np.random.default_rng(17)
+        tooth = 1.0 + rng_tooth.normal(0.0, 0.012, (vig_size, vig_size, 1)).astype(np.float32)
+        tooth = np.clip(tooth, 0.96, 1.018)
+        final_arr = np.clip(sketched * tooth * 255.0, 0.0, 255.0).astype(np.uint8)
+        illust = Image.fromarray(final_arr, mode="RGB")
+
+    # 5. Organic dry-brush feathered mask with angular wobble + multi-scale grain erosion
+    yy, xx = np.mgrid[0:vig_size, 0:vig_size].astype(np.float32)
+    cx_m = vig_size / 2.0
+    cy_m = vig_size / 2.0
+    dx = (xx - cx_m) / (vig_size * 0.455)
+    dy = (yy - cy_m) / (vig_size * 0.455)
+    dist = np.sqrt(dx * dx + dy * dy)
+    theta = np.arctan2(dy, dx)
+    wobble = (
+        0.070 * np.sin(5.0 * theta + 0.6)
+        + 0.045 * np.cos(9.0 * theta - 1.1)
+        + 0.025 * np.sin(13.0 * theta + 0.3)
+    )
+    rng_mask = np.random.default_rng(7)
+    rim_noise = rng_mask.normal(0.0, 0.036, (vig_size, vig_size)).astype(np.float32)
+    rim_noise_sm = np.asarray(
+        Image.fromarray(np.clip((rim_noise + 0.12) * 1000.0, 0, 255).astype(np.uint8), mode="L").filter(
+            ImageFilter.GaussianBlur(radius=3)
+        ),
+        dtype=np.float32,
+    ) / 1000.0 - 0.12
+    r_eff = dist - wobble + rim_noise_sm * np.clip((dist - 0.68) * 2.6, 0.0, 1.0)
+    alpha_arr = np.clip((0.99 - r_eff) / 0.16, 0.0, 1.0)
+    alpha_img = Image.fromarray((alpha_arr * 255.0).astype(np.uint8), mode="L").filter(
+        ImageFilter.GaussianBlur(radius=3.5)
+    )
+
+    # Subtle risograph halftone dot clusters anchored right along the lower-left & lower-right brush rim
+    draw = ImageDraw.Draw(paper)
+    pad = (size - vig_size) // 2
+    dot_clusters = [
+        (pad + 72, pad + vig_size - 122, -1, 1),
+        (pad + vig_size - 96, pad + vig_size - 126, 1, 1),
+    ]
+    for bx, by, sx, sy in dot_clusters:
+        for row in range(6):
+            for col in range(6):
+                if row + col > 7:
+                    continue
+                rad = max(1.0, 3.0 - (row + col) * 0.32)
+                px = bx + col * 11 * sx + (row % 2) * 5 * sx
+                py = by + row * 10 * sy
+                draw.ellipse((px - rad, py - rad, px + rad, py + rad), fill=(86, 84, 80))
+
+    paper.paste(illust, (pad, pad), alpha_img)
+    out = io.BytesIO()
+    paper.save(out, format="JPEG", quality=90, optimize=True)
+    return out.getvalue()
+
+
+def _stylize_photo_zine_local(img_bytes: bytes, focus: Optional[Dict[str, Any]] = None) -> bytes:
+    """
+    Pure classical digital-image-processing Minimal Zine full-color risograph photo clipping
+    mounted on #F0E6D0 warm plant-fiber paper: preserves full natural color with matte editorial
+    risograph halftone grain and organic rough hand-torn / dry-ink edges (zero B&W conversion, zero blue block).
+    """
+    import io
+    import numpy as np
+    from PIL import Image, ImageFilter, ImageOps
+
+    out_w, out_h = 768, 960
+    clip_w, clip_h = 540, 720  # 3:4 portrait clipping
+    pad_x = (out_w - clip_w) // 2
+    pad_y = (out_h - clip_h) // 2
+    paper = _create_zine_paper_canvas(out_w, out_h)
+
+    with Image.open(io.BytesIO(img_bytes)) as raw:
+        im = ImageOps.exif_transpose(raw).convert("RGB")
+        iw, ih = im.size
+        fx = float((focus or {}).get("focus_x", 0.5))
+        fy = float((focus or {}).get("focus_y", 0.22))
+
+        target_ratio = float(clip_w) / float(clip_h)
+        if float(iw) / float(ih) > target_ratio:
+            crop_h = ih
+            crop_w = max(1, int(round(crop_h * target_ratio)))
+            cx = int(fx * iw)
+            x0 = max(0, min(iw - crop_w, cx - crop_w // 2))
+            y0 = 0
+        else:
+            crop_w = iw
+            crop_h = max(1, int(round(crop_w / target_ratio)))
+            cy = int(max(crop_h * 0.34, min(ih - crop_h * 0.34, fy * ih + crop_h * 0.10)))
+            x0 = 0
+            y0 = max(0, min(ih - crop_h, cy - crop_h // 2))
+
+        panel = im.crop((x0, y0, x0 + crop_w, y0 + crop_h)).resize(
+            (clip_w, clip_h), Image.Resampling.LANCZOS
+        )
+        arr = np.asarray(panel, dtype=np.float32) / 255.0
+
+        # Full-color matte risograph tone curve: lifted ink blacks + slight warm highlight paper tint (#F0E6D0)
+        lum = 0.299 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.114 * arr[:, :, 2]
+        # Rich but natural editorial print color balance (preserve natural colors!)
+        color_lift = np.clip(lum[:, :, None] + (arr - lum[:, :, None]) * 1.08, 0.0, 1.0)
+        warm_hi = np.array([242.0 / 255.0, 232.0 / 255.0, 212.0 / 255.0], dtype=np.float32)[None, None, :]
+        ink_lo = np.array([22.0 / 255.0, 20.0 / 25.0, 18.0 / 255.0], dtype=np.float32)[None, None, :]
+        toned = np.clip(ink_lo + np.power(color_lift, 0.96) * (warm_hi - ink_lo), 0.0, 1.0)
+
+        # Subtle halftone dot print screen + fine analog scan grain
+        yy, xx = np.mgrid[0:clip_h, 0:clip_w].astype(np.float32)
+        dot_screen = 0.018 * (np.sin(xx * 1.45 + yy * 0.85) * np.cos(xx * 0.85 - yy * 1.45))
+        rng_g = np.random.default_rng(109)
+        fine_grain = rng_g.normal(0.0, 0.022, (clip_h, clip_w, 1)).astype(np.float32)
+        printed = np.clip(toned + dot_screen[:, :, None] + fine_grain, 0.0, 1.0)
+        clip_im = Image.fromarray((printed * 255.0).astype(np.uint8), mode="RGB")
+
+    # Organic rough hand-torn / dry-ink edge mask around the 3:4 portrait rectangle
+    yy, xx = np.mgrid[0:clip_h, 0:clip_w].astype(np.float32)
+    rng_e = np.random.default_rng(313)
+    top_wobble = 6.0 + 3.2 * np.sin(xx[0, :] * 0.07) + 2.0 * np.cos(xx[0, :] * 0.19) + rng_e.uniform(-2.0, 2.0, clip_w)
+    bot_wobble = 6.0 + 3.2 * np.sin(xx[0, :] * 0.08 + 1.4) + 2.0 * np.cos(xx[0, :] * 0.21) + rng_e.uniform(-2.0, 2.0, clip_w)
+    left_wobble = 6.0 + 3.2 * np.sin(yy[:, 0] * 0.065) + 2.0 * np.cos(yy[:, 0] * 0.18) + rng_e.uniform(-2.0, 2.0, clip_h)
+    right_wobble = 6.0 + 3.2 * np.sin(yy[:, 0] * 0.075 + 2.1) + 2.0 * np.cos(yy[:, 0] * 0.22) + rng_e.uniform(-2.0, 2.0, clip_h)
+
+    dist_edge = np.minimum(
+        np.minimum(yy - top_wobble[None, :], (clip_h - 1 - bot_wobble[None, :]) - yy),
+        np.minimum(xx - left_wobble[:, None], (clip_w - 1 - right_wobble[:, None]) - xx),
+    )
+    edge_stipple = rng_e.normal(0.0, 1.6, (clip_h, clip_w)).astype(np.float32)
+    alpha_arr = np.clip((dist_edge + edge_stipple) / 3.2, 0.0, 1.0)
+    edge_mask = Image.fromarray((alpha_arr * 255.0).astype(np.uint8), mode="L").filter(ImageFilter.GaussianBlur(radius=0.8))
+
+    paper.paste(clip_im, (pad_x, pad_y), edge_mask)
+    out = io.BytesIO()
+    paper.save(out, format="JPEG", quality=90, optimize=True)
+    return out.getvalue()
+
+
+_REVIVAL_FONT_CACHE: Dict[str, Any] = {}
+
+
+def _get_revival_font(kind: str, px_size: int):
+    import os
+    from PIL import ImageFont
+
+    key = f"{kind}:{px_size}"
+    cached = _REVIVAL_FONT_CACHE.get(key)
+    if cached is not None:
+        return cached
+    base_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "static", "poster-assets", "fonts"))
+    fname = "LongCang-Regular.ttf" if kind == "cn" else "PatrickHand-Regular.ttf"
+    fpath = os.path.join(base_dir, fname)
+    font = ImageFont.truetype(fpath, px_size)
+    _REVIVAL_FONT_CACHE[key] = font
+    return font
+
+
+def _get_zine_font(kind: str, px_size: int):
+    import os
+    from PIL import ImageFont
+
+    key = f"zine:{kind}:{px_size}"
+    cached = _REVIVAL_FONT_CACHE.get(key)
+    if cached is not None:
+        return cached
+    base_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "static", "poster-assets", "fonts"))
+    if kind == "cn":
+        fname = "NotoSerifSC-Regular.ttf"
+    elif kind == "en_bold":
+        fname = "CourierPrime-Bold.ttf"
+    else:
+        fname = "CourierPrime-Regular.ttf"
+    fpath = os.path.join(base_dir, fname)
+    if not os.path.exists(fpath):
+        return _get_revival_font("cn" if kind == "cn" else "en", px_size)
+    font = ImageFont.truetype(fpath, px_size)
+    if kind == "cn" and hasattr(font, "set_variation_by_axes"):
+        try:
+            font.set_variation_by_axes([400])
+        except Exception:
+            pass
+    _REVIVAL_FONT_CACHE[key] = font
+    return font
+
+
+def _make_zine_font_resolver(font_style: str):
+    """
+    Returns (font_fn, en_scale) for the Minimal Zine poster according to the chosen font_style:
+      - handwriting (文艺手写): LongCang + PatrickHand
+      - athletic    (速度斜体): NotoSansSC w500 + BarlowCondensed-SemiBoldItalic / BoldItalic
+      - bold        (现代黑体): NotoSansSC w600 + Barlow-Medium / Bold
+      - serif       (backward compat): NotoSerifSC + CourierPrime-Regular / Bold
+    """
+    import os
+    from PIL import ImageFont
+
+    fs = (font_style or "bold").strip().lower()
+    if fs == "serif":
+        return _get_zine_font, 0.98
+
+    base_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "static", "poster-assets", "fonts"))
+
+    def _resolve(kind: str, px_size: int):
+        eff_sz = int(round(px_size * 1.14)) if (fs == "handwriting" and kind == "cn") else px_size
+        key = f"zine:{fs}:{kind}:{eff_sz}"
+        cached = _REVIVAL_FONT_CACHE.get(key)
+        if cached is not None:
+            return cached
+
+        weight_axis = None
+        if fs == "handwriting":
+            fname = "LongCang-Regular.ttf" if kind == "cn" else "PatrickHand-Regular.ttf"
+        elif fs == "athletic":
+            if kind == "cn":
+                fname = "NotoSansSC-Variable.ttf"
+                weight_axis = 500
+            elif kind == "en_bold":
+                fname = "BarlowCondensed-BoldItalic.ttf"
+            else:
+                fname = "BarlowCondensed-SemiBoldItalic.ttf"
+        else:  # "bold" default
+            if kind == "cn":
+                fname = "NotoSansSC-Variable.ttf"
+                weight_axis = 600
+            elif kind == "en_bold":
+                fname = "Barlow-Bold.ttf"
+            else:
+                fname = "Barlow-Medium.ttf"
+
+        fpath = os.path.join(base_dir, fname)
+        if not os.path.exists(fpath):
+            return _get_zine_font(kind, px_size)
+
+        font = ImageFont.truetype(fpath, eff_sz)
+        if weight_axis is not None and hasattr(font, "set_variation_by_axes"):
+            try:
+                font.set_variation_by_axes([weight_axis])
+            except Exception:
+                pass
+        _REVIVAL_FONT_CACHE[key] = font
+        return font
+
+    en_scale = 0.96 if fs == "handwriting" else (1.06 if fs == "athletic" else 1.00)
+    return _resolve, en_scale
+
+
+def _strip_emojis_for_handwriting(text: str) -> str:
+    import re
+
+    if not text:
+        return ""
+    cleaned = re.sub(r"[\U00010000-\U0010ffff\u2600-\u27bf\ufe0e\ufe0f\u200d]+", "", text)
+    return re.sub(r"\s{2,}", " ", cleaned).strip()
+
+
+def _is_en_hand_char(ch: str) -> bool:
+    code = ord(ch)
+    if 0x20 <= code <= 0x7E:
+        return True
+    return ch in "·•"
+
+
+def _split_mixed_runs(text: str):
+    runs = []
+    cur_kind = None
+    cur_buf = []
+    for ch in text:
+        kind = "en" if _is_en_hand_char(ch) else "cn"
+        if kind != cur_kind and cur_buf:
+            runs.append((cur_kind, "".join(cur_buf)))
+            cur_buf = []
+        cur_kind = kind
+        cur_buf.append(ch)
+    if cur_buf:
+        runs.append((cur_kind, "".join(cur_buf)))
+    return runs
+
+
+def _measure_mixed_text(
+    draw,
+    text: str,
+    cn_size: int,
+    en_size: Optional[int] = None,
+    font_fn=None,
+    en_kind: str = "en",
+) -> float:
+    if not text:
+        return 0.0
+    es = en_size or cn_size
+    resolver = font_fn or _get_revival_font
+    total = 0.0
+    for kind, seg in _split_mixed_runs(text):
+        font = resolver("cn" if kind == "cn" else en_kind, cn_size if kind == "cn" else es)
+        total += draw.textlength(seg, font=font)
+    return total
+
+
+def _draw_mixed_text(
+    draw,
+    text: str,
+    x: float,
+    y: float,
+    fill,
+    cn_size: int,
+    en_size: Optional[int] = None,
+    align: str = "left",
+    font_fn=None,
+    en_kind: str = "en",
+    baseline_align: bool = False,
+):
+    if not text:
+        return
+    es = en_size or cn_size
+    resolver = font_fn or _get_revival_font
+    total_w = _measure_mixed_text(draw, text, cn_size, es, font_fn=resolver, en_kind=en_kind) if align in ("right", "center") else 0.0
+    if align == "right":
+        cur_x = x - total_w
+    elif align == "center":
+        cur_x = x - total_w / 2.0
+    else:
+        cur_x = x
+    if baseline_align:
+        cn_ascent = resolver("cn", cn_size).getmetrics()[0]
+        baseline_y = y + cn_ascent
+        for kind, seg in _split_mixed_runs(text):
+            font = resolver("cn" if kind == "cn" else en_kind, cn_size if kind == "cn" else es)
+            draw.text((cur_x, baseline_y), seg, fill=fill, font=font, anchor="ls")
+            cur_x += draw.textlength(seg, font=font)
+        return
+    for kind, seg in _split_mixed_runs(text):
+        font = resolver("cn" if kind == "cn" else en_kind, cn_size if kind == "cn" else es)
+        y_off = int(round((cn_size - es) * 0.28)) if kind == "en" and es < cn_size else 0
+        draw.text((cur_x, y + y_off), seg, fill=fill, font=font)
+        cur_x += draw.textlength(seg, font=font)
+
+
+def _draw_fitted_mixed_text(
+    draw,
+    text: str,
+    x: float,
+    y: float,
+    max_width: float,
+    max_cn: int,
+    min_cn: int,
+    fill,
+    en_scale: float = 0.94,
+    align: str = "left",
+    font_fn=None,
+    en_kind: str = "en",
+    baseline_align: bool = False,
+):
+    clean = _strip_emojis_for_handwriting(text)
+    if not clean:
+        return
+    sz = max_cn
+    while sz > min_cn and _measure_mixed_text(draw, clean, sz, int(round(sz * en_scale)), font_fn=font_fn, en_kind=en_kind) > max_width:
+        sz -= 2
+    en_sz = int(round(sz * en_scale))
+    out = clean
+    if _measure_mixed_text(draw, out, sz, en_sz, font_fn=font_fn, en_kind=en_kind) > max_width:
+        acc = ""
+        for ch in out:
+            if _measure_mixed_text(draw, acc + ch + "…", sz, en_sz, font_fn=font_fn, en_kind=en_kind) > max_width:
+                break
+            acc += ch
+        out = (acc or out[:1]) + "…"
+    _draw_mixed_text(
+        draw,
+        out,
+        x,
+        y,
+        fill,
+        sz,
+        en_sz,
+        align=align,
+        font_fn=font_fn,
+        en_kind=en_kind,
+        baseline_align=baseline_align,
+    )
+
+
+def _wrap_mixed_lines(
+    draw,
+    text: str,
+    max_width: float,
+    cn_size: int,
+    max_lines: int = 4,
+    font_fn=None,
+    en_kind: str = "en",
+) -> List[str]:
+    clean = _strip_emojis_for_handwriting(text)
+    if not clean:
+        return []
+    en_sz = int(round(cn_size * 0.92))
+    lines: List[str] = []
+    cur = ""
+    for i, ch in enumerate(clean):
+        if ch == "\n":
+            lines.append(cur)
+            cur = ""
+            if len(lines) >= max_lines:
+                return lines
+            continue
+        if _measure_mixed_text(draw, cur + ch, cn_size, en_sz, font_fn=font_fn, en_kind=en_kind) > max_width and cur:
+            if len(lines) == max_lines - 1:
+                acc = cur
+                while acc and _measure_mixed_text(draw, acc + "…", cn_size, en_sz, font_fn=font_fn, en_kind=en_kind) > max_width:
+                    acc = acc[:-1]
+                lines.append((acc or cur[:1]) + "…")
+                return lines
+            lines.append(cur)
+            cur = ch
+        else:
+            cur += ch
+    if cur and len(lines) < max_lines:
+        lines.append(cur)
+    return lines[:max_lines]
 
 
 def _detect_photo_face_focus(img_bytes: bytes) -> Dict[str, Any]:
@@ -1313,6 +2151,882 @@ def detect_face_focus_endpoint(req: FaceFocusDetectRequest) -> Dict[str, Any]:
     return {"success": True, **res}
 
 
+PHOTO_REVIVAL_SEEDREAM_PROMPT = (
+    "Transform the reference photo into a poetic hand-drawn watercolor, pencil, and dry-brush illustration page "
+    "on clean off-white textured cotton paper (#F8F7F2). "
+    "Preserve the runner likeness, hair, headwear, glasses, athletic clothing, and natural scenery. "
+    "Redraw the scene completely as a fresh handmade watercolor & colored-pencil illustration, NOT a photo filter and NOT a photorealistic edit. "
+    "Composition: The illustrated subject vignette occupies 48-58% in the center of the square page, with organic rough brush-feathered edges dissolving naturally into the paper, "
+    "and tiny subtle black risograph halftone dot clusters peeking near the bottom-left and bottom-right outer edge of the vignette. "
+    "Keep 42-52% of the surrounding page as completely untouched blank off-white cotton paper (#F8F7F2). "
+    "Vivid color stays localized inside the small illustrated area only. "
+    "STRICTLY AVOID: any text, any letters, any numbers, any dates, any signatures, any watermarks, rectangular frames, photo-filter look."
+)
+
+PHOTO_ZINE_SEEDREAM_PROMPT = (
+    "Vertical 3:4 warm antique handmade mulberry plant-fiber paper sheet (#F0E6D0) filled with delicate multi-toned organic "
+    "straw, olive, and charcoal plant flecks and fine fibers, zero outer border and zero photographic mockup.\n\n"
+    "Use the supplied photograph as an edit target with high preservation: keep every subject's exact facial identity, glasses, headwear, "
+    "pose, athletic outfit, scenery, and FULL NATURAL COLORS clearly recognizable (strictly keep the photograph in full color; do NOT convert to black-and-white). "
+    "Stage the photo as ONE single vertical portrait clipping centered on the #F0E6D0 paper sheet occupying 72-82% of the frame.\n\n"
+    "Print texture: subtle matte risograph / halftone dot grain texture across the color photograph clipping with organic rough "
+    "hand-torn / dry-ink deckled rectangular edges resting softly on the warm #F0E6D0 plant-fiber paper.\n\n"
+    "Flat orthographic scanned editorial zine appearance, diffuse light, natural print absorbency. "
+    "STRICTLY AVOID: black-and-white or monochrome photo, blue color blocks, solid ink panels, split diptychs, "
+    "any text, any letters, any numbers, any dates, any signatures, any watermarks, glossy mockup, or 3D drop shadows."
+)
+
+
+def _call_seedream_photo_revival(
+    img_bytes: bytes,
+    api_key: str,
+    preferred_model: str = "",
+    prompt_override: Optional[str] = None,
+) -> tuple[Optional[bytes], str]:
+    """Calls Volcano Ark Doubao Seedream images/generations endpoint with model fallback."""
+    import base64
+    import requests as ext_req
+
+    default_models = [
+        "doubao-seedream-5-5-261028",
+        "doubao-seedream-5-0-pro-260628",
+        "doubao-seedream-5-0-flash-260915",
+        "doubao-seedream-4-0-20260415",
+    ]
+    pref = (preferred_model or "").strip()
+    candidate_models = [pref, *[m for m in default_models if m != pref]] if pref else default_models
+
+    data_uri = "data:image/jpeg;base64," + base64.b64encode(img_bytes).decode("ascii")
+    prompt_text = (prompt_override or "").strip() or PHOTO_REVIVAL_SEEDREAM_PROMPT
+    last_err = None
+    for model in candidate_models:
+        try:
+            resp = ext_req.post(
+                "https://ark.cn-beijing.volces.com/api/v3/images/generations",
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "model": model,
+                    "prompt": prompt_text,
+                    "image": [data_uri],
+                    "size": "2048x2048",
+                    "n": 1,
+                    "watermark": False,
+                },
+                timeout=90,
+            )
+            if resp.status_code != 200:
+                err_txt = resp.text[:300]
+                is_unavail = resp.status_code == 404 or (
+                    resp.status_code == 400 and any(k in err_txt for k in ("ClosedEndpoint", "ModelNotOpen", "NotFound"))
+                )
+                last_err = RuntimeError(f"Seedream ({model}) HTTP {resp.status_code}: {err_txt}")
+                if is_unavail:
+                    logger.warning(f"[miniapp] Seedream model {model} unavailable, trying next candidate")
+                    continue
+                raise last_err
+
+            data = resp.json()
+            url = ((data.get("data") or [{}])[0] or {}).get("url", "")
+            if not url:
+                raise RuntimeError(f"Seedream ({model}) returned 200 without image URL")
+            dl = ext_req.get(url, timeout=25)
+            if dl.status_code == 200 and dl.content and len(dl.content) > 1000:
+                return dl.content, model
+            raise RuntimeError(f"Seedream ({model}) image download failed: HTTP {dl.status_code}")
+        except Exception as e:
+            last_err = e
+            msg = str(e)
+            if any(k in msg for k in ("ClosedEndpoint", "ModelNotOpen", "NotFound", "HTTP 404")):
+                continue
+            raise
+    if last_err:
+        raise last_err
+    return None, ""
+
+
+@router.post("/revive-photo")
+def revive_photo_endpoint(req: RevivePhotoRequest) -> Dict[str, Any]:
+    """
+    Transforms a user's running/race photo into a stylized poster illustration mounted seamlessly on textured paper
+    with zero embedded text:
+      - style="revival": watercolor & colored-pencil vignette on #F8F7F2 cotton paper
+      - style="zine": dual-panel xerox monochrome + risograph cobalt (#2146B8) minimal zine collage on #DFDDD5 paper
+    Priority: Volcano Ark Doubao Seedream (VOLC_API_KEY) -> DashScope Wanx -> Pillow/NumPy local engine.
+    """
+    import base64
+    import io
+    import requests as ext_req
+    from PIL import Image, ImageOps
+
+    raw_b64 = (req.image_base64 or "").strip()
+    if "," in raw_b64:
+        raw_b64 = raw_b64.split(",", 1)[1]
+    if not raw_b64:
+        return {"success": False, "detail": "missing_image_base64"}
+
+    try:
+        img_bytes = base64.b64decode(raw_b64)
+        with Image.open(io.BytesIO(img_bytes)) as im_check:
+            norm = ImageOps.exif_transpose(im_check).convert("RGB")
+            norm.thumbnail((1280, 1280), Image.Resampling.LANCZOS)
+            norm_buf = io.BytesIO()
+            norm.save(norm_buf, format="JPEG", quality=92)
+            norm_bytes = norm_buf.getvalue()
+    except Exception:
+        return {"success": False, "detail": "invalid_image_data"}
+
+    style_key = (req.style or "revival").strip().lower()
+    is_zine = style_key == "zine"
+    focus = _detect_photo_face_focus(norm_bytes)
+    seedream_prompt = PHOTO_ZINE_SEEDREAM_PROMPT if is_zine else PHOTO_REVIVAL_SEEDREAM_PROMPT
+    dashscope_prompt = PHOTO_ZINE_NO_TEXT_PROMPT if is_zine else PHOTO_REVIVAL_NO_TEXT_PROMPT
+
+    # 1. Primary: Volcano Ark Doubao Seedream (shared VOLC_API_KEY)
+    volc_key = (getattr(settings, "VOLC_API_KEY", "") or "").strip()
+    volc_model = (getattr(settings, "VOLC_IMAGE_MODEL", "") or "").strip()
+    if volc_key:
+        try:
+            seedream_bytes, used_model = _call_seedream_photo_revival(
+                norm_bytes,
+                api_key=volc_key,
+                preferred_model=volc_model,
+                prompt_override=seedream_prompt,
+            )
+            if seedream_bytes:
+                paper_bytes = (
+                    _mount_on_zine_paper_canvas(seedream_bytes, size=1024)
+                    if is_zine
+                    else _mount_on_paper_canvas(seedream_bytes, size=1024, add_halftone_dots=False)
+                )
+                return {
+                    "success": True,
+                    "style": "zine" if is_zine else "revival",
+                    "engine": "seedream",
+                    "model": used_model,
+                    "image_base64": base64.b64encode(paper_bytes).decode("ascii"),
+                }
+        except Exception as e:
+            logger.warning(f"[miniapp] Seedream photo ({style_key}) fallback to DashScope/local: {e}")
+
+    # 2. Secondary: DashScope Wanx2.1 ImageEdit
+    prepared_sq_bytes = _prepare_revival_input_square(norm_bytes, focus=focus, size=768)
+    dashscope_key = (getattr(settings, "DASHSCOPE_API_KEY", "") or "").strip()
+    if dashscope_key:
+        try:
+            import dashscope
+            from dashscope import ImageSynthesis
+
+            dashscope.api_key = dashscope_key
+            prep_b64 = base64.b64encode(prepared_sq_bytes).decode("ascii")
+            resp = ImageSynthesis.call(
+                model="wanx2.1-imageedit",
+                function="stylization_all",
+                base_image_url=f"data:image/jpeg;base64,{prep_b64}",
+                prompt=dashscope_prompt,
+                n=1,
+                watermark=False,
+            )
+            results = getattr(getattr(resp, "output", None), "results", None) or []
+            img_url = ""
+            if results and isinstance(results, list):
+                first = results[0]
+                img_url = first.get("url", "") if isinstance(first, dict) else getattr(first, "url", "")
+            if img_url:
+                dl = ext_req.get(img_url, timeout=20)
+                if dl.status_code == 200 and dl.content and len(dl.content) > 1000:
+                    paper_bytes = (
+                        _mount_on_zine_paper_canvas(dl.content, size=768)
+                        if is_zine
+                        else _mount_on_paper_canvas(dl.content, size=768, add_halftone_dots=True)
+                    )
+                    return {
+                        "success": True,
+                        "style": "zine" if is_zine else "revival",
+                        "engine": "dashscope",
+                        "image_base64": base64.b64encode(paper_bytes).decode("ascii"),
+                    }
+        except Exception as e:
+            logger.warning(f"[miniapp] DashScope photo ({style_key}) fallback to local engine: {e}")
+
+    # 3. Tertiary: Offline Pillow + NumPy stylized vignette engine
+    local_bytes = (
+        _stylize_photo_zine_local(norm_bytes, focus=focus)
+        if is_zine
+        else _stylize_photo_revival_local(norm_bytes, focus=focus)
+    )
+    return {
+        "success": True,
+        "style": "zine" if is_zine else "revival",
+        "engine": "zine_local" if is_zine else "watercolor_local",
+        "image_base64": base64.b64encode(local_bytes).decode("ascii"),
+    }
+
+
+def _trim_excess_paper_margin(
+    im: "Image.Image", pad_ratio: float = 0.14, min_bg_lum: float = 225.0
+) -> "Image.Image":
+    """
+    Trims excessive neutral paper border around vignettes/collages while keeping
+    soft feathered margins intact so illustrations occupy their intended poster stage.
+    """
+    import numpy as np
+    from PIL import Image
+
+    w, h = im.size
+    if w < 64 or h < 64:
+        return im
+    thumb_sz = 128
+    sm = np.asarray(im.resize((thumb_sz, thumb_sz), Image.Resampling.BILINEAR), dtype=np.float32)
+    corners = np.concatenate(
+        [
+            sm[:4, :4].reshape(-1, 3),
+            sm[:4, -4:].reshape(-1, 3),
+            sm[-4:, :4].reshape(-1, 3),
+            sm[-4:, -4:].reshape(-1, 3),
+        ],
+        axis=0,
+    )
+    bg = np.median(corners, axis=0)
+    if float(np.min(bg)) < min_bg_lum or float(np.max(bg) - np.min(bg)) > 24.0:
+        return im
+
+    diff = np.max(np.abs(sm - bg[None, None, :]), axis=2)
+    ys, xs = np.where(diff > 14.0)
+    if len(xs) == 0:
+        return im
+
+    x0_t, x1_t = int(xs.min()), int(xs.max()) + 1
+    y0_t, y1_t = int(ys.min()), int(ys.max()) + 1
+    bw_t, bh_t = x1_t - x0_t, y1_t - y0_t
+    if (bw_t / thumb_sz) >= 0.88 and (bh_t / thumb_sz) >= 0.88:
+        return im
+    if (bw_t / thumb_sz) < 0.20 and (bh_t / thumb_sz) < 0.20:
+        return im
+
+    x0 = int(x0_t * w / thumb_sz)
+    x1 = int(x1_t * w / thumb_sz)
+    y0 = int(y0_t * h / thumb_sz)
+    y1 = int(y1_t * h / thumb_sz)
+    pad = int(round(max(x1 - x0, y1 - y0) * pad_ratio))
+    crop_box = (
+        max(0, x0 - pad),
+        max(0, y0 - pad),
+        min(w, x1 + pad),
+        min(h, y1 + pad),
+    )
+    if crop_box[2] - crop_box[0] < 32 or crop_box[3] - crop_box[1] < 32:
+        return im
+    return im.crop(crop_box)
+
+
+def _draw_poster_avatar_badge(
+    paper,
+    draw,
+    avatar_b64: str,
+    runner_name: str,
+    av_x: int,
+    av_y: int,
+    av_sz: int,
+    ring_color,
+    fallback_fill,
+    initial_fill,
+    font_fn=None,
+    initial_sz: int = 28,
+):
+    """Draws the circular runner avatar badge with initial-letter fallback."""
+    import base64
+    import io
+    from PIL import Image, ImageDraw, ImageOps
+
+    avatar_ok = False
+    raw_av = (avatar_b64 or "").strip()
+    if "," in raw_av:
+        raw_av = raw_av.split(",", 1)[1]
+    if raw_av:
+        try:
+            with Image.open(io.BytesIO(base64.b64decode(raw_av))) as av_raw:
+                av_im = ImageOps.exif_transpose(av_raw).convert("RGB").resize((av_sz, av_sz), Image.Resampling.LANCZOS)
+                mask = Image.new("L", (av_sz, av_sz), 0)
+                ImageDraw.Draw(mask).ellipse((0, 0, av_sz - 1, av_sz - 1), fill=255)
+                paper.paste(av_im, (av_x, av_y), mask)
+                draw.ellipse((av_x, av_y, av_x + av_sz, av_y + av_sz), outline=ring_color, width=2)
+                avatar_ok = True
+        except Exception:
+            avatar_ok = False
+    if not avatar_ok:
+        draw.ellipse((av_x, av_y, av_x + av_sz, av_y + av_sz), fill=fallback_fill, outline=ring_color, width=2)
+        _draw_mixed_text(
+            draw,
+            runner_name[:1],
+            av_x + av_sz // 2,
+            av_y + int(round((av_sz - initial_sz) * 0.35)),
+            initial_fill,
+            initial_sz,
+            initial_sz,
+            align="center",
+            font_fn=font_fn,
+        )
+
+
+def _draw_poster_qr_box(
+    paper,
+    draw,
+    qrcode_b64: str,
+    qr_x: int,
+    qr_y: int,
+    qr_sz: int,
+    radius: int,
+    bg_fill,
+    outline_color,
+    inner_pad: int,
+):
+    """Draws the miniapp footer QR frame."""
+    import base64
+    import io
+    from PIL import Image
+
+    draw.rounded_rectangle((qr_x, qr_y, qr_x + qr_sz, qr_y + qr_sz), radius=radius, fill=bg_fill, outline=outline_color, width=2)
+    raw_qr = (qrcode_b64 or "").strip()
+    if "," in raw_qr:
+        raw_qr = raw_qr.split(",", 1)[1]
+    if raw_qr:
+        try:
+            with Image.open(io.BytesIO(base64.b64decode(raw_qr))) as qr_raw:
+                qr_im = qr_raw.convert("RGB").resize((qr_sz - inner_pad * 2, qr_sz - inner_pad * 2), Image.Resampling.LANCZOS)
+                paper.paste(qr_im, (qr_x + inner_pad, qr_y + inner_pad))
+        except Exception:
+            pass
+
+
+def _render_zine_poster(req: RenderRevivalPosterRequest) -> Dict[str, Any]:
+    """
+    Renders the complete 1.5x retina (1125 x 1890) Minimal Zine personal share poster
+    using NotoSerifSC + CourierPrime on warm #F0E6D0 handmade mulberry plant-fiber paper
+    with riso vermilion (#C83E2B) accent, strict single-baseline alignment across mixed fonts,
+    and asymmetric lower-left full-color photo clipping + compact lower-right colophon/QR.
+    """
+    import base64
+    import io
+    import os
+    import numpy as np
+    from PIL import Image, ImageDraw, ImageFilter, ImageOps
+
+    SCALE = 1.5
+    def S(val: float) -> int:
+        return int(round(val * SCALE))
+
+    W, H = S(750), S(1260)  # 1125 x 1890
+    padX = S(56)
+    contentW = W - padX * 2
+
+    paper = _create_zine_paper_canvas(W, H)
+    draw = ImageDraw.Draw(paper)
+
+    ink_dark = (36, 33, 29)
+    ink_body = (52, 48, 42)
+    ink_muted = (116, 109, 96)
+    vermilion = (200, 62, 43)
+
+    zine_font_fn, en_scale = _make_zine_font_resolver(req.font_style)
+
+    runner_name = _strip_emojis_for_handwriting(req.runner_name or "跑者")[:12] or "跑者"
+    date_dot = (req.date_str or "").replace("-", ".").strip() or "TODAY"
+    run_title = _strip_emojis_for_handwriting(req.title or ("比赛完赛手记" if req.is_race else "晨间慢跑"))
+    if not run_title:
+        run_title = "比赛完赛手记" if req.is_race else "晨间慢跑"
+    dist_str = f"{float(req.distance_km or 0):.2f}"
+    pace_str = _strip_emojis_for_handwriting(req.avg_pace_str or "—") or "—"
+    dur_str = _strip_emojis_for_handwriting(req.duration_str or "00:00") or "00:00"
+
+    # ── Zone 1 (upper open paper): Top-Left Baseline-Aligned Metrics & Top-Right Runner Signature ──
+    eyebrow = f"{'RACE ARCHIVE' if req.is_race else 'MORNING RUN'} / {date_dot}"
+    _draw_fitted_mixed_text(
+        draw,
+        eyebrow,
+        padX,
+        S(68),
+        S(400),
+        S(15),
+        S(13),
+        ink_muted,
+        en_scale=en_scale,
+        font_fn=zine_font_fn,
+        baseline_align=True,
+    )
+
+    av_sz = S(40)
+    av_x = W - padX - av_sz
+    av_y = S(62)
+    _draw_poster_avatar_badge(
+        paper,
+        draw,
+        req.avatar_base64 or "",
+        runner_name,
+        av_x,
+        av_y,
+        av_sz,
+        ring_color=(198, 188, 166),
+        fallback_fill=(226, 215, 192),
+        initial_fill=ink_dark,
+        font_fn=zine_font_fn,
+        initial_sz=S(18),
+    )
+
+    _draw_fitted_mixed_text(
+        draw,
+        runner_name,
+        av_x - S(12),
+        S(70),
+        S(170),
+        S(20),
+        S(15),
+        ink_body,
+        en_scale=en_scale,
+        align="right",
+        font_fn=zine_font_fn,
+        baseline_align=True,
+    )
+
+    # Distance + "km" on one exact typographic baseline (anchor="ls")
+    dist_font = zine_font_fn("en_bold", S(74))
+    km_font = zine_font_fn("en_bold", S(26))
+    dist_base_y = S(118) + dist_font.getmetrics()[0]
+    draw.text((padX, dist_base_y), dist_str, fill=ink_dark, font=dist_font, anchor="ls")
+    dist_w = draw.textlength(dist_str, font=dist_font)
+    draw.text((padX + dist_w + S(10), dist_base_y), "km", fill=vermilion, font=km_font, anchor="ls")
+
+    meta_parts = [
+        f"配速 {pace_str}/km",
+        f"净成绩 {dur_str}" if req.is_race else f"用时 {dur_str}",
+    ]
+    if req.avg_hr:
+        meta_parts.append(f"心率 {int(req.avg_hr)} bpm")
+    if req.elevation_gain_m and float(req.elevation_gain_m) > 0:
+        meta_parts.append(f"爬升 +{int(round(float(req.elevation_gain_m)))}m")
+    _draw_fitted_mixed_text(
+        draw,
+        "  ·  ".join(meta_parts),
+        padX,
+        S(214),
+        contentW,
+        S(20),
+        S(14),
+        ink_muted,
+        en_scale=en_scale,
+        font_fn=zine_font_fn,
+        baseline_align=True,
+    )
+
+    if req.show_daily_plan and req.plan_text:
+        _draw_fitted_mixed_text(
+            draw,
+            _strip_emojis_for_handwriting(req.plan_text),
+            padX,
+            S(252),
+            contentW,
+            S(16),
+            S(13),
+            ink_muted,
+            en_scale=en_scale,
+            font_fn=zine_font_fn,
+            baseline_align=True,
+        )
+
+    # ── Zone 2 (upper-mid right open paper): Asymmetric Floating Margin-Note Commentary ──
+    comm_x = S(210)
+    comm_w = W - padX - comm_x
+    tag_clean = _strip_emojis_for_handwriting(req.highlight_tag or "")
+    eyebrow_comm = f"— {'Canova 完赛手记' if req.is_race else 'Canova 随笔'}{f' · {tag_clean}' if tag_clean else ''}"
+    _draw_fitted_mixed_text(
+        draw,
+        eyebrow_comm,
+        comm_x,
+        S(340),
+        comm_w,
+        S(18),
+        S(14),
+        vermilion,
+        en_scale=en_scale,
+        font_fn=zine_font_fn,
+        baseline_align=True,
+    )
+
+    comm_clean = _strip_emojis_for_handwriting(req.commentary or "")
+    if not req.hide_commentary and comm_clean:
+        quote_str = f"“{comm_clean}”"
+        c_sz = S(21 if len(comm_clean) > 38 else 24)
+        line_h = S(34 if len(comm_clean) > 38 else 38)
+        lines = _wrap_mixed_lines(draw, quote_str, comm_w, c_sz, max_lines=3, font_fn=zine_font_fn)
+        for idx, ln in enumerate(lines):
+            _draw_mixed_text(
+                draw,
+                ln,
+                comm_x,
+                S(380) + idx * line_h,
+                ink_body,
+                c_sz,
+                int(round(c_sz * en_scale)),
+                font_fn=zine_font_fn,
+                baseline_align=True,
+            )
+    elif not req.hide_commentary and req.is_critique_hidden:
+        _draw_mixed_text(
+            draw,
+            "教练随笔已设为隐私可见",
+            comm_x,
+            S(386),
+            ink_muted,
+            S(20),
+            int(round(S(20) * en_scale)),
+            font_fn=zine_font_fn,
+            baseline_align=True,
+        )
+    else:
+        _draw_mixed_text(
+            draw,
+            "“把每一次奔跑，写进日常纸页。”",
+            comm_x,
+            S(386),
+            ink_muted,
+            S(22),
+            int(round(S(22) * en_scale)),
+            font_fn=zine_font_fn,
+            baseline_align=True,
+        )
+
+    # ── Zone 3 (lower-left corner): Full-Color Riso Photo Clipping + Title/Micro Archive Under Clipping ──
+    ill_bytes = None
+    raw_ill = (req.illustration_base64 or "").strip()
+    if "," in raw_ill:
+        raw_ill = raw_ill.split(",", 1)[1]
+    if raw_ill:
+        try:
+            decoded_ill = base64.b64decode(raw_ill)
+            if req.is_raw_photo:
+                ill_bytes = _stylize_photo_zine_local(
+                    decoded_ill,
+                    focus={"focus_x": req.photo_focus_x, "focus_y": req.photo_focus_y},
+                )
+            else:
+                ill_bytes = decoded_ill
+        except Exception:
+            ill_bytes = None
+
+    if not ill_bytes:
+        default_ill_path = os.path.abspath(
+            os.path.join(os.path.dirname(__file__), "..", "static", "poster-assets", "zine-runner.jpg")
+        )
+        if os.path.exists(default_ill_path):
+            with open(default_ill_path, "rb") as f:
+                ill_bytes = f.read()
+
+    box_x, box_y, box_w, box_h = S(52), S(568), S(410), S(546)
+    if ill_bytes:
+        try:
+            with Image.open(io.BytesIO(ill_bytes)) as ill_raw:
+                ill = ImageOps.exif_transpose(ill_raw).convert("RGB")
+                ill = _trim_excess_paper_margin(ill, pad_ratio=0.05, min_bg_lum=200.0)
+                ill = ImageOps.contain(ill, (box_w, box_h), Image.Resampling.LANCZOS)
+                iw, ih = ill.size
+                yy, xx = np.mgrid[0:ih, 0:iw].astype(np.float32)
+                rng_edge = np.random.default_rng(91)
+                wobble_x = 1.5 + rng_edge.normal(0.0, 1.0, (ih, iw)).astype(np.float32)
+                dx = np.minimum(xx, (iw - 1) - xx) / max(1.0, min(iw, ih) * 0.045)
+                dy = np.minimum(yy, (ih - 1) - yy) / max(1.0, min(iw, ih) * 0.045)
+                edge_a = np.clip(np.minimum(dx, dy) + (wobble_x - 1.5) * 0.12, 0.0, 1.0)
+                mask = Image.fromarray((edge_a * 255.0).astype(np.uint8), mode="L").filter(
+                    ImageFilter.GaussianBlur(radius=1.8)
+                )
+                paste_x = box_x
+                paste_y = box_y + (box_h - ih)
+                paper.paste(ill, (paste_x, paste_y), mask)
+        except Exception as e:
+            logger.warning(f"[miniapp] Zine poster Zone 3 illustration error: {e}")
+
+    # Caption tightly anchored directly beneath the lower-left photo clipping (baseline aligned)
+    cap_max_w = S(375)
+    _draw_fitted_mixed_text(
+        draw,
+        run_title,
+        box_x,
+        S(1134),
+        cap_max_w,
+        S(23),
+        S(17),
+        ink_dark,
+        en_scale=en_scale,
+        font_fn=zine_font_fn,
+        baseline_align=True,
+    )
+    field_caption = f"ARCHIVE · {date_dot} · {dist_str} KM · RISO PRINT · FRAG."
+    _draw_fitted_mixed_text(
+        draw,
+        field_caption,
+        box_x,
+        S(1172),
+        cap_max_w,
+        S(11),
+        S(9),
+        ink_muted,
+        en_scale=en_scale,
+        font_fn=zine_font_fn,
+        baseline_align=True,
+    )
+
+    # ── Zone 4 (lower-right open space): Compact QR + Right-Aligned Colophon (NO full-width bottom bar) ──
+    qr_sz = S(84)
+    qr_x = W - padX - qr_sz
+    qr_y = S(1018)
+    _draw_poster_qr_box(
+        paper,
+        draw,
+        req.qrcode_base64 or "",
+        qr_x,
+        qr_y,
+        qr_sz,
+        radius=S(6),
+        bg_fill=(251, 248, 240),
+        outline_color=(200, 191, 168),
+        inner_pad=S(4),
+    )
+
+    col_max_w = S(245)
+    journal_tag = f"RUNNING ZINE · {'RACE ARCHIVE' if req.is_race else 'DAILY LOG'}"
+    _draw_fitted_mixed_text(
+        draw,
+        journal_tag,
+        W - padX,
+        S(1122),
+        col_max_w,
+        S(11),
+        S(9),
+        ink_muted,
+        en_scale=en_scale,
+        align="right",
+        font_fn=zine_font_fn,
+        baseline_align=True,
+    )
+    _draw_fitted_mixed_text(
+        draw,
+        f"万跑团 · {runner_name} 的跑步手记",
+        W - padX,
+        S(1148),
+        col_max_w,
+        S(18),
+        S(14),
+        ink_dark,
+        en_scale=en_scale,
+        align="right",
+        font_fn=zine_font_fn,
+        baseline_align=True,
+    )
+
+    out = io.BytesIO()
+    paper.save(out, format="JPEG", quality=92, optimize=True)
+    return {
+        "success": True,
+        "poster_style": "zine",
+        "width": W,
+        "height": H,
+        "image_base64": base64.b64encode(out.getvalue()).decode("ascii"),
+    }
+
+
+@router.post("/render-revival-poster")
+def render_revival_poster_endpoint(req: RenderRevivalPosterRequest) -> Dict[str, Any]:
+    """
+    Renders the complete 1.5x retina (1125 x 1890) personal share poster:
+      - poster_style="revival": Photo-Revival watercolor paper poster (LongCang + PatrickHand on #F8F7F2)
+      - poster_style="zine": Minimal Zine archive poster (NotoSerifSC + CourierPrime on #DFDDD5 with #2146B8 cobalt accent)
+    with 4 strictly disjoint non-overlapping zones.
+    """
+    if (req.poster_style or "revival").strip().lower() == "zine":
+        return _render_zine_poster(req)
+
+    import base64
+    import io
+    import os
+    import numpy as np
+    from PIL import Image, ImageDraw, ImageFilter, ImageOps
+
+    SCALE = 1.5
+    def S(val: float) -> int:
+        return int(round(val * SCALE))
+
+    W, H = S(750), S(1260)  # 1125 x 1890
+    padX = S(68)
+    contentW = W - padX * 2
+
+    paper = _create_cotton_paper_canvas(W, H)
+    draw = ImageDraw.Draw(paper)
+
+    ink_dark = (28, 25, 23)
+    ink_body = (41, 37, 36)
+    ink_muted = (87, 83, 78)
+    ink_subtle = (140, 133, 123)
+    terracotta = (194, 65, 12)
+    rule_line = (230, 226, 217)
+
+    runner_name = _strip_emojis_for_handwriting(req.runner_name or "跑者")[:12] or "跑者"
+    date_dot = (req.date_str or "").replace("-", ".").strip() or "TODAY"
+    run_title = _strip_emojis_for_handwriting(req.title or ("比赛完赛手记" if req.is_race else "晨间慢跑"))
+    if not run_title:
+        run_title = "比赛完赛手记" if req.is_race else "晨间慢跑"
+    dist_str = f"{float(req.distance_km or 0):.2f}"
+    pace_str = _strip_emojis_for_handwriting(req.avg_pace_str or "—") or "—"
+    dur_str = _strip_emojis_for_handwriting(req.duration_str or "00:00") or "00:00"
+
+    # ── Zone 1 (logical y = 66 .. 302): Upper-Left Handwritten Metrics & Top-Right Runner Signature ──
+    eyebrow = f"{'RACE ARCHIVE' if req.is_race else 'MORNING RUN'} / {date_dot}"
+    _draw_mixed_text(draw, eyebrow, padX, S(68), ink_subtle, S(17), S(17))
+
+    av_sz = S(40)
+    av_x = W - padX - av_sz
+    av_y = S(62)
+    avatar_ok = False
+    raw_av = (req.avatar_base64 or "").strip()
+    if "," in raw_av:
+        raw_av = raw_av.split(",", 1)[1]
+    if raw_av:
+        try:
+            with Image.open(io.BytesIO(base64.b64decode(raw_av))) as av_raw:
+                av_im = ImageOps.exif_transpose(av_raw).convert("RGB").resize((av_sz, av_sz), Image.Resampling.LANCZOS)
+                mask = Image.new("L", (av_sz, av_sz), 0)
+                ImageDraw.Draw(mask).ellipse((0, 0, av_sz - 1, av_sz - 1), fill=255)
+                paper.paste(av_im, (av_x, av_y), mask)
+                draw.ellipse((av_x, av_y, av_x + av_sz, av_y + av_sz), outline=(214, 211, 201), width=2)
+                avatar_ok = True
+        except Exception:
+            avatar_ok = False
+    if not avatar_ok:
+        draw.ellipse((av_x, av_y, av_x + av_sz, av_y + av_sz), fill=(231, 226, 214), outline=(214, 211, 201), width=2)
+        _draw_mixed_text(draw, runner_name[:1], av_x + S(10), av_y + S(7), (68, 64, 60), S(19), S(19))
+
+    _draw_fitted_mixed_text(draw, runner_name, av_x - S(12), S(70), S(170), S(22), S(16), (68, 64, 60), align="right")
+    _draw_fitted_mixed_text(draw, run_title, padX, S(104), S(440), S(32), S(22), ink_dark)
+
+    _draw_mixed_text(draw, dist_str, padX, S(152), ink_dark, S(76), S(76))
+    dist_w = _measure_mixed_text(draw, dist_str, S(76), S(76))
+    _draw_mixed_text(draw, "km", padX + dist_w + S(10), S(198), terracotta, S(26), S(26))
+
+    meta_parts = [
+        f"配速 {pace_str}/km",
+        f"净成绩 {dur_str}" if req.is_race else f"用时 {dur_str}",
+    ]
+    if req.avg_hr:
+        meta_parts.append(f"心率 {int(req.avg_hr)} bpm")
+    if req.elevation_gain_m and float(req.elevation_gain_m) > 0:
+        meta_parts.append(f"爬升 +{int(round(float(req.elevation_gain_m)))}m")
+    _draw_fitted_mixed_text(draw, "  ·  ".join(meta_parts), padX, S(248), contentW, S(22), S(16), ink_muted)
+
+    if req.show_daily_plan and req.plan_text:
+        _draw_fitted_mixed_text(draw, _strip_emojis_for_handwriting(req.plan_text), padX, S(282), contentW, S(17), S(14), ink_subtle)
+
+    # ── Zone 2 (logical y = 328 .. 508): Asymmetric Margin-Note Canova Commentary ──
+    comm_x = S(128)
+    comm_w = W - padX - comm_x  # S(554)
+    tag_clean = _strip_emojis_for_handwriting(req.highlight_tag or "")
+    eyebrow_comm = f"— {'Canova 完赛手记' if req.is_race else 'Canova 随笔'}{f' · {tag_clean}' if tag_clean else ''}"
+    _draw_fitted_mixed_text(draw, eyebrow_comm, comm_x, S(332), comm_w, S(20), S(16), terracotta)
+
+    comm_clean = _strip_emojis_for_handwriting(req.commentary or "")
+    if not req.hide_commentary and comm_clean:
+        quote_str = f"“{comm_clean}”"
+        c_sz = S(24 if len(comm_clean) > 40 else 28)
+        line_h = S(35 if len(comm_clean) > 40 else 40)
+        lines = _wrap_mixed_lines(draw, quote_str, comm_w, c_sz, max_lines=3)
+        for idx, ln in enumerate(lines):
+            _draw_mixed_text(draw, ln, comm_x, S(372) + idx * line_h, ink_body, c_sz, int(round(c_sz * 0.92)))
+    elif not req.hide_commentary and req.is_critique_hidden:
+        _draw_mixed_text(draw, "教练随笔已设为隐私可见", comm_x, S(380), ink_subtle, S(22), S(20))
+    else:
+        _draw_mixed_text(draw, "“把每一次奔跑，写进日常纸页。”", comm_x, S(382), ink_muted, S(24), S(22))
+
+    # ── Zone 3 (logical y = 528 .. 1018): Lower-Anchored Illustration Stage (ZERO text inside) ──
+    ill_bytes = None
+    raw_ill = (req.illustration_base64 or "").strip()
+    if "," in raw_ill:
+        raw_ill = raw_ill.split(",", 1)[1]
+    if raw_ill:
+        try:
+            decoded_ill = base64.b64decode(raw_ill)
+            if req.is_raw_photo:
+                ill_bytes = _stylize_photo_revival_local(
+                    decoded_ill,
+                    focus={"focus_x": req.photo_focus_x, "focus_y": req.photo_focus_y},
+                )
+            else:
+                ill_bytes = decoded_ill
+        except Exception:
+            ill_bytes = None
+
+    if not ill_bytes:
+        default_ill_path = os.path.abspath(
+            os.path.join(os.path.dirname(__file__), "..", "static", "poster-assets", "revival-runner.jpg")
+        )
+        if os.path.exists(default_ill_path):
+            with open(default_ill_path, "rb") as f:
+                ill_bytes = f.read()
+
+    if ill_bytes:
+        try:
+            with Image.open(io.BytesIO(ill_bytes)) as ill_raw:
+                ill = ImageOps.exif_transpose(ill_raw).convert("RGB")
+                ill = _trim_excess_paper_margin(ill, pad_ratio=0.14)
+                box_x, box_y, box_w, box_h = S(66), S(488), S(618), S(546)
+                ill = ImageOps.contain(ill, (box_w, box_h), Image.Resampling.LANCZOS)
+                iw, ih = ill.size
+                yy, xx = np.mgrid[0:ih, 0:iw].astype(np.float32)
+                dx = np.minimum(xx, (iw - 1) - xx) / max(1.0, min(iw, ih) * 0.12)
+                dy = np.minimum(yy, (ih - 1) - yy) / max(1.0, min(iw, ih) * 0.12)
+                edge_a = np.clip(np.minimum(dx, dy), 0.0, 1.0)
+                mask = Image.fromarray((edge_a * 255.0).astype(np.uint8), mode="L").filter(
+                    ImageFilter.GaussianBlur(radius=4)
+                )
+                paper.paste(ill, (box_x + (box_w - iw) // 2, box_y + (box_h - ih) // 2), mask)
+        except Exception as e:
+            logger.warning(f"[miniapp] Poster Zone 3 illustration error: {e}")
+
+    # Centered micro archive caption directly beneath the lower illustration
+    field_caption = f"FIELD NOTE  /  {date_dot}  ·  {dist_str} KM"
+    _draw_mixed_text(draw, field_caption, W / 2.0, S(1046), ink_subtle, S(16), S(16), align="center")
+
+    # ── Zone 4 (logical y = 1094 .. 1218): Bottom 万跑团 Archive Footer & Minimal QR ──
+    draw.line((padX, S(1094), padX + contentW, S(1094)), fill=rule_line, width=1)
+    qr_sz = S(82)
+    qr_x = W - padX - qr_sz
+    qr_y = S(1114)
+    left_max = qr_x - padX - S(18)
+
+    journal_tag = f"RUNNING JOURNAL · {'RACE ARCHIVE' if req.is_race else 'DAILY LOG'}"
+    _draw_fitted_mixed_text(draw, journal_tag, padX, S(1122), left_max, S(16), S(13), ink_subtle)
+    _draw_fitted_mixed_text(draw, f"万跑团 · {runner_name} 的跑步手记", padX, S(1154), left_max, S(23), S(17), (68, 64, 60))
+
+    draw.rounded_rectangle((qr_x, qr_y, qr_x + qr_sz, qr_y + qr_sz), radius=S(10), fill=(255, 255, 255), outline=(222, 217, 206), width=2)
+    raw_qr = (req.qrcode_base64 or "").strip()
+    if "," in raw_qr:
+        raw_qr = raw_qr.split(",", 1)[1]
+    if raw_qr:
+        try:
+            with Image.open(io.BytesIO(base64.b64decode(raw_qr))) as qr_raw:
+                qr_im = qr_raw.convert("RGB").resize((qr_sz - S(8), qr_sz - S(8)), Image.Resampling.LANCZOS)
+                paper.paste(qr_im, (qr_x + S(4), qr_y + S(4)))
+        except Exception:
+            pass
+
+    out = io.BytesIO()
+    paper.save(out, format="JPEG", quality=92, optimize=True)
+    return {
+        "success": True,
+        "width": W,
+        "height": H,
+        "image_base64": base64.b64encode(out.getvalue()).decode("ascii"),
+    }
+
+
 @router.get("/personal-share-card/{uid}")
 def get_personal_share_card_data(
     uid: str,
@@ -1341,6 +3055,20 @@ def get_personal_share_card_data(
     from utils.wechat import wechat_client
 
     eff_uid = LocalStore.resolve_user_id(uid)
+    auth_uid = getattr(getattr(request, "state", None), "user_id", None) if request else None
+    if auth_uid:
+        caller_uid = LocalStore.resolve_user_id(str(auth_uid).strip())
+    else:
+        raw_fallback = (
+            (request.headers.get("x-user-id") if request else None)
+            or (viewer_uid if isinstance(viewer_uid, str) and viewer_uid.strip() else None)
+        )
+        caller_uid = LocalStore.resolve_user_id(str(raw_fallback).strip()) if raw_fallback else None
+    if not caller_uid:
+        raise HTTPException(status_code=401, detail="请先登录后再分享自己的打卡记录")
+    if caller_uid != eff_uid:
+        raise HTTPException(status_code=403, detail="仅本人可分享自己的打卡记录，任何人（含管理员/团长/教练）不可分享他人打卡")
+
     profile = LocalStore.get_profile(eff_uid) or {}
     today_iso = LocalStore.get_beijing_today().isoformat()
     avatar_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "avatars")
@@ -1452,8 +3180,10 @@ def get_personal_share_card_data(
                         if act_owner_uid:
                             resolved_owner = LocalStore.resolve_user_id(str(act_owner_uid))
                             if resolved_owner and resolved_owner != eff_uid:
-                                eff_uid = resolved_owner
-                                profile = LocalStore.get_profile(eff_uid) or profile
+                                raise HTTPException(
+                                    status_code=403,
+                                    detail="仅本人可分享自己的打卡记录，不能分享他人打卡",
+                                )
 
         if not selected_act and target_date:
             for a in run_acts:
@@ -1670,12 +3400,6 @@ def get_personal_share_card_data(
         "elevation_gain_m": 0.0,
     }
 
-    raw_caller = (
-        getattr(getattr(request, "state", None), "user_id", None)
-        or (request.headers.get("x-user-id") if request else None)
-        or (viewer_uid if isinstance(viewer_uid, str) and viewer_uid.strip() else None)
-    )
-    caller_uid = LocalStore.resolve_user_id(str(raw_caller).strip()) if raw_caller else None
     can_view_confidential = (
         LocalStore.can_view_confidential_runner_data(caller_uid, eff_uid)
         if caller_uid
@@ -1689,6 +3413,7 @@ def get_personal_share_card_data(
     )
     is_critique_hidden = not can_view_critique
 
+    track_seg_data: Optional[Dict[str, Any]] = None
     if selected_act:
         act_id = str(selected_act["id"])
         dist_m = float(selected_act.get("distance_meters") or 0.0)
@@ -1737,6 +3462,8 @@ def get_personal_share_card_data(
             track_viewer = caller_uid if caller_uid else (None if is_strict_auth_mode() else eff_uid)
             track_resp = get_activity_track(act_id, request=None, uid=eff_uid, viewer_uid=track_viewer)
             tr_obj = track_resp.get("track") if isinstance(track_resp, dict) else None
+            if isinstance(track_resp, dict) and isinstance(track_resp.get("segment_analysis"), dict):
+                track_seg_data = track_resp.get("segment_analysis")
             if isinstance(tr_obj, dict):
                 raw_pts = tr_obj.get("points") or []
                 if raw_pts and len(raw_pts) >= 2:
@@ -1805,7 +3532,7 @@ def get_personal_share_card_data(
             "completion_pct": 100,
         }
 
-    # 4. Build Canova Coach Commentary (3 options + default)
+    # 4. Build Canova Coach Commentary (Punchy highlight-first quote + 3 detailed options)
     def _clean_ai_terms(txt: str) -> str:
         if not txt:
             return ""
@@ -1817,6 +3544,112 @@ def get_personal_share_card_data(
             .strip()
         )
 
+    def _build_punchy_coach_commentary(
+        *,
+        is_race_mode: bool,
+        race_name_val: str = "",
+        finish_time_val: str = "",
+        diff_s_val: Optional[int] = None,
+        act_km_val: float = 0.0,
+        act_pace_val: str = "—",
+        act_pace_sec_val: Optional[int] = None,
+        act_hr_val: Optional[int] = None,
+        act_elev_val: float = 0.0,
+        start_time_val: str = "",
+        is_trail_val: bool = False,
+        days_to_race_val: Optional[int] = None,
+        race_short_val: str = "",
+        week_km_val: float = 0.0,
+        bio_visible_val: bool = True,
+        seed_val: str = "",
+    ) -> Tuple[str, str]:
+        seed_idx = int(hashlib.md5((seed_val or "rgm").encode("utf-8")).hexdigest()[:8], 16)
+        km_s = f"{act_km_val:g}km" if abs(act_km_val - round(act_km_val)) < 0.01 else f"{act_km_val:.2f}km"
+
+        if is_race_mode:
+            if diff_s_val is not None and diff_s_val <= 0:
+                variants = [
+                    f"{race_name_val} {finish_time_val} 稳稳兑现！赛前流的汗全算利息，今晚碳水自由！",
+                    f"{race_name_val} {finish_time_val} 成功达标！脚感丝滑到飞起，领奖台气质拉满！",
+                ]
+                return variants[seed_idx % len(variants)], "⚡ 兑现目标"
+            variants = [
+                f"{race_name_val} {finish_time_val} 硬核冲线！{km_s} 步步算数，今夜你就是朋友圈MVP！",
+                f"稳稳拿下 {race_name_val}（{finish_time_val}）！终点线从不缺席，明天睡到自然醒！",
+            ]
+            return variants[seed_idx % len(variants)], "🔥 热血完赛"
+
+        hm_part = start_time_val[11:16] if len(start_time_val) >= 16 else ""
+        is_early = ("04:30" <= hm_part <= "06:45") if hm_part else False
+        is_night = ("20:30" <= hm_part <= "23:59") if hm_part else False
+
+        if act_pace_sec_val and act_pace_sec_val < 240 and act_km_val >= 3.0:
+            variants = [
+                f"均速 {act_pace_val}/km 跑完 {km_s}，风都追不上你，碳板推进器直接开满档！",
+                f"{km_s} 飙出 {act_pace_val}/km，这是把配速表当发射台？腿脚稳得吓人！",
+            ]
+            tag = "🚀 配速炸裂"
+        elif act_pace_sec_val and act_pace_sec_val <= 285 and act_km_val >= 14.0:
+            variants = [
+                f"{km_s} 全程 {act_pace_val}/km 贴地巡航，有氧发动机满油在线，大赛气质稳了！",
+                f"别人长距离靠硬扛，你拿 {act_pace_val} 巡航 {km_s}，高阶跑者的松弛狠活！",
+            ]
+            tag = "⚡ 巡航导弹"
+        elif is_trail_val or act_elev_val >= 220:
+            elev_i = int(round(act_elev_val))
+            variants = [
+                f"{km_s} 狂撸 +{elev_i}m 爬升，把山路当楼梯走，下回大坡见了你都得绕道！",
+                f"进山解锁 {km_s}（+{elev_i}m 爬升），腿力抗造指数拉满，下坡别忘护好膝盖！",
+            ]
+            tag = "⛰️ 爬坡狠人"
+        elif act_km_val >= 28.0:
+            variants = [
+                f"单次干翻 {km_s} 长距离！地图被跑成史诗涂鸦，今天碳水必须双倍安排！",
+                f"{km_s}（{act_pace_val}/km）硬核入账，有氧底座直接焊死，跑道扛把子认证！",
+            ]
+            tag = "💪 耐力铁人"
+        elif act_km_val >= 18.0:
+            variants = [
+                f"轻描淡写跑完 {km_s}（{act_pace_val}/km），把半马当早点吃，稳得离谱！",
+                f"{km_s} 稳健收工！全团有氧卷王席位已锁定，跑后记得及时拉伸补水！",
+            ]
+            tag = "🔥 半马早餐"
+        elif is_early:
+            variants = [
+                f"清晨别人还在按闹钟，你已收割 {km_s}（{act_pace_val}/km），自律到离谱！",
+                f"破晓抢跑 {km_s}！城市刚醒你已充完多巴胺，今日状态直接领先半个身位！",
+            ]
+            tag = "🌅 破晓卷王"
+        elif is_night:
+            variants = [
+                f"夜晚果断推掉宵夜局，用 {km_s}（{act_pace_val}/km）换一身透汗，这波血赚！",
+                f"晚风配夜跑最解压！打卡 {km_s} 收工，今晚深度好眠直接安排上！",
+            ]
+            tag = "🌙 夜跑吸氧"
+        elif days_to_race_val and 1 <= days_to_race_val <= 14:
+            r_lbl = race_short_val or "目标赛"
+            variants = [
+                f"距 {r_lbl} 仅剩 {days_to_race_val} 天！今天 {km_s} 收放自如，好钢留给发令枪！",
+                f"赛前 D-{days_to_race_val} 打卡 {km_s}（{act_pace_val}/km），油箱蓄满只待鸣枪出鞘！",
+            ]
+            tag = "🎯 赛前蓄力"
+        elif act_km_val < 8.0 or (act_pace_sec_val and act_pace_sec_val >= 360) or (bio_visible_val and act_hr_val and act_hr_val <= 142):
+            variants = [
+                f"配速 {act_pace_val} 轻松拿捏 {km_s}，懂放慢才会变快，这松弛感很 Canova！",
+                f"{km_s} 快乐排酸局，不飙速不内耗，细水长流才跑得又快又久！",
+            ]
+            tag = "✨ 松弛有氧"
+        else:
+            wk_tail = f"本周攒下 {week_km_val:g}km，" if week_km_val >= 20 else ""
+            variants = [
+                f"{km_s} 均速 {act_pace_val}/km 丝滑落袋，有氧银行又存进一笔高息 PB 本金！",
+                f"这趟 {km_s}（{act_pace_val}/km）稳如节拍器，跑完神清气爽，今日好评！",
+                f"{km_s} 准时交卷！{wk_tail}稳定输出才是真·大招！",
+            ]
+            tag = "🎯 稳如节拍器"
+
+        return variants[seed_idx % len(variants)], tag
+
     plan_title_short = day_plan["title"]
     plan_km = day_plan["distance_km"]
     act_km = actual_data["distance_km"]
@@ -1824,6 +3657,8 @@ def get_personal_share_card_data(
     act_hr = actual_data["average_heartrate"]
     act_elev = actual_data["elevation_gain_meters"]
     comp_pct = actual_data["completion_pct"]
+    commentary_punchy = ""
+    highlight_tag = ""
 
     if selected_race:
         r_name = selected_race.get("name") or "本次赛事"
@@ -1852,7 +3687,18 @@ def get_personal_share_card_data(
             if notes_clean
             else commentary_exec
         )
+        commentary_punchy, highlight_tag = _build_punchy_coach_commentary(
+            is_race_mode=True,
+            race_name_val=r_name,
+            finish_time_val=f_time,
+            diff_s_val=diff_s,
+            act_km_val=act_km,
+            act_pace_val=act_pace,
+            act_elev_val=act_elev,
+            seed_val=f"{eff_uid}:{r_name}:{f_time}",
+        )
         commentary_options = [
+            {"key": "punchy", "label": "🔥 有梗金句", "text": commentary_punchy},
             {"key": "exec", "label": "🏆 完赛目标复盘", "text": commentary_exec},
             {"key": "phys", "label": "❤️ 赛后恢复处方", "text": commentary_phys},
             {"key": "journal", "label": "🏅 完赛感言与致敬", "text": commentary_journal},
@@ -2018,6 +3864,30 @@ def get_personal_share_card_data(
                 commentary_exec = LocalStore.sanitize_canova_critique_biometrics(commentary_exec)
                 commentary_phys = LocalStore.sanitize_canova_critique_biometrics(commentary_phys)
             commentary_journal = raw_journal.replace("休整日", "跑休") if len(raw_journal) >= 15 else commentary_exec
+
+            act_name_low = str((selected_act or {}).get("name") or actual_data.get("name") or "").lower()
+            act_sport_low = str((selected_act or {}).get("sport_type") or "").lower()
+            is_trail_act = any(k in act_name_low or k in act_sport_low for k in ("trail", "越野", "hike", "山"))
+            days_to_r = h_race.get("days_left") if isinstance(h_race, dict) else None
+            race_short_s = (h_race.get("short_name") or h_race.get("name") or "") if isinstance(h_race, dict) else ""
+            commentary_punchy, highlight_tag = _build_punchy_coach_commentary(
+                is_race_mode=False,
+                act_km_val=act_km,
+                act_pace_val=act_pace,
+                act_pace_sec_val=act_pace_sec,
+                act_hr_val=act_hr,
+                act_elev_val=act_elev,
+                start_time_val=str((selected_act or {}).get("start_time") or actual_data.get("start_time") or ""),
+                is_trail_val=is_trail_act,
+                days_to_race_val=days_to_r,
+                race_short_val=race_short_s,
+                week_km_val=wk_km,
+                bio_visible_val=bio_visible,
+                seed_val=f"{eff_uid}:{actual_data.get('id') or eff_date}:{act_km}",
+            )
+            commentary_punchy = _clean_ai_terms(commentary_punchy)
+            if not bio_visible:
+                commentary_punchy = LocalStore.sanitize_canova_critique_biometrics(commentary_punchy)
         else:
             commentary_exec = (
                 f"今日计划课目为【{plan_title_short} · {plan_km}km】，目标配速 {day_plan['target_pace']}，"
@@ -2027,43 +3897,23 @@ def get_personal_share_card_data(
                 commentary_exec = LocalStore.sanitize_canova_critique_biometrics(commentary_exec)
             commentary_phys = commentary_exec
             commentary_journal = commentary_exec
+            commentary_punchy = "今日课表待解锁，系紧鞋带出门跑出第一公里就有话聊！"
+            highlight_tag = "👟 待命出发"
 
         commentary_options = [
+            {"key": "punchy", "label": "🔥 有梗金句", "text": commentary_punchy},
             {"key": "exec", "label": exec_label, "text": commentary_exec},
-            {"key": "phys", "label": "❤️ 生理与负荷深评", "text": commentary_phys},
-            {"key": "journal", "label": "📝 课目专项点评", "text": commentary_journal},
         ]
 
     if is_critique_hidden:
         commentary_exec = ""
+        commentary_punchy = ""
+        highlight_tag = ""
         commentary_options = []
 
-    # Generate public Club Captain Cheer (independent of Canova visibility; None for unaffiliated solo runners)
+    # Club captain auto-commentary disabled
     captain_cheer = None
     captain_cheer_meta = None
-    sc_club_id = str(club_id).strip() if isinstance(club_id, str) and club_id.strip() else None
-    if actual_data.get("has_activity"):
-        try:
-            src_act_for_cheer = (
-                dict(selected_act)
-                if selected_act
-                else {
-                    "id": str(actual_data.get("id") or f"race_{eff_uid}_{eff_date}"),
-                    "user_id": eff_uid,
-                    "name": actual_data.get("name") or "完赛纪念",
-                    "sport_type": "Run",
-                    "start_time": actual_data.get("date") or eff_date,
-                    "distance_meters": float(actual_data.get("distance_km") or 0.0) * 1000.0,
-                    "moving_time_seconds": int(actual_data.get("moving_time_seconds") or 0),
-                    "elevation_gain_meters": float(actual_data.get("elevation_gain_meters") or 0.0),
-                    "exclude_mode": "normal",
-                }
-            )
-            captain_cheer, captain_cheer_meta = generate_activity_captain_cheer(
-                src_act_for_cheer, club_id=sc_club_id
-            )
-        except Exception as cc_ex:
-            logger.warning(f"[miniapp] Share card captain cheer skipped: {cc_ex}")
 
     # 5. Generate Official WeChat Mini Program Home QR Code (wxacode -> pages/index/index, no club info)
     eff_env = env_version if env_version in ("release", "trial", "develop") else "release"
@@ -2107,6 +3957,397 @@ def get_personal_share_card_data(
             "label": f"🏅 {r.get('name')} ({r_ft})",
         })
 
+    # 6. Build Athlete Summary (PBs, Monthly Mileage, Upcoming Race) & Workout Telemetry (for Data Poster styles)
+    from datetime import date as _dt_date
+
+    def _format_pb_val(raw_val: Any) -> str:
+        if raw_val is None or raw_val == "":
+            return ""
+        s_raw = str(raw_val).strip().replace("：", ":")
+        if s_raw.isdigit() or (isinstance(raw_val, (int, float)) and not isinstance(raw_val, bool)):
+            try:
+                sec = int(round(float(raw_val)))
+                if sec <= 0:
+                    return ""
+                hrs = sec // 3600
+                mins = (sec % 3600) // 60
+                rem = sec % 60
+                return f"{hrs}:{mins:02d}:{rem:02d}" if hrs > 0 else f"{mins}:{rem:02d}"
+            except Exception:
+                return ""
+        return s_raw
+
+    def _fmt_pause_cn(sec_val: float) -> str:
+        s_int = max(0, int(round(sec_val)))
+        if s_int >= 60:
+            return f"{s_int // 60}分{s_int % 60:02d}秒"
+        return f"{s_int}s"
+
+    eff_ym = eff_date[:7] if len(eff_date) >= 7 else today_iso[:7]
+    try:
+        y_num, m_num = int(eff_ym[:4]), int(eff_ym[5:7])
+        prev_y, prev_m = (y_num - 1, 12) if m_num == 1 else (y_num, m_num - 1)
+    except Exception:
+        y_num, m_num = int(today_iso[:4]), int(today_iso[5:7])
+        prev_y, prev_m = (y_num - 1, 12) if m_num == 1 else (y_num, m_num - 1)
+    prev_ym = f"{prev_y:04d}-{prev_m:02d}"
+    month_km = 0.0
+    month_runs = 0
+    prev_month_km = 0.0
+    try:
+        with sqlite3.connect(DB_PATH) as conn:
+            conn.row_factory = sqlite3.Row
+            m_rows = conn.execute(
+                "SELECT sport_type, start_time, distance_meters FROM activities WHERE user_id = ? AND (start_time LIKE ? OR start_time LIKE ?)",
+                (eff_uid, f"{eff_ym}%", f"{prev_ym}%"),
+            ).fetchall()
+            for mr in m_rows:
+                if not LocalStore.is_running_activity(mr["sport_type"]):
+                    continue
+                km_v = float(mr["distance_meters"] or 0.0) / 1000.0
+                st_v = str(mr["start_time"] or "")[:7]
+                if st_v == eff_ym:
+                    month_km += km_v
+                    month_runs += 1
+                elif st_v == prev_ym:
+                    prev_month_km += km_v
+    except Exception as m_err:
+        logger.warning(f"[miniapp] Share card monthly mileage query skipped: {m_err}")
+
+    upcoming_race_out = None
+    upcoming_cands = []
+    for rc in all_races:
+        if rc.get("is_completed") or rc.get("status") == "completed" or bool(rc.get("finish_time")):
+            continue
+        r_d = str(rc.get("race_date") or "")[:10]
+        if len(r_d) == 10 and r_d >= today_iso:
+            upcoming_cands.append((r_d, rc))
+    upcoming_cands.sort(key=lambda item: item[0])
+    if upcoming_cands:
+        up_date_s, up_rc = upcoming_cands[0]
+        try:
+            days_left_val = (_dt_date.fromisoformat(up_date_s) - _dt_date.fromisoformat(today_iso)).days
+        except Exception:
+            days_left_val = None
+        up_name = str(up_rc.get("name") or "目标赛事").strip()
+        up_tgt = _format_pb_val(up_rc.get("target_time")) or str(up_rc.get("target_time") or "").replace("：", ":").strip()
+        upcoming_race_out = {
+            "name": up_name,
+            "short_name": up_name[:12],
+            "race_date": up_date_s,
+            "target_time": up_tgt,
+            "days_left": days_left_val,
+        }
+
+    athlete_summary = {
+        "marathon_pb": _format_pb_val(profile.get("marathon_pb")),
+        "half_pb": _format_pb_val(profile.get("half_pb")),
+        "ten_k_pb": _format_pb_val(profile.get("ten_k_pb")),
+        "five_k_pb": _format_pb_val(profile.get("five_k_pb")),
+        "month_label": f"{m_num}月",
+        "month_km": round(month_km, 1),
+        "month_runs": month_runs,
+        "prev_month_label": f"{prev_m}月",
+        "prev_month_km": round(prev_month_km, 1),
+        "upcoming_race": upcoming_race_out,
+    }
+
+    workout_telemetry: Dict[str, Any] = {
+        "has_splits": False,
+        "has_curve": False,
+        "is_interval": False,
+        "short_tag": "",
+        "overall_pace_sec": None,
+        "overall_pace_str": actual_data.get("avg_pace_str") or "—",
+        "work_pace_sec": None,
+        "work_pace_str": actual_data.get("avg_pace_str") or "—",
+        "pace_delta_sec": 0,
+        "rep_count": 0,
+        "fade_sec": 0,
+        "rest_mode": None,
+        "avg_rest_sec": None,
+        "total_pause_sec": 0,
+        "pause_count": 0,
+        "steady_hr": None if is_bio_hidden else actual_data.get("average_heartrate"),
+        "hr_recovery_drop": None,
+        "decoupling_pct": None,
+        "bars": [],
+        "curve_points": [],
+        "pause_bands": [],
+    }
+
+    if selected_act and LocalStore.is_running_activity(selected_act.get("sport_type")):
+        from utils.workout_segmentation import parse_pace_str_to_sec, fmt_pace_sec
+
+        act_id_tel = str(selected_act["id"])
+        act_dist_km = float(actual_data.get("distance_km") or 0.0)
+        act_mov_s = int(actual_data.get("moving_time_seconds") or 0)
+        ov_p_sec = parse_pace_str_to_sec(actual_data.get("avg_pace_str"))
+        if ov_p_sec is None and act_dist_km > 0.1 and act_mov_s > 0:
+            ov_p_sec = int(round(act_mov_s / act_dist_km))
+        workout_telemetry["overall_pace_sec"] = ov_p_sec
+        if ov_p_sec:
+            workout_telemetry["overall_pace_str"] = fmt_pace_sec(ov_p_sec, with_unit=False)
+
+        gps_row_tel = LocalStore.get_activity_gps_track(act_id_tel) or {}
+        gps_track_tel = gps_row_tel.get("gps_track_data") if isinstance(gps_row_tel.get("gps_track_data"), dict) else {}
+        seg_tel = track_seg_data if isinstance(track_seg_data, dict) else (
+            gps_row_tel.get("segment_analysis_json") if isinstance(gps_row_tel.get("segment_analysis_json"), dict) else None
+        )
+        if seg_tel is None and not is_segment_hidden:
+            try:
+                seg_tel = LocalStore.compute_and_cache_segment_analysis(act_id_tel)
+            except Exception as seg_err:
+                logger.warning(f"[miniapp] Share card telemetry segmentation skipped for {act_id_tel}: {seg_err}")
+                seg_tel = None
+
+        phases_tel = (seg_tel.get("phases") or []) if isinstance(seg_tel, dict) else []
+        interval_phase = next((p for p in phases_tel if p.get("phase_type") == "intervals" and isinstance(p.get("interval_detail"), dict)), None)
+        interval_detail = interval_phase.get("interval_detail") if interval_phase else None
+        pause_summary_tel = (seg_tel.get("pause_summary") or {}) if isinstance(seg_tel, dict) else {}
+        km_splits_tel = (seg_tel.get("km_splits") or []) if isinstance(seg_tel, dict) else []
+        if not km_splits_tel and isinstance(gps_track_tel, dict):
+            km_splits_tel = gps_track_tel.get("km_splits") or gps_track_tel.get("laps") or []
+
+        # Sample up to 60 curve points from telemetry_series (fallback to km_splits)
+        raw_tel_series = gps_track_tel.get("telemetry_series") or []
+        curve_pts: List[Dict[str, Any]] = []
+        if isinstance(raw_tel_series, list) and len(raw_tel_series) >= 4:
+            step_c = max(1, len(raw_tel_series) // 60)
+            sampled_c = raw_tel_series[::step_c]
+            if sampled_c[-1] != raw_tel_series[-1]:
+                sampled_c.append(raw_tel_series[-1])
+            for idx_c, pt in enumerate(sampled_c[:60]):
+                if not isinstance(pt, dict):
+                    continue
+                dk_v = pt.get("dist_km")
+                if dk_v is None and pt.get("distance_m") is not None:
+                    dk_v = float(pt["distance_m"]) / 1000.0
+                if dk_v is None:
+                    dk_v = round((act_dist_km or 1.0) * (idx_c / max(1, len(sampled_c) - 1)), 2)
+                p_v = pt.get("pace_sec")
+                if p_v is None and pt.get("speed_mps") and float(pt["speed_mps"]) > 0.3:
+                    p_v = int(round(1000.0 / float(pt["speed_mps"])))
+                if p_v is not None and not (100 <= int(p_v) <= 1200):
+                    p_v = None
+                hr_v = None if is_bio_hidden else (pt.get("hr") or pt.get("heartrate") or pt.get("average_hr"))
+                curve_pts.append({
+                    "d": round(float(dk_v), 2),
+                    "p": int(p_v) if p_v is not None else None,
+                    "h": int(round(float(hr_v))) if hr_v else None,
+                })
+        elif isinstance(km_splits_tel, list) and len(km_splits_tel) >= 2:
+            cum_dk = 0.0
+            for sp in km_splits_tel[:60]:
+                if not isinstance(sp, dict):
+                    continue
+                d_m = float(sp.get("distance_m") or sp.get("distance") or 1000.0)
+                cum_dk += d_m / 1000.0
+                p_v = sp.get("pace_sec") or parse_pace_str_to_sec(sp.get("pace_str"))
+                hr_v = None if is_bio_hidden else (sp.get("avg_hr") or sp.get("averageHR"))
+                if p_v is not None and 100 <= int(p_v) <= 1200:
+                    curve_pts.append({
+                        "d": round(cum_dk, 2),
+                        "p": int(p_v),
+                        "h": int(round(float(hr_v))) if hr_v else None,
+                    })
+        workout_telemetry["curve_points"] = curve_pts
+        workout_telemetry["has_curve"] = len(curve_pts) >= 4
+
+        # Extract significant pause bands (>= 30s)
+        pause_bands_out: List[Dict[str, Any]] = []
+        for pe in (pause_summary_tel.get("pauses") or []):
+            ps_val = float(pe.get("pause_s") or 0.0)
+            if ps_val >= 30.0:
+                pause_bands_out.append({
+                    "d": round(float(pe.get("at_km") or 0.0), 2),
+                    "sec": int(round(ps_val)),
+                    "label": _fmt_pause_cn(ps_val),
+                })
+        workout_telemetry["pause_bands"] = pause_bands_out[:6]
+        bands_pause_sum = sum(pb["sec"] for pb in pause_bands_out)
+        raw_tot_pause = int(round(float(pause_summary_tel.get("total_pause_sec") or 0.0)))
+        workout_telemetry["total_pause_sec"] = max(raw_tot_pause, bands_pause_sum)
+        workout_telemetry["pause_count"] = max(int(pause_summary_tel.get("pause_count") or 0), len(pause_bands_out))
+
+        # Helper to look up minimum HR right after a pause km in raw telemetry_series
+        def _hr_drop_near_km(at_km_val: float) -> Optional[int]:
+            if is_bio_hidden or not isinstance(raw_tel_series, list) or not raw_tel_series:
+                return None
+            hrs_near = [
+                int(round(float(pt.get("hr") or pt.get("heartrate") or 0)))
+                for pt in raw_tel_series
+                if isinstance(pt, dict)
+                and pt.get("dist_km") is not None
+                and (at_km_val - 0.05) <= float(pt["dist_km"]) <= (at_km_val + 0.35)
+                and (pt.get("hr") or pt.get("heartrate"))
+            ]
+            return min(hrs_near) if hrs_near else None
+
+        bars_out: List[Dict[str, Any]] = []
+        if interval_detail and len(interval_detail.get("rep_paces") or []) >= 2:
+            rep_paces_raw = [str(x) for x in (interval_detail.get("rep_paces") or [])[:12]]
+            rep_secs = [parse_pace_str_to_sec(rp) for rp in rep_paces_raw]
+            valid_rep_secs = [s for s in rep_secs if s is not None]
+            fastest_s = min(valid_rep_secs) if valid_rep_secs else None
+            avg_rep_km = float(interval_detail.get("avg_rep_km") or 0.0)
+            rest_mode_val = interval_detail.get("rest_mode")
+            is_paused_rest = rest_mode_val == "paused" and len(pause_bands_out) >= len(rep_paces_raw) - 1
+            fastest_marked = False
+            for r_i, (rp_s, rp_sec) in enumerate(zip(rep_paces_raw, rep_secs)):
+                is_fast = bool(fastest_s is not None and rp_sec == fastest_s and not fastest_marked)
+                if is_fast:
+                    fastest_marked = True
+                bar_item: Dict[str, Any] = {
+                    "label": f"第{r_i + 1}组",
+                    "pace_sec": rp_sec,
+                    "pace_str": rp_s.replace("/km", "").strip(),
+                    "dist_km": round(avg_rep_km, 2) if avg_rep_km > 0 else None,
+                    "avg_hr": None,
+                    "is_fastest": is_fast,
+                }
+                if is_paused_rest and r_i < len(rep_paces_raw) - 1:
+                    pb = pause_bands_out[r_i]
+                    bar_item["pause_after_sec"] = pb["sec"]
+                    bar_item["pause_after_label"] = pb["label"]
+                    bar_item["hr_after_pause"] = _hr_drop_near_km(pb["d"])
+                bars_out.append(bar_item)
+
+            wp_sec = interval_detail.get("work_pace_sec")
+            workout_telemetry["is_interval"] = True
+            workout_telemetry["work_pace_sec"] = wp_sec
+            workout_telemetry["work_pace_str"] = str(interval_detail.get("work_pace_str") or actual_data.get("avg_pace_str") or "—").replace("/km", "").strip()
+            workout_telemetry["pace_delta_sec"] = (ov_p_sec - int(wp_sec)) if (ov_p_sec and wp_sec) else 0
+            workout_telemetry["rep_count"] = int(interval_detail.get("rep_count") or len(bars_out))
+            workout_telemetry["fade_sec"] = int(interval_detail.get("fade_sec") or 0)
+            workout_telemetry["rest_mode"] = rest_mode_val
+            workout_telemetry["avg_rest_sec"] = interval_detail.get("avg_rest_sec")
+            workout_telemetry["steady_hr"] = None if is_bio_hidden else (interval_detail.get("work_steady_hr") or actual_data.get("average_heartrate"))
+            workout_telemetry["hr_recovery_drop"] = None if is_bio_hidden else interval_detail.get("hr_recovery_drop")
+
+            if avg_rep_km >= 1.5:
+                rep_lbl = f"{avg_rep_km:g}km×{workout_telemetry['rep_count']}"
+            elif avg_rep_km >= 0.15:
+                rep_m = int(round(avg_rep_km * 1000.0 / 50.0) * 50)
+                rep_lbl = f"{workout_telemetry['rep_count']}×{rep_m}m"
+            else:
+                rep_lbl = f"{workout_telemetry['rep_count']}组"
+            workout_telemetry["short_tag"] = f"⚡ {rep_lbl} 间歇"
+        else:
+            # Non-interval running workout: use km_splits, bucketing to <= 10 bars if > 12 splits
+            valid_splits = [
+                sp for sp in km_splits_tel
+                if isinstance(sp, dict)
+                and float(sp.get("distance_m") or sp.get("distance") or 0.0) >= 200.0
+                and (sp.get("pace_sec") or parse_pace_str_to_sec(sp.get("pace_str"))) is not None
+            ]
+            if len(valid_splits) >= 2:
+                n_sp = len(valid_splits)
+                group_sz = 1 if n_sp <= 12 else max(2, math.ceil(n_sp / 10))
+                bucketed: List[Dict[str, Any]] = []
+                for b_start in range(0, n_sp, group_sz):
+                    chunk = valid_splits[b_start:b_start + group_sz]
+                    tot_m = sum(float(x.get("distance_m") or x.get("distance") or 1000.0) for x in chunk)
+                    tot_s = 0.0
+                    for x in chunk:
+                        dm = float(x.get("distance_m") or x.get("distance") or 1000.0)
+                        ds = x.get("duration_s") or x.get("movingDuration")
+                        if ds and float(ds) > 0:
+                            tot_s += float(ds)
+                        else:
+                            xp = x.get("pace_sec") or parse_pace_str_to_sec(x.get("pace_str")) or 330
+                            tot_s += float(xp) * (dm / 1000.0)
+                    b_pace_sec = int(round(tot_s / max(0.1, tot_m / 1000.0)))
+                    hrs_c = [float(x.get("avg_hr") or x.get("averageHR")) for x in chunk if (x.get("avg_hr") or x.get("averageHR"))]
+                    b_hr = None if (is_bio_hidden or not hrs_c) else int(round(sum(hrs_c) / len(hrs_c)))
+                    lbl = f"{b_start + 1}k" if len(chunk) == 1 else f"{b_start + 1}-{b_start + len(chunk)}k"
+                    bucketed.append({
+                        "label": lbl,
+                        "pace_sec": b_pace_sec,
+                        "pace_str": fmt_pace_sec(b_pace_sec, with_unit=False),
+                        "dist_km": round(tot_m / 1000.0, 2),
+                        "avg_hr": b_hr,
+                        "is_fastest": False,
+                    })
+                if bucketed:
+                    min_b_sec = min(b["pace_sec"] for b in bucketed)
+                    marked_b = False
+                    for b in bucketed:
+                        if b["pace_sec"] == min_b_sec and not marked_b:
+                            b["is_fastest"] = True
+                            marked_b = True
+                    bars_out = bucketed
+
+            main_ph = next((p for p in phases_tel if p.get("phase_type") not in ("warmup", "cooldown")), phases_tel[0] if phases_tel else None)
+            if isinstance(main_ph, dict) and not is_bio_hidden:
+                workout_telemetry["decoupling_pct"] = main_ph.get("decoupling_pct")
+                if main_ph.get("steady_hr"):
+                    workout_telemetry["steady_hr"] = main_ph.get("steady_hr")
+            if selected_race:
+                workout_telemetry["short_tag"] = f"🏅 {str(selected_race.get('name') or '完赛战报')[:12]}"
+            elif isinstance(seg_tel, dict) and seg_tel.get("summary_title"):
+                raw_st = re.sub(r"^[^\w\u4e00-\u9fff]+", "", str(seg_tel["summary_title"])).strip()
+                raw_st = raw_st.replace("田径场 · ", "").strip()
+                workout_telemetry["short_tag"] = f"🔥 {act_dist_km:g}km {raw_st[:10]}"
+            else:
+                workout_telemetry["short_tag"] = f"🏃 {act_dist_km:g}km 专项打卡"
+
+        workout_telemetry["bars"] = bars_out
+        workout_telemetry["has_splits"] = len(bars_out) >= 2
+
+    interval_analysis_text = ""
+    interval_analysis_tag = ""
+    if not is_critique_hidden and selected_act and not selected_race and (workout_telemetry["is_interval"] or workout_telemetry["has_splits"]):
+        act_km_num = float(actual_data.get("distance_km") or 0.0)
+        if workout_telemetry["is_interval"]:
+            tag_clean = re.sub(r"^[^\w\u4e00-\u9fff]+", "", str(workout_telemetry.get("short_tag") or "")).strip() or "间歇训练"
+            wp_str = workout_telemetry.get("work_pace_str") or actual_data.get("avg_pace_str") or "—"
+            p_delta = int(workout_telemetry.get("pace_delta_sec") or 0)
+            tot_pause = int(workout_telemetry.get("total_pause_sec") or 0)
+            p_cnt = int(workout_telemetry.get("pause_count") or 0)
+            fade_s = int(workout_telemetry.get("fade_sec") or 0)
+            hr_s = workout_telemetry.get("steady_hr")
+            seg_parts = [f"{tag_clean}主课配速 {wp_str}/km"]
+            if p_delta >= 8:
+                seg_parts.append(f"（比整场均速快 {p_delta}秒）")
+            if tot_pause >= 40:
+                seg_parts.append(f"，精准还原 {p_cnt or 1} 次停表休息（{_fmt_pause_cn(tot_pause)}）")
+            elif workout_telemetry.get("avg_rest_sec"):
+                seg_parts.append(f"，组间休 {workout_telemetry['avg_rest_sec']}秒")
+            if fade_s <= -2:
+                seg_parts.append(f"，后程负劈 {fade_s}秒/km")
+            elif abs(fade_s) <= 3:
+                seg_parts.append("，配速稳如节拍器")
+            if not is_bio_hidden and hr_s:
+                seg_parts.append(f"，稳态心率 {hr_s}bpm")
+            interval_analysis_text = "".join(seg_parts) + "，速耐刺激扎实到位！"
+            interval_analysis_tag = "🚀 间歇负劈" if fade_s <= -3 else ("⏸️ 停表还原" if tot_pause >= 60 else "⚡ 间歇主课")
+        else:
+            fastest_b = next((b for b in workout_telemetry["bars"] if b.get("is_fastest")), None)
+            f_pace = fastest_b.get("pace_str") if fastest_b else ""
+            dec_v = workout_telemetry.get("decoupling_pct")
+            hr_s = workout_telemetry.get("steady_hr")
+            sp_parts = [f"全程 {act_km_num:g}km 均速 {workout_telemetry['overall_pace_str']}/km"]
+            if f_pace:
+                sp_parts.append(f"，最快分段 {f_pace}/km")
+            if not is_bio_hidden and dec_v is not None:
+                sp_parts.append(f"，心率解耦 {dec_v}%")
+            elif not is_bio_hidden and hr_s:
+                sp_parts.append(f"，稳态心率 {hr_s}bpm")
+            interval_analysis_text = "".join(sp_parts) + "，分段输出平稳可控！"
+            interval_analysis_tag = "📊 分段稳健"
+
+        interval_analysis_text = _clean_ai_terms(interval_analysis_text)
+        if is_bio_hidden:
+            interval_analysis_text = LocalStore.sanitize_canova_critique_biometrics(interval_analysis_text)
+        iv_opt = {
+            "key": "interval",
+            "label": "⚡ 间歇分析" if workout_telemetry["is_interval"] else "📊 分段分析",
+            "text": interval_analysis_text,
+        }
+        ins_idx = 1 if len(commentary_options) >= 1 else 0
+        commentary_options.insert(ins_idx, iv_opt)
+
     return {
         "success": True,
         "card_mode": card_mode,
@@ -2124,6 +4365,9 @@ def get_personal_share_card_data(
         "actual_data": actual_data,
         "track_overlay": track_overlay,
         "canova_commentary": commentary_exec,
+        "punchy_commentary": commentary_punchy,
+        "highlight_tag": highlight_tag,
+        "verdict_badge": highlight_tag,
         "commentary_options": commentary_options,
         "is_critique_hidden": is_critique_hidden,
         "is_biometrics_hidden": is_bio_hidden,
@@ -2137,6 +4381,10 @@ def get_personal_share_card_data(
         "qrcode_url": qrcode_url,
         "qrcode_base64": qrcode_b64,
         "qr_path": qr_path,
+        "athlete_summary": athlete_summary,
+        "workout_telemetry": workout_telemetry,
+        "interval_analysis": interval_analysis_text,
+        "interval_analysis_tag": interval_analysis_tag,
     }
 
 

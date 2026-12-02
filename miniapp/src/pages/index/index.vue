@@ -127,21 +127,35 @@
         id="rgm-mod-nextrun"
         class="rgm-ticket h3-ticket-card"
         :style="{ order: getModuleOrder('nextrun') }"
-        @click="openGroupRunDetail(myUpcomingRuns[0].club_id, myUpcomingRuns[0].id, isGroupRunPostStage(myUpcomingRuns[0]) ? 'post' : 'pre')"
+        @click="openGroupRunDetail(myUpcomingRuns[0].club_id || '__open_standalone__', myUpcomingRuns[0].id, getTicketStage(myUpcomingRuns[0]), false, isOpenTicket(myUpcomingRuns[0]))"
       >
         <view class="h3-ticket-top">
           <view class="h3-ticket-time-row">
             <view class="h3-pulse-orange" />
             <text class="h3-ticket-countdown">
-              {{ getCountdownText(myUpcomingRuns[0].meet_time || myUpcomingRuns[0].start_date) }} · {{ formatMeetTime(myUpcomingRuns[0].meet_time || myUpcomingRuns[0].start_date) }}
+              {{ formatTicketCountdown(myUpcomingRuns[0]) }}
             </text>
           </view>
-          <button class="h3-ticket-share-btn" open-type="share" :data-share-type="'group_run'" :data-run-index="0" @click.stop>
-            <RgmIcon name="share" :size="26" color="brand" />
-          </button>
+          <view class="h3-ticket-actions-right">
+            <text v-if="myUpcomingRuns[0].club_type === 'race_squad'" class="h3-ticket-scope-pill is-race">
+              🏁 赛事团
+            </text>
+            <text v-else-if="isOpenTicket(myUpcomingRuns[0])" class="h3-ticket-scope-pill is-open">
+              🌐 开放约跑
+            </text>
+            <button class="h3-ticket-share-btn" open-type="share" :data-share-type="'group_run'" :data-run-index="0" @click.stop>
+              <RgmIcon name="share" :size="26" color="brand" />
+            </button>
+          </view>
         </view>
 
         <view class="h3-ticket-title-row">
+          <image
+            v-if="getTicketRaceLogo(myUpcomingRuns[0])"
+            class="h3-ticket-race-logo"
+            :src="getTicketRaceLogo(myUpcomingRuns[0])"
+            mode="aspectFit"
+          />
           <text class="h3-ticket-title">{{ myUpcomingRuns[0].title }}</text>
           <RgmIcon name="chevron-right" :size="28" color="brand" />
         </view>
@@ -155,7 +169,7 @@
             <RgmIcon name="pin" :size="24" color="brand" />
             <text class="h3-ticket-loc-txt">{{ myUpcomingRuns[0].location || '跑团集合点' }}</text>
           </view>
-          <text class="h3-ticket-club">{{ myUpcomingRuns[0].club_name || '跑团约跑' }}</text>
+          <text class="h3-ticket-club">{{ myUpcomingRuns[0].club_name || (isOpenTicket(myUpcomingRuns[0]) ? '公开约跑广场' : '跑团约跑') }}</text>
         </view>
       </view>
 
@@ -181,16 +195,22 @@
           >
             <view
               class="rgm-ticket h3-ticket-card in-swiper"
-              @click="openGroupRunDetail(runItem.club_id, runItem.id, isGroupRunPostStage(runItem) ? 'post' : 'pre')"
+              @click="openGroupRunDetail(runItem.club_id || '__open_standalone__', runItem.id, getTicketStage(runItem), false, isOpenTicket(runItem))"
             >
               <view class="h3-ticket-top">
                 <view class="h3-ticket-time-row">
                   <view class="h3-pulse-orange" />
                   <text class="h3-ticket-countdown">
-                    {{ getCountdownText(runItem.meet_time || runItem.start_date) }} · {{ formatMeetTime(runItem.meet_time || runItem.start_date) }}
+                    {{ formatTicketCountdown(runItem) }}
                   </text>
                 </view>
                 <view class="h3-ticket-actions-right">
+                  <text v-if="runItem.club_type === 'race_squad'" class="h3-ticket-scope-pill is-race">
+                    🏁 赛事团
+                  </text>
+                  <text v-else-if="isOpenTicket(runItem)" class="h3-ticket-scope-pill is-open">
+                    🌐 开放约跑
+                  </text>
                   <text class="h3-ticket-seq-pill" :class="{ 'is-nearest': rIdx === 0 }">
                     {{ rIdx === 0 ? `最近 · 1/${myUpcomingRuns.length}` : `${rIdx + 1}/${myUpcomingRuns.length}` }}
                   </text>
@@ -207,6 +227,12 @@
               </view>
 
               <view class="h3-ticket-title-row">
+                <image
+                  v-if="getTicketRaceLogo(runItem)"
+                  class="h3-ticket-race-logo"
+                  :src="getTicketRaceLogo(runItem)"
+                  mode="aspectFit"
+                />
                 <text class="h3-ticket-title">{{ runItem.title }}</text>
                 <RgmIcon name="chevron-right" :size="28" color="brand" />
               </view>
@@ -220,7 +246,7 @@
                   <RgmIcon name="pin" :size="24" color="brand" />
                   <text class="h3-ticket-loc-txt">{{ runItem.location || '跑团集合点' }}</text>
                 </view>
-                <text class="h3-ticket-club">{{ runItem.club_name || '跑团约跑' }}</text>
+                <text class="h3-ticket-club">{{ runItem.club_name || (isOpenTicket(runItem) ? '公开约跑广场' : '跑团约跑') }}</text>
               </view>
             </view>
           </swiper-item>
@@ -341,14 +367,14 @@
         </view>
       </view>
 
-      <!-- 模块 3 · 双圆弧进度环（环心嵌数）+ 7 日阶梯能量柱 -->
+      <!-- 模块 3 · 双圆弧进度环（环心嵌数） -->
       <view id="rgm-mod-goal" class="rgm-card h3-goal-card" :style="{ order: getModuleOrder('goal') }">
         <view class="h3-rings-row">
           <view class="h3-ring-col" @click="openGoalSheet('week')">
             <view class="h3-ring-outer" :style="weekPieStyle">
               <view class="h3-ring-hole">
                 <text class="h3-ring-val text-emerald">{{ dashboardData?.weekly_progress?.current_week_km ?? 0 }}</text>
-                <text class="h3-ring-target">/ {{ dashboardData?.weekly_progress?.target_week_km ?? 50 }} km</text>
+                <text class="h3-ring-target">/ {{ dashboardData?.weekly_progress?.target_week_km ?? 0 }} km</text>
               </view>
             </view>
             <text class="h3-ring-label">{{ shortWeekTitle }}</text>
@@ -358,33 +384,10 @@
             <view class="h3-ring-outer" :style="monthPieStyle">
               <view class="h3-ring-hole">
                 <text class="h3-ring-val text-brand">{{ dashboardData?.progress?.current_month_km ?? 0 }}</text>
-                <text class="h3-ring-target">/ {{ dashboardData?.progress?.target_month_km ?? 200 }} km</text>
+                <text class="h3-ring-target">/ {{ dashboardData?.progress?.target_month_km ?? 0 }} km</text>
               </view>
             </view>
             <text class="h3-ring-label">{{ currentMonth }}月</text>
-          </view>
-        </view>
-
-        <!-- 7 日阶梯能量柱（一..日） -->
-        <view class="h3-energy-strip">
-          <view
-            v-for="(day, idx) in weekDaysBars"
-            :key="idx"
-            class="h3-energy-col"
-            :class="{ today: day.is_today }"
-          >
-            <text v-if="day.distance_km > 0" class="h3-energy-km" :class="{ today: day.is_today }">{{ day.distance_km }}</text>
-            <text v-else class="h3-energy-km-spacer"> </text>
-            <view class="h3-energy-stage">
-              <view
-                v-if="day.distance_km > 0"
-                class="h3-energy-bar"
-                :class="{ today: day.is_today }"
-                :style="{ height: day.barHeightRpx + 'rpx' }"
-              />
-              <view v-else class="h3-energy-dot" :class="{ future: !day.is_past && !day.is_today }" />
-            </view>
-            <text class="h3-energy-day" :class="{ today: day.is_today }">{{ day.shortLbl }}</text>
           </view>
         </view>
       </view>
@@ -460,50 +463,50 @@
         </view>
       </view>
 
-      <!-- 模块 6 · 活跃跑团 + 搭子周 PK（3 对大小比例头像人偶）+ 醒目寻搭子 / 选团展厅双擎大入口 -->
-      <view id="rgm-mod-feed" class="h3-social-stack" :style="{ order: getModuleOrder('feed') }">
-        <!-- 6.1 活跃跑团头像卡 -->
-        <view class="rgm-card h3-pulse-card">
-          <view class="h3-ca-head">
-            <text class="h3-ca-title">活跃跑团</text>
-            <text
-              class="h3-ca-subhint"
-              @click="topActiveClubs.length > 0 ? enterClubFeed(topActiveClubs[0].id) : goSubpage('/pages/showcase/showcase')"
-            >
-              {{ topActiveClubs.length > 0 ? '点头像进动态 ›' : '选团入驻 ›' }}
-            </text>
-          </view>
+      <!-- 模块 6 · 活跃跑团进度（默认位于首屏可见区，与发现入口分离） -->
+      <view id="rgm-mod-feed" class="rgm-card h3-pulse-card" :style="{ order: getModuleOrder('feed') }">
+        <view class="h3-ca-head">
+          <text class="h3-ca-title">活跃跑团</text>
+          <text
+            class="h3-ca-subhint"
+            @click="topActiveClubs.length > 0 ? enterClubFeed(topActiveClubs[0].id) : goSubpage('/pages/showcase/showcase')"
+          >
+            {{ topActiveClubs.length > 0 ? '点头像进动态 ›' : '选团入驻 ›' }}
+          </text>
+        </view>
 
-          <view v-if="topActiveClubs.length > 0" class="h3-ca-row">
-            <view
-              v-for="c in topActiveClubs"
-              :key="c.id"
-              class="h3-ca-item"
-              @click="enterClubFeed(c.id)"
-            >
-              <view class="h3-ca-avatar-wrap" :class="{ active: (c.today_checkin_count || 0) > 0 }">
-                <image
-                  class="h3-ca-img"
-                  :src="c.logo_url ? resolveAssetUrl(c.logo_url) : '/static/logo-square.png'"
-                  mode="aspectFill"
-                />
-                <text v-if="(c.today_checkin_count || 0) > 0" class="h3-ca-badge">{{ c.today_checkin_count }}</text>
-                <view v-if="isDefaultClubLogo(c.logo_url)" class="h3-ca-fallback-bar">
-                  <text class="h3-ca-fallback-txt">{{ c.name }}</text>
-                </view>
+        <view v-if="topActiveClubs.length > 0" class="h3-ca-row">
+          <view
+            v-for="c in topActiveClubs"
+            :key="c.id"
+            class="h3-ca-item"
+            @click="enterClubFeed(c.id)"
+          >
+            <view class="h3-ca-avatar-wrap" :class="{ active: (c.today_checkin_count || 0) > 0 }">
+              <image
+                class="h3-ca-img"
+                :src="c.logo_url ? resolveAssetUrl(c.logo_url) : '/static/logo-square.png'"
+                mode="aspectFill"
+              />
+              <text v-if="(c.today_checkin_count || 0) > 0" class="h3-ca-badge">{{ c.today_checkin_count }}</text>
+              <view v-if="isDefaultClubLogo(c.logo_url)" class="h3-ca-fallback-bar">
+                <text class="h3-ca-fallback-txt">{{ c.name }}</text>
               </view>
-              <text class="h3-ca-count" :class="{ active: (c.today_checkin_count || 0) > 0 }">
-                今日 {{ c.today_checkin_count || 0 }} 人打卡
-              </text>
             </view>
-          </view>
-
-          <view v-else class="h3-ca-empty-row" @click="goSubpage('/pages/showcase/showcase')">
-            <text class="h3-ca-empty-txt">暂未加入跑团 · 点击下方「选团展厅」查看实拍风采并快速加入 ›</text>
+            <text class="h3-ca-count" :class="{ active: (c.today_checkin_count || 0) > 0 }">
+              今日 {{ c.today_checkin_count || 0 }} 人打卡
+            </text>
           </view>
         </view>
 
-        <!-- 6.2 搭子周 PK：3 对大小比例头像跑者人偶（默认关闭，可在首页展示设置或「我的」开启） -->
+        <view v-else class="h3-ca-empty-row" @click="goSubpage('/pages/showcase/showcase')">
+          <text class="h3-ca-empty-txt">暂未加入跑团 · 点击查看「选团展厅」实拍风采并快速加入 ›</text>
+        </view>
+      </view>
+
+      <!-- 模块 7 · 首页发现入口（与活跃跑团分离；含可选搭子周 PK + 4 选 2 发现大入口） -->
+      <view id="rgm-mod-discover" class="h3-social-stack" :style="{ order: getModuleOrder('discover') }">
+        <!-- 7.1 搭子周 PK：3 对大小比例头像跑者人偶（默认关闭，可在首页展示设置或「我的」开启） -->
         <view v-if="showHomeBuddyPk" class="rgm-card h3-pk-card" :class="'tone-' + pkHeaderSummary.tone">
           <view class="h3-pk-head">
             <view class="h3-pk-head-left">
@@ -591,28 +594,23 @@
           </view>
         </view>
 
-        <!-- 6.3 醒目双擎发现大入口砖块（寻搭子 & 选团展厅） -->
+        <!-- 6.3 醒目发现大入口砖块（由首页展示设置 4 选 2 控制，默认寻搭子 + 赛事日历；选团展厅与积分默认关闭） -->
         <view class="h3-entry-tiles">
-          <view class="rgm-card h3-entry-tile is-buddy" @click="goSubpage('/pages/discover/discover')">
-            <view class="h3-et-icon is-brand">
-              <RgmIcon name="users" :size="36" color="brand" />
+          <view
+            v-for="tile in visibleHomeEntryTiles"
+            :key="tile.key"
+            class="rgm-card h3-entry-tile"
+            :class="tile.tileClass"
+            @click="handleHomeEntryTileClick(tile)"
+          >
+            <view class="h3-et-icon" :class="tile.iconBgClass">
+              <RgmIcon :name="tile.iconName" :size="tile.iconSize" :color="tile.iconColor" />
             </view>
             <view class="h3-et-body">
-              <text class="h3-et-title">寻搭子</text>
-              <text class="h3-et-sub">六维同频 · 约跑PK</text>
+              <text class="h3-et-title">{{ tile.title }}</text>
+              <text class="h3-et-sub">{{ tile.sub }}</text>
             </view>
-            <RgmIcon name="chevron-right" :size="28" color="brand" />
-          </view>
-
-          <view class="rgm-card h3-entry-tile is-showcase" @click="goSubpage('/pages/showcase/showcase')">
-            <view class="h3-et-icon is-blue">
-              <RgmIcon name="gallery" :size="36" color="blue" />
-            </view>
-            <view class="h3-et-body">
-              <text class="h3-et-title">选团展厅</text>
-              <text class="h3-et-sub">名帅资历 · 9图实拍</text>
-            </view>
-            <RgmIcon name="chevron-right" :size="28" color="blue" />
+            <RgmIcon name="chevron-right" :size="28" :color="tile.iconColor" />
           </view>
         </view>
       </view>
@@ -632,7 +630,7 @@
           <view class="modal-body">
           <view class="wx-brand-hero">
             <image class="wx-hero-logo" src="/static/logo-square.png" mode="aspectFit" />
-            <text class="wx-hero-title">万跑跑团助手</text>
+            <text class="wx-hero-title">万跑团</text>
             <text class="wx-hero-desc">科学耐力训练 · Garmin 数据直连 · 独立跑者档案</text>
           </view>
 
@@ -897,7 +895,7 @@
               <view class="layout-toggle-info">
                 <text class="layout-toggle-title">首页显示「搭子周 PK」</text>
                 <text class="layout-toggle-sub">
-                  默认关闭；关闭后首页隐藏搭子 PK 卡片，保留「寻搭子」与「选团展厅」入口
+                  默认关闭；关闭后首页隐藏搭子 PK 卡片，保留已选的首页发现入口
                 </text>
               </view>
               <switch
@@ -905,6 +903,38 @@
                 color="#fc4c02"
                 @change="onToggleHomeBuddyPkSwitch"
               />
+            </view>
+
+            <view class="layout-entry-card">
+              <view class="layout-entry-head">
+                <text class="layout-toggle-title">首页发现入口（4 选 2）</text>
+                <text
+                  class="layout-entry-pill"
+                  :class="{ 'is-warn': homeEntryTilesDraft.length !== 2 }"
+                >
+                  已选 {{ homeEntryTilesDraft.length }}/2
+                </text>
+              </view>
+              <text class="layout-toggle-sub">
+                默认展示「寻搭子」与「赛事日历」，「选团展厅」与「万跑积分」默认关闭；任选 2 项展示在首页。
+              </text>
+              <view class="layout-entry-grid">
+                <view
+                  v-for="opt in HOME_ENTRY_OPTIONS"
+                  :key="opt.key"
+                  class="layout-entry-opt"
+                  :class="['is-' + opt.tone, { 'is-selected': homeEntryTilesDraft.includes(opt.key) }]"
+                  @click="toggleHomeEntryDraft(opt.key)"
+                >
+                  <view class="layout-entry-opt-top">
+                    <text class="layout-entry-opt-title">{{ opt.label }}</text>
+                    <text class="layout-entry-check">
+                      {{ homeEntryTilesDraft.includes(opt.key) ? '✓' : '' }}
+                    </text>
+                  </view>
+                  <text class="layout-entry-opt-sub">{{ opt.sub }}</text>
+                </view>
+              </view>
             </view>
 
             <text class="layout-order-desc">
@@ -965,10 +995,9 @@
           <view class="critique-header-title-box">
             <view class="critique-header-row">
               <text class="critique-header-icon">{{ isWorkoutCritiqueNotif(selectedCritiqueNotif) ? '🎯' : '🔔' }}</text>
-              <text class="modal-title">{{ isWorkoutCritiqueNotif(selectedCritiqueNotif) ? 'Canova教练专属复盘' : '系统与跑团通知' }}</text>
-              <text v-if="isWorkoutCritiqueNotif(selectedCritiqueNotif)" class="ai-header-badge">AI生成</text>
+              <text class="modal-title">{{ isWorkoutCritiqueNotif(selectedCritiqueNotif) ? '训练数据汇总复盘' : '系统与跑团通知' }}</text>
             </view>
-            <text class="critique-header-sub">{{ isWorkoutCritiqueNotif(selectedCritiqueNotif) ? '本内容由人工智能（AI）生成，仅供参考' : formatNotifTime(selectedCritiqueNotif.created_at) }}</text>
+            <text class="critique-header-sub">{{ isWorkoutCritiqueNotif(selectedCritiqueNotif) ? '基于运动数据与训练负荷模型汇总，仅供参考' : formatNotifTime(selectedCritiqueNotif.created_at) }}</text>
           </view>
           <view class="close-hit" @click="selectedCritiqueNotif = null">
             <text class="close-btn">✕</text>
@@ -1101,7 +1130,7 @@
       <view class="modal-content checkin-log-modal" @click.stop>
         <view class="modal-header">
           <view class="a6-head-col">
-            <text class="modal-title">训练体感打卡 · 问教练</text>
+            <text class="modal-title">训练体感打卡记录</text>
             <text class="a6-head-sub">
               {{ dashboardData?.today_workout?.date || '今日' }} · {{ dashboardData?.today_workout?.title || '今日训练' }}
             </text>
@@ -1226,6 +1255,7 @@
           <text class="qn-close" @click="closeQuickNicknameModal">✕</text>
         </view>
         <text class="qn-desc">换上微信头像与专属昵称，在榜单和跑团中让跑友轻松认出你</text>
+        <form @submit="saveQuickProfile">
         <view class="qn-form-row">
           <button class="qn-avatar-btn" open-type="chooseAvatar" @chooseavatar="onQuickChooseAvatar">
             <image
@@ -1239,6 +1269,7 @@
             <text class="qn-label">微信昵称（点击自动带入）</text>
             <input
               type="nickname"
+              name="nickname"
               class="qn-input"
               v-model="quickNickName"
               placeholder="点击获取微信昵称或输入"
@@ -1249,10 +1280,11 @@
         </view>
         <view class="qn-footer">
           <button class="qn-btn cancel" @click="closeQuickNicknameModal">取消</button>
-          <button class="qn-btn save" :loading="savingQuickNick" :disabled="savingQuickNick" @click="saveQuickProfile">
+          <button class="qn-btn save" form-type="submit" :loading="savingQuickNick" :disabled="savingQuickNick">
             ✓ 保存
           </button>
         </view>
+        </form>
       </view>
     </view>
 
@@ -1292,6 +1324,13 @@ import PrivacyPopup from "../../components/PrivacyPopup.vue";
 import PageSkeleton from "../../components/PageSkeleton.vue";
 import GoalSheetModal from "../../components/GoalSheetModal.vue";
 import RgmIcon from "../../components/RgmIcon.vue";
+import {
+  HOME_ENTRY_OPTIONS,
+  DEFAULT_HOME_ENTRY_TILES,
+  readHomeEntryTilesPref,
+  saveHomeEntryTilesPref,
+  type HomeEntryKey,
+} from "../../utils/homeEntryPrefs";
 import { ref, computed, onMounted, onUnmounted, getCurrentInstance, nextTick, watch } from "vue";
 import { onPullDownRefresh, onShow, onLoad, onShareAppMessage, onShareTimeline } from "@dcloudio/uni-app";
 import { initShareMenu, getUnifiedShareAppMessage, getUnifiedShareTimeline } from "../../utils/share";
@@ -1307,10 +1346,12 @@ import {
   openTeamEvents,
   openGroupRunDetail,
   isGroupRunPostStage,
+  isOpenPublicGroupRun,
   buildGroupRunSharePayload,
   fetchMyUpcomingGroupRuns,
   meetTimestamp,
   isGroupRunArchived,
+  GROUP_RUN_AUTO_ARCHIVE_MS,
 } from "../../utils/groupRun";
 import {
   request,
@@ -1342,21 +1383,59 @@ const myNextRun = computed<any>(
   () => myUpcomingRuns.value[activeNextRunIdx.value] || myUpcomingRuns.value[0] || null
 );
 
+function isOpenTicket(run: any): boolean {
+  return isOpenPublicGroupRun(run);
+}
+
+function isPostRaceTicket(run: any): boolean {
+  return Boolean(run && (run.lifecycle_status === "post_race" || run.phase === "post_race"));
+}
+
+function getTicketStage(run: any): "pre" | "post" {
+  return isPostRaceTicket(run) || isGroupRunPostStage(run) ? "post" : "pre";
+}
+
+function formatTicketCountdown(run: any): string {
+  if (!run) return "";
+  if (isPostRaceTicket(run)) {
+    const left = typeof run.days_until_close === "number" ? Math.max(1, run.days_until_close) : 7;
+    return `🏆 完赛战报已出 · 剩${left}天关闭`;
+  }
+  return `${getCountdownText(run.meet_time || run.start_date)} · ${formatMeetTime(run.meet_time || run.start_date)}`;
+}
+
+function getTicketRaceLogo(run: any): string {
+  if (!run) return "";
+  const isRace = run.club_type === "race_squad" || Number(run.is_race_primary) === 1;
+  if (!isRace) return "";
+  const rawLogo = String(run.club_logo || run.logo_url || "").trim();
+  const rawCover = String(run.cover_image || "").trim();
+  const pick =
+    rawLogo && !rawLogo.includes("/default-")
+      ? rawLogo
+      : rawCover && !rawCover.includes("/default-")
+      ? rawCover
+      : "";
+  return pick ? resolveAssetUrl(pick) : "";
+}
+
 function normalizeUpcomingRunsList(rawList?: any[] | null, fallbackSingle?: any): any[] {
   const source = Array.isArray(rawList) && rawList.length > 0
     ? rawList
     : fallbackSingle
     ? [fallbackSingle]
     : [];
-  const cutoff = Date.now() - 4 * 3600 * 1000;
+  const cutoff = Date.now() - GROUP_RUN_AUTO_ARCHIVE_MS;
   const seen = new Set<string>();
   const valid: any[] = [];
   for (const item of source) {
     if (!item || isGroupRunArchived(item)) continue;
     const eid = String(item.id || item.event_id || "");
     if (eid && seen.has(eid)) continue;
+    const isExtendedWindow =
+      isPostRaceTicket(item) || Boolean(item.is_race_primary) || isOpenTicket(item);
     const ts = meetTimestamp(item);
-    if (!isNaN(ts) && ts < cutoff) continue;
+    if (!isExtendedWindow && !isNaN(ts) && ts < cutoff) continue;
     if (eid) seen.add(eid);
     valid.push(item);
   }
@@ -1466,13 +1545,25 @@ const starterTasks = computed(() => {
     : isTrackWatchOnly
       ? "选运动截图一键导入（支持苹果健康多日列表）或导入 FIT/GPX 轨迹"
       : "一键导入你的历史跑步记录";
-  return [
+  const list = [
+    ...(isDefaultNickname.value
+      ? [
+          {
+            key: "nickname",
+            title: "设置微信头像与昵称",
+            desc: "告别默认代号，让跑友一眼认出你",
+            cta: "去设置",
+            done: false,
+          },
+        ]
+      : []),
     { key: "device", title: "绑定运动手表", desc: "支持佳明 / 高驰 / 苹果 / 华为 / 颂拓手表直连与导入", cta: "去绑定", done: deviceBound },
     { key: "sync", title: "完成首次同步", desc: syncDesc, cta: deviceBound ? (isTrackWatchOnly ? "去导入" : "去同步") : "先绑定", done: syncDone },
     { key: "goal", title: "设定周跑量目标", desc: "首页会按目标显示每周进度", cta: "去设定", done: !!steps.goals },
     { key: "club", title: "加入一个跑团", desc: "和跑友一起打卡、看排行榜", cta: "去看看", done: !!steps.club },
-    { key: "plan", title: "生成我的训练课表", desc: "设定目标赛事，Canova 教练定制每日课表", cta: "去生成", done: !!dashboardData.value?.today_workout },
+    { key: "plan", title: "设置我的训练课表", desc: "设定目标赛事，匹配每日周期训练课表", cta: "去设置", done: !!dashboardData.value?.today_workout },
   ];
+  return list;
 });
 const starterDoneCount = computed(() => starterTasks.value.filter((t) => t.done).length);
 const showStarterTasks = computed(
@@ -1481,6 +1572,9 @@ const showStarterTasks = computed(
 function runStarterTask(key: string, done: boolean) {
   if (done) return;
   switch (key) {
+    case "nickname":
+      goToQuickEditProfile();
+      break;
     case "device":
       goToDeviceBinding();
       break;
@@ -1780,7 +1874,7 @@ function parseCritiqueParagraphs(raw: string): CritiqueSection[] {
       sections.push({
         type: "general",
         icon: "🎯",
-        title: "Canova 教练专属复盘",
+        title: "训练数据汇总复盘",
         text,
       });
     }
@@ -1908,7 +2002,8 @@ onShareAppMessage((res: any) => {
       return buildGroupRunSharePayload(
         targetRun,
         targetRun.club_name,
-        user.value?.id || getStoredUser()?.id
+        user.value?.id || getStoredUser()?.id,
+        getTicketStage(targetRun)
       );
     }
   }
@@ -2007,19 +2102,19 @@ const emptyData = {
     week_start: "",
     week_end: "",
     current_week_km: 0.0,
-    target_week_km: 50.0,
+    target_week_km: 0.0,
     total_runs: 0,
     progress_pct: 0.0,
-    remaining_km: 50.0,
+    remaining_km: 0.0,
     days_left_in_week: 7,
-    daily_required_km: 7.1,
+    daily_required_km: 0.0,
     daily_breakdown: defaultWeeklyDays,
   },
   progress: {
     current_month_km: 0.0,
-    target_month_km: 200.0,
+    target_month_km: 0.0,
     progress_pct: 0.0,
-    remaining_km: 200.0,
+    remaining_km: 0.0,
     days_left_in_month: 28,
     daily_required_km: 0.0,
   },
@@ -2049,7 +2144,6 @@ const emptyData = {
   },
   today_health: null,
   recent_activities: [],
-  ai_coach_tip: "欢迎使用万跑跑团助手！请在【我的】页面登录微信并绑定佳明设备以开启科学耐力训练分析。",
 };
 
 const defaultMonthlyBreakdown = buildYearBreakdown();
@@ -2187,9 +2281,10 @@ const activeGoalTab = ref<'week' | 'month'>('week');
 const goalSheetDefaultTab = ref<'week' | 'month'>('week');
 
 // ── ↕️ 首页板块自定义显示次序 + 首页搭子 PK 显示开关（默认关闭）──
-type HomeModuleKey = 'nextrun' | 'feed' | 'today' | 'goal' | 'status' | 'recent' | 'yearly';
-const HOME_MODULE_LEGACY_STORAGE_KEY = 'rgm_home_module_order_v1';
-const HOME_MODULE_STORAGE_KEY = 'rgm_home_module_order_v2';
+type HomeModuleKey = 'nextrun' | 'feed' | 'today' | 'goal' | 'status' | 'recent' | 'discover' | 'yearly';
+const HOME_MODULE_LEGACY_V1_KEY = 'rgm_home_module_order_v1';
+const HOME_MODULE_LEGACY_V2_KEY = 'rgm_home_module_order_v2';
+const HOME_MODULE_STORAGE_KEY = 'rgm_home_module_order_v3';
 const HOME_BUDDY_PK_STORAGE_KEY = 'rgm_home_show_buddy_pk';
 
 function readHomeBuddyPkPref(): boolean {
@@ -2221,22 +2316,72 @@ function setHomeBuddyPkVisible(nextVal: boolean, opts?: { silent?: boolean }) {
 function onToggleHomeBuddyPkSwitch(e: any) {
   setHomeBuddyPkVisible(Boolean(e?.detail?.value));
 }
+
+const homeEntryTiles = ref<HomeEntryKey[]>(readHomeEntryTilesPref());
+const homeEntryTilesDraft = ref<HomeEntryKey[]>([...homeEntryTiles.value]);
+
+const visibleHomeEntryTiles = computed(() => {
+  const pts = dashboardData.value?.user?.lifetime_points ?? user.value?.lifetime_points ?? 0;
+  return homeEntryTiles.value
+    .map((key) => {
+      const opt = HOME_ENTRY_OPTIONS.find((item) => item.key === key);
+      if (!opt) return null;
+      const title =
+        key === "racecal"
+          ? "🏁 赛事日历"
+          : key === "points"
+            ? `✨ ${pts} 积分`
+            : opt.label;
+      return {
+        key: opt.key,
+        tileClass: `is-${opt.key}`,
+        iconBgClass: `is-${opt.tone}`,
+        iconName: opt.iconName,
+        iconSize: opt.iconSize,
+        iconColor: opt.tone,
+        title,
+        sub: opt.sub,
+        url: opt.url,
+      };
+    })
+    .filter((item): item is NonNullable<typeof item> => Boolean(item));
+});
+
+function handleHomeEntryTileClick(tile: { key: HomeEntryKey; title: string; url: string }) {
+  trackClick("home_entry_tile_click", `首页点击「${tile.title}」`, { key: tile.key });
+  goSubpage(tile.url);
+}
+
+function toggleHomeEntryDraft(key: HomeEntryKey) {
+  const idx = homeEntryTilesDraft.value.indexOf(key);
+  if (idx >= 0) {
+    homeEntryTilesDraft.value = homeEntryTilesDraft.value.filter((k) => k !== key);
+    return;
+  }
+  if (homeEntryTilesDraft.value.length >= 2) {
+    uni.showToast({ title: "最多选择 2 项，请先点选取消 1 项", icon: "none" });
+    return;
+  }
+  homeEntryTilesDraft.value = [...homeEntryTilesDraft.value, key];
+}
 const DEFAULT_HOME_MODULE_ORDER: HomeModuleKey[] = [
   'nextrun',
   'today',
   'goal',
+  'feed',
   'status',
   'recent',
-  'feed',
+  'discover',
   'yearly',
 ];
 const HOME_MODULE_META: Record<HomeModuleKey, { icon: string; title: string; desc: string }> = {
   nextrun: { icon: '🏃', title: '我的下一场约跑', desc: '已报名且未结束的跑团约跑活动提醒' },
-  feed: { icon: '🏆', title: '活跃跑团动态', desc: '动态最多的 3 个跑团头像与今日打卡数，点击直达动态' },
+  feed: { icon: '🏆', title: '活跃跑团', desc: '动态最多的 3 个跑团头像与今日打卡进度，点击直达动态' },
   today: { icon: '📅', title: '今日训练课表', desc: '今日教练训练安排、一键打卡与感受照片记录' },
-  goal: { icon: '🎯', title: '周/月目标完成度', desc: '周/月同屏完成度饼图、7日打卡条与同步分享' },
+  goal: { icon: '🎯', title: '周/月目标完成度', desc: '周/月同屏完成度进度环与目标设定' },
   status: { icon: '🔋', title: '生理状态与跑力诊断', desc: '电量/睡眠、HRV、静息心率与 VDOT' },
   recent: { icon: '👟', title: '最新跑步记录', desc: '最近一场跑步详情、轨迹分段与分享卡' },
+  discover: { icon: '🧭', title: '首页发现入口', desc: '寻搭子、赛事日历等发现大入口（含可选搭子周 PK）' },
   yearly: { icon: '🏆', title: '年度跑量统计', desc: '12个月跑量柱状图与年终推算' },
 };
 
@@ -2254,32 +2399,83 @@ function sanitizeModuleOrder(raw: unknown): HomeModuleKey[] {
       unique.push('today');
     }
   }
+  if (!unique.includes('discover')) {
+    const yearlyIdx = unique.indexOf('yearly');
+    if (yearlyIdx >= 0) {
+      unique.splice(yearlyIdx, 0, 'discover');
+    } else {
+      unique.push('discover');
+    }
+  }
   for (const defKey of DEFAULT_HOME_MODULE_ORDER) {
     if (!unique.includes(defKey)) unique.push(defKey);
   }
   return unique;
 }
 
+const OLD_V2_DEFAULT_ORDER: HomeModuleKey[] = [
+  'nextrun',
+  'today',
+  'goal',
+  'status',
+  'recent',
+  'feed',
+  'yearly',
+];
+
 const homeModuleOrder = ref<HomeModuleKey[]>(
   (() => {
     try {
-      const savedV2 = uni.getStorageSync(HOME_MODULE_STORAGE_KEY);
-      if (savedV2) {
-        const parsed = typeof savedV2 === "string" ? JSON.parse(savedV2) : savedV2;
+      const savedV3 = uni.getStorageSync(HOME_MODULE_STORAGE_KEY);
+      if (savedV3) {
+        const parsed = typeof savedV3 === "string" ? JSON.parse(savedV3) : savedV3;
         return sanitizeModuleOrder(parsed);
       }
-      const savedV1 = uni.getStorageSync(HOME_MODULE_LEGACY_STORAGE_KEY);
-      if (savedV1) {
-        const parsed = typeof savedV1 === "string" ? JSON.parse(savedV1) : savedV1;
-        const cleanV1 = sanitizeModuleOrder(parsed).filter((k) => k !== "feed");
-        const recentIdx = cleanV1.indexOf("recent");
-        if (recentIdx >= 0) {
-          cleanV1.splice(recentIdx + 1, 0, "feed");
-        } else {
-          cleanV1.push("feed");
+      const savedV2 = uni.getStorageSync(HOME_MODULE_LEGACY_V2_KEY);
+      if (savedV2) {
+        const parsed = typeof savedV2 === "string" ? JSON.parse(savedV2) : savedV2;
+        if (
+          Array.isArray(parsed) &&
+          parsed.length === OLD_V2_DEFAULT_ORDER.length &&
+          OLD_V2_DEFAULT_ORDER.every((k, i) => parsed[i] === k)
+        ) {
+          const migrated = [...DEFAULT_HOME_MODULE_ORDER];
+          uni.setStorageSync(HOME_MODULE_STORAGE_KEY, JSON.stringify(migrated));
+          return migrated;
         }
-        uni.setStorageSync(HOME_MODULE_STORAGE_KEY, JSON.stringify(cleanV1));
-        return cleanV1;
+        const base = sanitizeModuleOrder(parsed).filter((k) => k !== "discover");
+        const feedIdx = base.indexOf("feed");
+        if (feedIdx >= 0) {
+          base.splice(feedIdx, 0, "discover");
+        } else {
+          const recentIdx = base.indexOf("recent");
+          if (recentIdx >= 0) {
+            base.splice(recentIdx + 1, 0, "discover");
+          } else {
+            const yearlyIdx = base.indexOf("yearly");
+            if (yearlyIdx >= 0) base.splice(yearlyIdx, 0, "discover");
+            else base.push("discover");
+          }
+        }
+        const cleanFeedIdx = base.indexOf("feed");
+        const goalIdx = base.indexOf("goal");
+        if (goalIdx >= 0 && (cleanFeedIdx < 0 || cleanFeedIdx > goalIdx)) {
+          const list = base.filter((k) => k !== "feed");
+          const newGoalIdx = list.indexOf("goal");
+          list.splice(newGoalIdx + 1, 0, "feed");
+          const migrated = sanitizeModuleOrder(list);
+          uni.setStorageSync(HOME_MODULE_STORAGE_KEY, JSON.stringify(migrated));
+          return migrated;
+        }
+        const migrated = sanitizeModuleOrder(base);
+        uni.setStorageSync(HOME_MODULE_STORAGE_KEY, JSON.stringify(migrated));
+        return migrated;
+      }
+      const savedV1 = uni.getStorageSync(HOME_MODULE_LEGACY_V1_KEY);
+      if (savedV1) {
+        const migrated = [...DEFAULT_HOME_MODULE_ORDER];
+        uni.setStorageSync(HOME_MODULE_STORAGE_KEY, JSON.stringify(migrated));
+        return migrated;
       }
     } catch (_) {}
     return [...DEFAULT_HOME_MODULE_ORDER];
@@ -2300,12 +2496,15 @@ function getModuleMeta(key: HomeModuleKey) {
 // ── E5 双切页弹窗状态：消息通知 & 首页排序 ──
 const e5ModalTab = ref<"notif" | "order">("notif");
 const homeOrderVisibleKeys = computed(() =>
-  homeModuleOrderDraft.value.filter((k) => ["nextrun", "feed", "today", "goal", "status", "recent"].includes(k))
+  homeModuleOrderDraft.value.filter((k) =>
+    ["nextrun", "today", "goal", "feed", "status", "recent", "discover"].includes(k)
+  )
 );
 
 function openLayoutOrderModal() {
   trackClick('home_open_layout_order', '首页点击「自定义首页板块顺序」');
   homeModuleOrderDraft.value = [...homeModuleOrder.value];
+  homeEntryTilesDraft.value = [...homeEntryTiles.value];
   e5ModalTab.value = "order";
   showLayoutOrderModal.value = true;
 }
@@ -2324,6 +2523,7 @@ function switchE5ModalTab(tab: "notif" | "order") {
     });
   } else if (tab === "order") {
     homeModuleOrderDraft.value = [...homeModuleOrder.value];
+    homeEntryTilesDraft.value = [...homeEntryTiles.value];
   }
 }
 
@@ -2359,23 +2559,6 @@ function handleHeaderWatchClick() {
   });
 }
 
-const weekDaysBars = computed(() => {
-  const days = dashboardData.value?.weekly_progress?.daily_breakdown || defaultWeeklyDays;
-  const maxKm = Math.max(...days.map((d: any) => Number(d?.distance_km || 0)), 12);
-  return days.map((d: any) => {
-    const km = Number(d?.distance_km || 0);
-    const barH = km > 0 ? Math.max(16, Math.min(72, Math.round((km / maxKm) * 72))) : 0;
-    const rawName = String(d?.day_name || d?.short_day || "");
-    const shortLbl = rawName.replace(/^周/, "").slice(-1) || "一";
-    return {
-      ...d,
-      distance_km: km > 0 ? Number(km.toFixed(1)) : 0,
-      barHeightRpx: barH,
-      shortLbl,
-    };
-  });
-});
-
 function openNotificationsModal() {
   e5ModalTab.value = "notif";
   showNotificationsModal.value = true;
@@ -2404,20 +2587,30 @@ function pinModuleToTop(idx: number) {
 
 function resetHomeModuleOrder() {
   homeModuleOrderDraft.value = [...DEFAULT_HOME_MODULE_ORDER];
+  homeEntryTilesDraft.value = [...DEFAULT_HOME_ENTRY_TILES];
   if (showHomeBuddyPk.value) {
     setHomeBuddyPkVisible(false, { silent: true });
   }
 }
 
 function saveHomeModuleOrder() {
+  if (homeEntryTilesDraft.value.length !== 2) {
+    uni.showToast({ title: "请从 4 个发现入口中选择 2 项", icon: "none" });
+    return;
+  }
+  homeEntryTiles.value = saveHomeEntryTilesPref(homeEntryTilesDraft.value);
   const clean = sanitizeModuleOrder(homeModuleOrderDraft.value);
   homeModuleOrder.value = clean;
   try {
     uni.setStorageSync(HOME_MODULE_STORAGE_KEY, JSON.stringify(clean));
   } catch (_) {}
   showLayoutOrderModal.value = false;
-  trackClick('home_save_layout_order', '保存首页板块自定义顺序', { order: clean.join(',') });
-  uni.showToast({ title: '首页顺序已保存', icon: 'success' });
+  showNotificationsModal.value = false;
+  trackClick('home_save_layout_order', '保存首页展示设置', {
+    order: clean.join(','),
+    entries: homeEntryTiles.value.join(','),
+  });
+  uni.showToast({ title: '首页设置已保存', icon: 'success' });
 }
 
 const shortWeekTitle = computed(() => {
@@ -2597,9 +2790,11 @@ async function onQuickChooseAvatar(e: any) {
   }
 }
 
-async function saveQuickProfile() {
+async function saveQuickProfile(e?: any) {
   const uid = user.value?.id || dashboardData.value?.user?.id || getStoredUser()?.id;
   if (!uid) return;
+  const fromForm = String(e?.detail?.value?.nickname ?? "").trim();
+  if (fromForm) quickNickName.value = fromForm;
   const cleanName = quickNickName.value.trim();
   let finalAvatar = quickAvatarUrl.value.trim();
   if (!cleanName && !finalAvatar) {
@@ -2980,10 +3175,10 @@ async function handleHomeGoalSaved(savedGoal: any) {
     };
     if (dashboardData.value.weekly_progress) {
       const nextWk = Number(savedGoal?.next_weekly_target ?? savedGoal?.weekly_target);
-      if (Number.isFinite(nextWk) && nextWk > 0) {
+      if (Number.isFinite(nextWk) && nextWk >= 0) {
         dashboardData.value.weekly_progress.next_week_target_km = nextWk;
       }
-      if (savedGoal?.current_week_target) {
+      if (savedGoal?.current_week_target != null) {
         dashboardData.value.weekly_progress.target_week_km = Number(savedGoal.current_week_target);
       }
     }
@@ -3142,7 +3337,7 @@ function closeAuthModal() {
 function showTermsModal() {
   uni.showModal({
     title: "用户服务协议",
-    content: "欢迎使用万跑跑团助手。本小程序提供科学耐力训练、心率与体能分析及跑团互动服务。我们承诺严格保护您的个人运动健康隐私，数据仅用于训练分析与展示。",
+    content: "欢迎使用万跑团。本小程序提供科学耐力训练、心率与体能分析及跑团互动服务。我们承诺严格保护您的个人运动健康隐私，数据仅用于训练分析与展示。",
     showCancel: false,
   });
 }
@@ -3151,7 +3346,7 @@ function showPrivacyModal() {
   uni.showModal({
     title: "隐私政策",
     content:
-      "万跑跑团助手严格遵循法律法规保护用户隐私：(1) 您的运动手表账号、跑步轨迹、心率等生理指标仅在您主动授权绑定或导入后同步；(2) 为排查报错并优化界面体验，小程序仅在第一方服务器记录页面访问、功能点击与接口耗时，已关闭第三方统计插件且绝不对外共享个人数据。",
+      "万跑团严格遵循法律法规保护用户隐私：(1) 您的运动手表账号、跑步轨迹、心率等生理指标仅在您主动授权绑定或导入后同步；(2) 为排查报错并优化界面体验，小程序仅在第一方服务器记录页面访问、功能点击与接口耗时，已关闭第三方统计插件且绝不对外共享个人数据。",
     showCancel: false,
   });
 }
@@ -3616,7 +3811,8 @@ let observerTimer: ReturnType<typeof setTimeout> | null = null;
 const HOME_EXPOSURE_TARGETS = [
   { selector: "#rgm-mod-starter", key: "home.starter_tasks", label: "首页-新手任务卡片" },
   { selector: "#rgm-mod-nextrun", key: "home.next_group_run", label: "首页-下一场约跑卡片" },
-  { selector: "#rgm-mod-feed", key: "home.club_feed_bar", label: "首页-跑友动态入口条" },
+  { selector: "#rgm-mod-feed", key: "home.club_feed_bar", label: "首页-活跃跑团卡片" },
+  { selector: "#rgm-mod-discover", key: "home.discover_entries", label: "首页-发现入口卡片" },
   { selector: "#rgm-mod-today", key: "home.today_workout", label: "首页-今日课表卡片" },
   { selector: "#rgm-mod-goal", key: "home.goal_progress", label: "首页-周/月目标进度卡" },
   { selector: "#rgm-mod-status", key: "home.fitness_health", label: "首页-生理与体能状态卡" },
@@ -3682,6 +3878,7 @@ onUnmounted(() => {
 onShow(() => {
   homeSyncUnmounted = false;
   showHomeBuddyPk.value = readHomeBuddyPkPref();
+  homeEntryTiles.value = readHomeEntryTilesPref();
   applySystemTheme(currentTheme.value);
   syncTabBarIndex(0);
   if (!firstLoadPending.value) {
@@ -7693,28 +7890,6 @@ async function acceptAndEnterInvitedClub(inv: any) {
   color: var(--rgm-text-3, #71717a);
 }
 
-.ai-prominent-notice-banner-inline {
-  display: flex;
-  align-items: center;
-  gap: 10rpx;
-  background: rgba(56, 189, 248, 0.1);
-  border: 1rpx solid rgba(56, 189, 248, 0.28);
-  border-radius: 12rpx;
-  padding: 10rpx 18rpx;
-  margin-bottom: 16rpx;
-}
-
-.ai-prominent-notice-banner-inline .ai-notice-robot {
-  font-size: 24rpx;
-}
-
-.ai-prominent-notice-banner-inline .ai-notice-txt {
-  font-size: 22rpx;
-  color: var(--rgm-blue, #7dd3fc);
-  font-weight: 500;
-  letter-spacing: 0.5rpx;
-}
-
 .critique-detail-body {
   max-height: 68vh;
   box-sizing: border-box;
@@ -8387,6 +8562,111 @@ async function acceptAndEnterInvitedClub(inv: any) {
   line-height: 1.45;
 }
 
+.layout-entry-card {
+  padding: 20rpx 22rpx;
+  margin-bottom: 22rpx;
+  border-radius: 20rpx;
+  background: var(--rgm-card-2, #1c1c21);
+  border: 1rpx solid var(--rgm-line, rgba(255, 255, 255, 0.08));
+}
+
+.layout-entry-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  margin-bottom: 6rpx;
+}
+
+.layout-entry-pill {
+  font-size: 20rpx;
+  font-weight: 800;
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
+  background: rgba(16, 185, 129, 0.16);
+  color: #10b981;
+}
+
+.layout-entry-pill.is-warn {
+  background: rgba(245, 158, 11, 0.18);
+  color: #f59e0b;
+}
+
+.layout-entry-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12rpx;
+  margin-top: 16rpx;
+}
+
+.layout-entry-opt {
+  padding: 16rpx 16rpx;
+  border-radius: 16rpx;
+  background: var(--rgm-card, #141418);
+  border: 1.5rpx solid var(--rgm-line, rgba(255, 255, 255, 0.08));
+  box-sizing: border-box;
+}
+
+.layout-entry-opt.is-selected.is-brand {
+  background: var(--rgm-brand-tint, rgba(252, 76, 2, 0.14));
+  border-color: var(--rgm-brand-line, rgba(252, 76, 2, 0.55));
+}
+
+.layout-entry-opt.is-selected.is-blue {
+  background: var(--rgm-blue-tint, rgba(56, 189, 248, 0.14));
+  border-color: var(--rgm-blue-line, rgba(56, 189, 248, 0.55));
+}
+
+.layout-entry-opt.is-selected.is-green {
+  background: var(--rgm-green-tint, rgba(16, 185, 129, 0.14));
+  border-color: var(--rgm-green-line, rgba(16, 185, 129, 0.55));
+}
+
+.layout-entry-opt.is-selected.is-amber {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.55);
+}
+
+.layout-entry-opt-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8rpx;
+}
+
+.layout-entry-opt-title {
+  font-size: 25rpx;
+  font-weight: 800;
+  color: var(--rgm-text, #f4f4f5);
+}
+
+.layout-entry-check {
+  width: 34rpx;
+  height: 34rpx;
+  line-height: 34rpx;
+  text-align: center;
+  border-radius: 999rpx;
+  font-size: 20rpx;
+  font-weight: 900;
+  color: #ffffff;
+  background: var(--rgm-line, rgba(255, 255, 255, 0.12));
+  flex-shrink: 0;
+}
+
+.layout-entry-opt.is-selected .layout-entry-check {
+  background: var(--rgm-brand, #fc4c02);
+}
+
+.layout-entry-opt-sub {
+  display: block;
+  margin-top: 6rpx;
+  font-size: 19rpx;
+  color: var(--rgm-text-3, #8e8e93);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .layout-order-desc {
   display: block;
   font-size: 22rpx;
@@ -8914,15 +9194,15 @@ async function acceptAndEnterInvitedClub(inv: any) {
 
 .h3-ticket-swiper {
   width: 100%;
-  height: 240rpx;
+  height: 252rpx;
 }
 
 .font-large .h3-ticket-swiper {
-  height: 258rpx;
+  height: 270rpx;
 }
 
 .font-xlarge .h3-ticket-swiper {
-  height: 276rpx;
+  height: 288rpx;
 }
 
 .h3-ticket-slide {
@@ -9054,11 +9334,23 @@ async function acceptAndEnterInvitedClub(inv: any) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12rpx;
+  gap: 14rpx;
   margin-bottom: 12rpx;
 }
 
+.h3-ticket-race-logo {
+  width: 60rpx;
+  height: 60rpx;
+  border-radius: 14rpx;
+  background: #0e1528;
+  border: 1rpx solid rgba(255, 255, 255, 0.14);
+  padding: 4rpx;
+  flex-shrink: 0;
+}
+
 .h3-ticket-title {
+  flex: 1;
+  min-width: 0;
   font-size: 32rpx;
   font-weight: 900;
   color: var(--rgm-text);
@@ -9096,6 +9388,24 @@ async function acceptAndEnterInvitedClub(inv: any) {
   font-weight: 600;
   color: var(--rgm-text-3);
   flex-shrink: 0;
+}
+
+.h3-ticket-scope-pill {
+  font-size: 19rpx;
+  font-weight: 700;
+  padding: 4rpx 12rpx;
+  border-radius: 999rpx;
+  flex-shrink: 0;
+}
+.h3-ticket-scope-pill.is-race {
+  background: var(--rgm-brand-tint);
+  color: var(--rgm-brand);
+  border: 1rpx solid var(--rgm-brand-line);
+}
+.h3-ticket-scope-pill.is-open {
+  background: var(--rgm-blue-tint);
+  color: var(--rgm-blue);
+  border: 1rpx solid var(--rgm-blue-line);
 }
 
 .h3-today-hero {
@@ -9255,14 +9565,14 @@ async function acceptAndEnterInvitedClub(inv: any) {
 }
 
 .h3-goal-card {
-  padding: 26rpx 24rpx 22rpx;
+  padding: 22rpx 24rpx;
 }
 
 .h3-rings-row {
   display: flex;
   align-items: center;
   justify-content: space-around;
-  margin-bottom: 24rpx;
+  margin-bottom: 0;
 }
 
 .h3-ring-col {
@@ -9313,89 +9623,6 @@ async function acceptAndEnterInvitedClub(inv: any) {
   font-size: 24rpx;
   font-weight: 700;
   color: var(--rgm-text-2);
-}
-
-.h3-energy-strip {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 8rpx;
-  padding-top: 16rpx;
-  border-top: 1rpx solid var(--rgm-line);
-}
-
-.h3-energy-col {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 10rpx 0 8rpx;
-  border-radius: 18rpx;
-  border: 2rpx solid transparent;
-}
-
-.h3-energy-col.today {
-  border-color: var(--rgm-brand);
-  background: var(--rgm-brand-tint);
-}
-
-.h3-energy-km {
-  font-size: 19rpx;
-  font-weight: 700;
-  color: var(--rgm-green);
-  height: 26rpx;
-  line-height: 26rpx;
-}
-
-.h3-energy-km.today {
-  color: var(--rgm-brand);
-}
-
-.h3-energy-km-spacer {
-  height: 26rpx;
-}
-
-.h3-energy-stage {
-  height: 76rpx;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  margin: 6rpx 0 8rpx;
-}
-
-.h3-energy-bar {
-  width: 18rpx;
-  border-radius: 9rpx;
-  background: var(--rgm-green);
-}
-
-.h3-energy-bar.today {
-  background: var(--rgm-brand);
-}
-
-.h3-energy-dot {
-  width: 10rpx;
-  height: 10rpx;
-  border-radius: 50%;
-  background: var(--rgm-text-3);
-  margin-bottom: 6rpx;
-  opacity: 0.45;
-}
-
-.h3-energy-dot.future {
-  background: transparent;
-  border: 2rpx dashed var(--rgm-text-3);
-}
-
-.h3-energy-day {
-  font-size: 21rpx;
-  font-weight: 600;
-  color: var(--rgm-text-3);
-}
-
-.h3-energy-day.today {
-  color: var(--rgm-brand);
-  font-weight: 800;
 }
 
 .h3-metrics-row {
@@ -9651,13 +9878,21 @@ async function acceptAndEnterInvitedClub(inv: any) {
 .h3-entry-tile { margin-bottom: 0; padding: 20rpx 18rpx; display: flex; align-items: center; gap: 14rpx; border-radius: 24rpx; box-sizing: border-box; }
 .h3-entry-tile.is-buddy { background: var(--rgm-brand-tint); border: 1.5rpx solid var(--rgm-brand-line); }
 .h3-entry-tile.is-showcase { background: var(--rgm-blue-tint); border: 1.5rpx solid var(--rgm-blue-line); }
+.h3-entry-tile.is-racecal { background: var(--rgm-green-tint); border: 1.5rpx solid var(--rgm-green-line); }
+.h3-entry-tile.is-points { background: var(--rgm-card); border: 1.5rpx solid var(--rgm-line); }
 .theme-volt .h3-entry-tile.is-buddy { background: var(--rgm-card); border-color: var(--rgm-brand-line); }
 .theme-volt .h3-entry-tile.is-showcase { background: var(--rgm-card); border-color: var(--rgm-blue-line); }
+.theme-volt .h3-entry-tile.is-racecal { background: var(--rgm-card); border-color: var(--rgm-green-line); }
+.theme-volt .h3-entry-tile.is-points { background: var(--rgm-card); border-color: var(--rgm-line); }
 .h3-et-icon { width: 68rpx; height: 68rpx; border-radius: 18rpx; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .h3-et-icon.is-brand { background: rgba(252, 76, 2, 0.16); }
 .h3-et-icon.is-blue { background: rgba(56, 189, 248, 0.16); }
+.h3-et-icon.is-green { background: var(--rgm-green-dim); }
+.h3-et-icon.is-amber { background: var(--rgm-tint); }
 .theme-volt .h3-et-icon.is-brand { background: var(--rgm-brand-tint); }
 .theme-volt .h3-et-icon.is-blue { background: var(--rgm-blue-tint); }
+.theme-volt .h3-et-icon.is-green { background: var(--rgm-green-tint); }
+.theme-volt .h3-et-icon.is-amber { background: var(--rgm-card-2); }
 .h3-et-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4rpx; }
 .h3-et-title { font-size: 30rpx; font-weight: 900; color: var(--rgm-text); line-height: 1.15; }
 .h3-et-sub { font-size: 20rpx; font-weight: 600; color: var(--rgm-text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

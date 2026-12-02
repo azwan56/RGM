@@ -7,7 +7,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 from typing import Optional, Dict, Any, List, Tuple
 import logging
-from datetime import datetime, date, timedelta
+from datetime import datetime, date, timedelta, timezone
 from db import supabase_admin
 from utils.encryption import decrypt_string
 from utils.garmin_adapter import GarminAdapter
@@ -650,16 +650,21 @@ def _run_background_user_sync(canonical_uid: str, raw_uid: str, start_date: Opti
             _USER_SYNC_JOBS[canonical_uid] = cur
 
 
-def _verify_sync_caller(request: Optional[Request], target_uid: str) -> None:
+def _verify_sync_caller(request: Optional[Request], target_uid: str) -> str:
+    clean_uid = (target_uid or "").strip()
+    if not clean_uid:
+        raise HTTPException(status_code=401, detail="请先登录")
+    canonical_uid = LocalStore.resolve_user_id(clean_uid)
     if not request:
-        return
+        return canonical_uid
     token_uid = getattr(request.state, "user_id", None)
     token_is_sa = bool(getattr(request.state, "is_super_admin", False))
     if is_strict_auth_mode() and not token_uid and not token_is_sa:
         raise HTTPException(status_code=401, detail="安全拦截：请先登录后执行数据同步或导入")
     if token_uid and not token_is_sa and not LocalStore.is_super_admin(token_uid):
-        if LocalStore.resolve_user_id(token_uid) != LocalStore.resolve_user_id(target_uid):
+        if LocalStore.resolve_user_id(token_uid) != canonical_uid:
             raise HTTPException(status_code=403, detail="安全拦截：无权操作其他账号的同步或导入")
+    return canonical_uid
 
 
 @router.post("/trigger")
@@ -1867,36 +1872,15 @@ def _extract_runs_from_screenshot_bytes(raw_bytes: bytes, filename: str = "scree
     bj_today = bj_now.date()
 
     prompt = (
-        f"今天是北京时间 {bj_today.isoformat()}（年份默认为 {bj_today.year} 年）。\n"
-        "请仔细识别这张运动或健康截图中的跑步/运动记录。截图可能是以下任意一种：\n"
-        "1. 苹果健康（Apple Health）「所有已记录的数据」列表（包含多行【公里数 + 具体某月某日】，例如多天的距离列表）；\n"
-        "2. 华为运动健康（Huawei Health）、Suunto App、Apple Watch 体能训练、Keep、佳明、高驰的单次跑步详情截图或运动记录列表截图。\n\n"
-        "请提取图中所有可见的单次跑步或单日记录，只输出严格的 JSON 对象，不要包含任何 Markdown 代码块或多余解释，格式如下：\n"
-        "{\n"
-        '  "records": [\n'
-        "    {\n"
-        '      "date": "YYYY-MM-DD",\n'
-        '      "start_time_hm": "HH:MM",\n'
-        '      "distance_km": 10.6,\n'
-        '      "duration_seconds": null,\n'
-        '      "avg_pace_str": null,\n'
-        '      "average_heartrate": null,\n'
-        '      "average_cadence": null,\n'
-        '      "calories": null,\n'
-        '      "sport_name": "户外跑步",\n'
-        '      "is_summary_header": false\n'
-        "    }\n"
-        "  ]\n"
-        "}\n"
-        "重要规则（必须严格遵守）：\n"
-        "- 【严禁提取月度/周度/年度汇总标题栏】：运动列表顶部常见的“2026年10月 跑步 34.73公里”、“9月 75.29公里”、“本月总距离”、“本周累计”、“总跑量”等属于阶段汇总数字，绝对不是单次跑步记录！请直接忽略，或将其 is_summary_header 设为 true。\n"
-        "- 【严禁编造月底日期】：如果某一行只有年份和月份（如“2026年10月”或“9月”）而没有具体的“几日”，说明它是月度汇总，绝对不要把它编造成 10月31日 或 9月30日！\n"
-        f"- 如果图中日期未标注年份（如“10月18日”），默认使用 {bj_today.year} 年；若写“今天”则为 {bj_today.isoformat()}，“昨天”则为 {(bj_today - timedelta(days=1)).isoformat()}。晚于今天（{bj_today.isoformat()}）的未来日期一律忽略。\n"
-        "- 如果图中未显示具体几点几分，start_time_hm 填 \"07:30\"。\n"
-        "- 如果图中是苹果健康距离列表，只显示了公里数和日期，没有配速/用时/心率，则 duration_seconds、avg_pace_str、average_heartrate 填 null 即可，切勿编造。\n"
-        "- 如果图中显示了用时（如 00:52:10 或 52分10秒），请换算为总秒数填入 duration_seconds。\n"
-        "- 如果图中显示了配速（如 5'12\" 或 5:12/km），填入 avg_pace_str（格式如 \"5:12\"）。\n"
-        "- 请确保只提取具有明确【某月某日】的有效单日/单次记录（距离 > 0.1 km）。"
+        f"今日北京时间{bj_today.isoformat()}（默认年份{bj_today.year}）。"
+        "提取图中所有单次/单日跑步记录（支持Apple Health列表、华为/佳明/高驰/Keep/Suunto详情或列表），仅输出纯JSON：\n"
+        '{"records":[{"date":"YYYY-MM-DD","start_time_hm":"07:30","distance_km":10.6,'
+        '"duration_seconds":null,"avg_pace_str":null,"average_heartrate":null,"average_cadence":null,'
+        '"calories":null,"sport_name":"户外跑步","is_summary_header":false}]}\n'
+        "规则：\n"
+        "1. 严禁提取月/周/年汇总栏（如“2026年10月 34.73公里”/“本月总距离”），无具体几日则忽略或is_summary_header=true，禁编造月底日期。\n"
+        f"2. 无年份用{bj_today.year}；今天={bj_today.isoformat()}，昨天={(bj_today - timedelta(days=1)).isoformat()}，未来日期忽略。\n"
+        "3. 无具体时刻填\"07:30\"；未显示的配速/用时/心率填null勿编造；用时换算为秒，配速格式\"5:12\"；仅保留距离>0.1km的明确单日记录。"
     )
 
     from utils.llm import llm_client
@@ -1906,7 +1890,9 @@ def _extract_runs_from_screenshot_bytes(raw_bytes: bytes, filename: str = "scree
             image_bytes=raw_bytes,
             mime_type=mime,
             prompt=prompt,
-            max_tokens=2000,
+            max_tokens=1100,
+            max_pixels=896 * 896,
+            scene="sync_screenshot_ocr",
         )
     except Exception as e:
         raise ValueError(f"未能从截图中识别出运动数据（{e}）")
@@ -2093,6 +2079,10 @@ def _is_daily_summary_activity(ex: Dict[str, Any]) -> bool:
 
 
 def _process_screenshot_import(uid: str, raw_bytes: bytes, filename: str, source_brand: str) -> Dict[str, Any]:
+    clean_uid = (uid or "").strip()
+    if not clean_uid:
+        raise HTTPException(status_code=401, detail="请先登录后再导入运动截图")
+    uid = LocalStore.resolve_user_id(clean_uid)
     profile = LocalStore.get_profile(uid) or {}
     raw_brand = (source_brand or "huawei").strip().lower()
     if raw_brand == "apple_watch":

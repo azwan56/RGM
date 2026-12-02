@@ -87,7 +87,7 @@ export default function ManualPage() {
             <div className="space-y-3">
               <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-bold bg-[#FC4C02]/15 text-[#FC4C02] border border-[#FC4C02]/30">
                 <BookOpen className="w-3.5 h-3.5" />
-                <span>万跑跑团助手 · 官方新用户手册</span>
+                <span>万跑团 · 官方新用户手册</span>
               </div>
               <h1 className="text-2xl sm:text-4xl font-black tracking-tight text-white">
                 跑者快速上手与配置指南
@@ -153,7 +153,7 @@ export default function ManualPage() {
                 <h3 className="text-sm font-bold text-white">微信小程序端（日常打卡与交流首选）</h3>
               </div>
               <ol className="text-xs text-zinc-400 space-y-2 list-decimal list-inside leading-relaxed">
-                <li>在微信搜索小程序 **「万跑跑团助手」** 或扫描跑团邀请码/海报。</li>
+                <li>在微信搜索小程序 **「万跑团」** 或扫描跑团邀请码/海报。</li>
                 <li>点击底部导航栏最右侧的 **【我的】**。</li>
                 <li>点击顶部醒目的 **【🟢 微信一键快速登录】** 按钮，授权完成账号建立。</li>
                 <li>登录后点击顶部个人卡片，可随时修改自定义昵称与更换头像。</li>

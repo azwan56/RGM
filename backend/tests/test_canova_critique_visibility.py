@@ -261,7 +261,7 @@ def _assert_viewer_sees_critique(
                 assert t_json["segment_analysis"].get("concise_critique") is None
                 assert t_json["segment_analysis"].get("coach_advice") is None
 
-    # 3. Share card endpoint
+    # 3. Share card endpoint: strictly owner-only (non-owners get 403, unauthenticated gets 401)
     with patch("utils.wechat.wechat_client.get_wxacode_by_path", return_value=b""), patch(
         "utils.wechat.wechat_client.get_wxacode_unlimit", return_value=b""
     ):
@@ -269,21 +269,28 @@ def _assert_viewer_sees_critique(
             f"/api/miniapp/personal-share-card/{runner}?activity_id={act_id}&club_id={eff_club}",
             headers=headers,
         )
-    assert sc_res.status_code == 200, sc_res.text
-    sc_json = sc_res.json()
-    if expect_visible:
-        assert sc_json["is_critique_hidden"] is False
-        assert len(sc_json["commentary_options"]) > 0
-        assert sc_json["canova_commentary"]
-        if expect_scrubbed:
-            joined = sc_json["canova_commentary"] + " ".join(o["text"] for o in sc_json["commentary_options"])
-            assert "bpm" not in joined.lower()
-            assert "hrv" not in joined.lower()
-            assert "85分" not in joined
+    canon_viewer = LocalStore.resolve_user_id(viewer) if viewer else ""
+    canon_runner = LocalStore.resolve_user_id(runner)
+    if not viewer:
+        assert sc_res.status_code == 401, sc_res.text
+    elif canon_viewer != canon_runner:
+        assert sc_res.status_code == 403, sc_res.text
     else:
-        assert sc_json["is_critique_hidden"] is True
-        assert sc_json["canova_commentary"] == ""
-        assert sc_json["commentary_options"] == []
+        assert sc_res.status_code == 200, sc_res.text
+        sc_json = sc_res.json()
+        if expect_visible:
+            assert sc_json["is_critique_hidden"] is False
+            assert len(sc_json["commentary_options"]) > 0
+            assert sc_json["canova_commentary"]
+            if expect_scrubbed:
+                joined = sc_json["canova_commentary"] + " ".join(o["text"] for o in sc_json["commentary_options"])
+                assert "bpm" not in joined.lower()
+                assert "hrv" not in joined.lower()
+                assert "85分" not in joined
+        else:
+            assert sc_json["is_critique_hidden"] is True
+            assert sc_json["canova_commentary"] == ""
+            assert sc_json["commentary_options"] == []
 
 
 def test_default_self_visibility_and_legacy_null_normalization(isolated_db):

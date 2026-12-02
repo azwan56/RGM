@@ -237,11 +237,21 @@ def test_china_geo_boundaries_elevation_smoothing_and_pmc_math():
 
 
 def test_llm_tiers_assistant_short_circuit_wechat_ugc_and_static_svgs(monkeypatch):
-    assert settings.LLM_MODEL_REASONING == "qwen-max"
+    assert settings.LLM_MODEL == "qwen-plus"
+    assert settings.LLM_MODEL_REASONING == "qwen-plus"
     assert settings.LLM_MODEL_WORKHORSE == "qwen-plus"
     assert settings.LLM_MODEL_FAST == "qwen-flash"
     assert settings.LLM_MODEL_OCR == "qwen3.5-ocr"
     assert isinstance(LLMClient(), LLMClient)
+    assistant_mod.clear_nav_llm_cache()
+
+    # Verify LLM usage telemetry records and aggregates prompt/completion/cached tokens
+    from utils.llm import _record_llm_usage, get_llm_usage_summary
+    _record_llm_usage("coach_analysis", "qwen-plus", prompt_tokens=1100, completion_tokens=420, cached_tokens=600)
+    usage_sum = get_llm_usage_summary(days=7)
+    assert usage_sum["totals"]["prompt_tokens"] >= 1100
+    assert usage_sum["totals"]["cached_tokens"] >= 600
+    assert any(row["scene"] == "coach_analysis" for row in usage_sum["by_scene"])
 
     # Strong deterministic query short-circuits without calling LLM
     called = {"llm": False}

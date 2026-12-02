@@ -46,7 +46,7 @@ def test_completed_group_runs_auto_archived_and_hidden():
     assert past_res.status_code == 200
     past_evt_id = past_res.json()["event_id"]
 
-    # 2. Ongoing group run (started 1h ago, within 4h window)
+    # 2. Ongoing group run (started 1h ago, within 24h window)
     ongoing_res = client.post(
         f"/api/team/{club_id}/events",
         json={
@@ -111,6 +111,90 @@ def test_completed_group_runs_auto_archived_and_hidden():
     assert arch_res.status_code == 200
     list_after_manual = client.get(f"/api/team/{club_id}/events?user_id={owner_uid}").json()["events"]
     assert [e["id"] for e in list_after_manual] == [future_evt_id]
+
+
+def test_group_run_24h_interaction_window_boundary():
+    ts = int(time.time() * 1000)
+    owner_uid = f"owner_win24_{ts}"
+    member_uid = f"member_win24_{ts}"
+    LocalStore.upsert_profile(owner_uid, {"display_name": "约跑团长"})
+    LocalStore.upsert_profile(member_uid, {"display_name": "互动跑友"})
+
+    club = LocalStore.create_club(
+        owner_id=owner_uid,
+        name=f"24小时互动测试团_{ts}",
+        description="测试约跑24小时互动窗口边界",
+        city="上海",
+    )
+    club_id = club["id"]
+
+    now_bj = _bj_now()
+    # Past old 4h cutoff, still inside 24h interaction window
+    started_12h_ago = now_bj - timedelta(hours=12)
+    # Past new 24h cutoff
+    started_25h_ago = now_bj - timedelta(hours=25)
+
+    res_12h = client.post(
+        f"/api/team/{club_id}/events",
+        json={
+            "operator_uid": owner_uid,
+            "title": "开跑12小时互动中约跑",
+            "event_type": "group_run",
+            "start_date": started_12h_ago.strftime("%Y-%m-%d"),
+            "meet_time": started_12h_ago.strftime("%Y-%m-%d %H:%M"),
+            "location": "徐汇滨江",
+            "target_km": 10.0,
+        },
+    )
+    assert res_12h.status_code == 200
+    evt_12h_id = res_12h.json()["event_id"]
+
+    res_25h = client.post(
+        f"/api/team/{club_id}/events",
+        json={
+            "operator_uid": owner_uid,
+            "title": "开跑25小时已归档约跑",
+            "event_type": "group_run",
+            "start_date": started_25h_ago.strftime("%Y-%m-%d"),
+            "meet_time": started_25h_ago.strftime("%Y-%m-%d %H:%M"),
+            "location": "世纪公园",
+            "target_km": 10.0,
+        },
+    )
+    assert res_25h.status_code == 200
+    evt_25h_id = res_25h.json()["event_id"]
+
+    list_res = client.get(f"/api/team/{club_id}/events?user_id={owner_uid}")
+    assert list_res.status_code == 200
+    active_events = list_res.json()["events"]
+    active_by_id = {e["id"]: e for e in active_events}
+    assert evt_12h_id in active_by_id
+    assert active_by_id[evt_12h_id]["is_archived"] is False
+    assert active_by_id[evt_12h_id]["lifecycle_status"] == "ongoing"
+    assert evt_25h_id not in active_by_id
+
+    # 12h-old event still accepts member join/interaction
+    join_12h = client.post(
+        f"/api/team/{club_id}/events/{evt_12h_id}/join",
+        json={"user_id": member_uid, "auto_join_club": True, "join_event": True},
+    )
+    assert join_12h.status_code == 200
+
+    # 25h-old event persisted as 'archived', visible with include_archived=true, and rejects join
+    with sqlite3.connect(DB_PATH) as conn:
+        row = conn.execute("SELECT status FROM club_events WHERE id = ?", (evt_25h_id,)).fetchone()
+        assert row is not None and row[0] == "archived"
+
+    all_res = client.get(f"/api/team/{club_id}/events?user_id={owner_uid}&include_archived=true")
+    assert all_res.status_code == 200
+    assert evt_25h_id in [e["id"] for e in all_res.json()["events"]]
+
+    join_25h = client.post(
+        f"/api/team/{club_id}/events/{evt_25h_id}/join",
+        json={"user_id": member_uid, "auto_join_club": True, "join_event": True},
+    )
+    assert join_25h.status_code == 400
+    assert "归档" in join_25h.json()["detail"]
 
 
 def test_wechat_group_invite_direct_open_and_signup_existing_and_new_users():

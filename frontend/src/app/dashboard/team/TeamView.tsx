@@ -1,12 +1,15 @@
 "use client";
 
 import { useEffect, useState, useMemo, useRef } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import Navbar from "@/components/Navbar";
 import RouteMapPreview from "@/components/RouteMapPreview";
 import CoachPlanReviewModal from "@/components/CoachPlanReviewModal";
 import CoachScheduleImportModal from "@/components/CoachScheduleImportModal";
 import PersonalReportModal from "@/components/PersonalReportModal";
+import ClubArchiveDuesModal from "@/components/ClubArchiveDuesModal";
+import ClubMileageRuleModal from "@/components/ClubMileageRuleModal";
 import PacerClubRadarPanel from "@/components/PacerClubRadarPanel";
 import OrgManagementHub from "@/components/OrgManagementHub";
 import CaptainExecutiveCockpit from "@/components/web3/CaptainExecutiveCockpit";
@@ -16,6 +19,16 @@ import ShowcaseStudioModal from "@/components/community/ShowcaseStudioModal";
 import { dispatchRgmNavIntent } from "@/components/web3/CommandPaletteModal";
 import { supabase } from "@/lib/supabase";
 import apiClient, { formatBeijingTime } from "@/lib/apiClient";
+import {
+  getSquadGroupOptions,
+  getSquadGroupOptionItems,
+  hasScheduledGroupOptions,
+  groupOptionItemsByStage,
+  formatShortScheduleBadge,
+  getSquadGroupLabel,
+  getSquadGroupPlaceholder,
+  getSquadTargetTimePlaceholder,
+} from "@/lib/raceGroupOptions";
 import { showToast, askConfirm } from "@/components/ui/UiFeedbackProvider";
 import {
   downloadCanvasAsPng,
@@ -63,7 +76,12 @@ import {
   Image as ImageIcon,
   Pause,
   Play,
-  ClipboardCheck
+  ClipboardCheck,
+  Flag,
+  Globe,
+  Coins,
+  Search,
+  MoreHorizontal
 } from "lucide-react";
 
 const ORG_PROGRAM_OPTIONS = ["中文EMBA", "台大班", "复旦-BI（挪威）", "奥林班", "港大班"];
@@ -93,6 +111,11 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
   const [loading, setLoading] = useState(true);
   const [dashboardMetrics, setDashboardMetrics] = useState<any>(null);
   const [leaderboard, setLeaderboard] = useState<any[]>([]);
+  const [leaderboardTab, setLeaderboardTab] = useState<"distance" | "points">("distance");
+  const [pointsLbRange, setPointsLbRange] = useState<"month" | "year" | "all">("month");
+  const [pointsLbData, setPointsLbData] = useState<any>(null);
+  const [loadingPointsLb, setLoadingPointsLb] = useState<boolean>(false);
+  const [autoClosedClubNotice, setAutoClosedClubNotice] = useState<string | null>(null);
   const [members, setMembers] = useState<any[]>([]);
   const [coachCockpit, setCoachCockpit] = useState<any>(null);
   const [coachSortOrder, setCoachSortOrder] = useState<"danger_first" | "peak_first">("danger_first");
@@ -148,6 +171,7 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
   const [orgGobiGroup, setOrgGobiGroup] = useState("A组");
   const [orgPhone, setOrgPhone] = useState("");
   const [orgIdCard, setOrgIdCard] = useState("");
+  const [orgPassport, setOrgPassport] = useState("");
   const [orgEmergencyContact, setOrgEmergencyContact] = useState("");
   const [orgClothingSize, setOrgClothingSize] = useState("");
   const [orgShoeSize, setOrgShoeSize] = useState("");
@@ -158,6 +182,7 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
   const [showOrgRealName, setShowOrgRealName] = useState(false);
   const [showOrgDob, setShowOrgDob] = useState(false);
   const [showOrgIdCard, setShowOrgIdCard] = useState(false);
+  const [showOrgPassport, setShowOrgPassport] = useState(false);
   const [showOrgPhone, setShowOrgPhone] = useState(false);
 
   // Organization Organizer (大群主理人 / 管理员 — 无需超级管理员密码即可管理本大群) states
@@ -170,6 +195,8 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
   const [editOrgJoinMode, setEditOrgJoinMode] = useState<"free" | "invite">("invite");
   const [editOrgInviteCode, setEditOrgInviteCode] = useState("");
   const [savingOrgSettings, setSavingOrgSettings] = useState(false);
+  const [orgSettingsSubClubs, setOrgSettingsSubClubs] = useState<any[]>([]);
+  const [togglingOfficialClubId, setTogglingOfficialClubId] = useState<string | null>(null);
 
   const [showOrgFieldRulesModal, setShowOrgFieldRulesModal] = useState(false);
   const [orgFieldRules, setOrgFieldRules] = useState<any[]>([]);
@@ -183,6 +210,47 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
   const [loadingOrgRoster, setLoadingOrgRoster] = useState(false);
   const [orgConfirmingUid, setOrgConfirmingUid] = useState<string | null>(null);
   const [orgUpdatingRoleUid, setOrgUpdatingRoleUid] = useState<string | null>(null);
+  const [adminTokenForSquad, setAdminTokenForSquad] = useState<string | null>(null);
+  const [updatingSquadLogo, setUpdatingSquadLogo] = useState(false);
+
+  useEffect(() => {
+    try {
+      const tk = localStorage.getItem("rgm_admin_token");
+      if (tk) setAdminTokenForSquad(tk);
+    } catch {}
+  }, []);
+
+  async function handleQuickUpdateRaceSquadLogo(file: File) {
+    if (!currentClub?.id || !adminTokenForSquad || !file) return;
+    if (!file.type.startsWith("image/")) {
+      showToast("请选择有效的图片文件（JPG, PNG, WebP 等）");
+      return;
+    }
+    setUpdatingSquadLogo(true);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      const headers = { Authorization: `Bearer ${adminTokenForSquad}` };
+      const upRes = await apiClient.post("/api/admin/upload-club-logo", formData, {
+        headers: { ...headers, "Content-Type": "multipart/form-data" },
+      });
+      const newUrl = upRes.data?.logo_url || upRes.data?.url;
+      if (!newUrl) throw new Error("未返回图片地址");
+      const updRes = await apiClient.put(
+        `/api/races/admin/squads/${encodeURIComponent(currentClub.id)}`,
+        { logo_url: newUrl },
+        { headers }
+      );
+      const savedLogo = updRes.data?.squad?.logo_url || newUrl;
+      setCurrentClub((prev: any) => (prev ? { ...prev, logo_url: savedLogo } : prev));
+      setClubs((prev) => prev.map((c) => (c.id === currentClub.id ? { ...c, logo_url: savedLogo } : c)));
+      showToast("赛事跑团 Logo 已更新！");
+    } catch (e: any) {
+      showToast(e?.response?.data?.detail || e?.message || "更新赛事团 Logo 失败（需超级管理员登录态）");
+    } finally {
+      setUpdatingSquadLogo(false);
+    }
+  }
 
   const managedOrgs = useMemo(
     () =>
@@ -241,6 +309,43 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
   const [orgEvtSelectedClubs, setOrgEvtSelectedClubs] = useState<string[]>([]);
 
   const [allClubs, setAllClubs] = useState<any[]>([]);
+  const [raceSquads, setRaceSquads] = useState<any[]>([]);
+  const [squadRegModalData, setSquadRegModalData] = useState<any | null>(null);
+  const [clubDiscoverCity, setClubDiscoverCity] = useState<string>("全部");
+  const [clubDiscoverCities, setClubDiscoverCities] = useState<string[]>(["全部"]);
+  const [clubDiscoverSearch, setClubDiscoverSearch] = useState<string>("");
+
+  const filteredDiscoverSquads = useMemo(() => {
+    const q = clubDiscoverSearch.trim().toLowerCase();
+    // 赛事参加者团严格不限所在地：仅支持关键词检索，绝不受城市筛选隐藏
+    if (!q) return raceSquads;
+    return raceSquads.filter((sq: any) => {
+      const hay = `${sq.name || ""} ${sq.race_name || ""} ${sq.race_location || ""} ${sq.city || ""} ${sq.description || ""}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [raceSquads, clubDiscoverSearch]);
+
+  const filteredDiscoverRegularClubs = useMemo(() => {
+    const q = clubDiscoverSearch.trim().toLowerCase();
+    return allClubs.filter((club: any) => {
+      if (club.club_type === "race_squad") return false;
+      if (
+        clubDiscoverCity !== "全部" &&
+        !club.location_unrestricted &&
+        (club.city || "上海") !== clubDiscoverCity
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      const hay = `${club.name || ""} ${club.city || ""} ${club.org_name || ""} ${club.owner_name || ""} ${club.description || ""}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [allClubs, clubDiscoverCity, clubDiscoverSearch]);
+  const [joiningRaceSquad, setJoiningRaceSquad] = useState<any | null>(null);
+  const [joinSquadPace, setJoinSquadPace] = useState<string>("🏃 完赛集结组");
+  const [joinSquadTargetTime, setJoinSquadTargetTime] = useState<string>("4:00:00");
+  const [joinSquadSyncPlan, setJoinSquadSyncPlan] = useState<boolean>(true);
+  const [joiningRaceSquadSubmitting, setJoiningRaceSquadSubmitting] = useState<boolean>(false);
   const [loadingAllClubs, setLoadingAllClubs] = useState(false);
   const [joiningClubId, setJoiningClubId] = useState<string | null>(null);
   const [showcaseStudioMode, setShowcaseStudioMode] = useState<"club" | "coach" | null>(null);
@@ -253,7 +358,37 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
   const [reportPeriodType, setReportPeriodType] = useState<"week" | "month">("week");
   const [reportPeriodOffset, setReportPeriodOffset] = useState<number>(0);
   const [reportTrailMode, setReportTrailMode] = useState<"include" | "exclude_pace" | "exclude_all">("include");
+  const [reportMemberScope, setReportMemberScope] = useState<"primary_only" | "all">("primary_only");
+  const [showSlowPaceRuleBanner, setShowSlowPaceRuleBanner] = useState(false);
   const [reportViewMode, setReportViewMode] = useState<"poster" | "text">("poster");
+  const [showArchiveDuesModal, setShowArchiveDuesModal] = useState(false);
+  const [showMileageRuleModal, setShowMileageRuleModal] = useState(false);
+  const [orgArchiveDuesTarget, setOrgArchiveDuesTarget] = useState<any | null>(null);
+  const [showAllClubSwitcher, setShowAllClubSwitcher] = useState(false);
+  const [showMoreClubActions, setShowMoreClubActions] = useState(false);
+  const moreActionsMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!showMoreClubActions) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (moreActionsMenuRef.current && !moreActionsMenuRef.current.contains(e.target as Node)) {
+        setShowMoreClubActions(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowMoreClubActions(false);
+    };
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("keydown", handleEsc);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("keydown", handleEsc);
+    };
+  }, [showMoreClubActions]);
+  const [primaryClubStatus, setPrimaryClubStatus] = useState<any>(null);
+  const [settingPrimaryClub, setSettingPrimaryClub] = useState(false);
+  const [creationEligibility, setCreationEligibility] = useState<any>(null);
+  const [batchPlanWeeks, setBatchPlanWeeks] = useState<number>(4);
   const [reportData, setReportData] = useState<any>(null);
   const [loadingReport, setLoadingReport] = useState<boolean>(false);
   const [copiedReportText, setCopiedReportText] = useState<boolean>(false);
@@ -333,6 +468,8 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
   const [eventStartDate, setEventStartDate] = useState("");
   const [eventEndDate, setEventEndDate] = useState("");
   const [eventRules, setEventRules] = useState("");
+  const [eventOpenScope, setEventOpenScope] = useState<"club_only" | "open_public">("club_only");
+  const [eventPublishToPlaza, setEventPublishToPlaza] = useState<boolean>(false);
   const [savingClubEvent, setSavingClubEvent] = useState(false);
 
   function getDefaultEventDates() {
@@ -364,6 +501,8 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
     setEventStartDate(todayStr);
     setEventEndDate(monthEndStr);
     setEventRules("");
+    setEventOpenScope("club_only");
+    setEventPublishToPlaza(false);
     setShowCreateEventModal(true);
   }
 
@@ -676,7 +815,7 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
       `📍 所在城市：${club.city || "上海"}（已有 ${club.member_count || members.length || 1} 位跑友同行）\n` +
       (fallbackCode ? `🔑 专属入团邀请码：${fallbackCode}\n` : "🟢 入团方式：免邀请码 · 一键加入\n") +
       `👉 加入方式：\n` +
-      `1️⃣ 微信打开「万跑跑团助手」小程序，在跑团页输入邀请码${fallbackCode ? `【${fallbackCode}】` : "一键入团"}；\n` +
+      `1️⃣ 微信打开「万跑团」小程序，在跑团页输入邀请码${fallbackCode ? `【${fallbackCode}】` : "一键入团"}；\n` +
       `2️⃣ 或直接点击下方链接一键加入：\n${fallbackUrl}`;
 
     setClubInviteShareData({
@@ -792,12 +931,62 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
     const effUid = uid || user?.id;
     setLoadingAllClubs(true);
     try {
-      const res = await apiClient.get(`/api/team/all-clubs${effUid ? `?user_id=${effUid}` : ""}`);
-      setAllClubs(res.data?.clubs || []);
+      const [allRes, sqRes] = await Promise.all([
+        apiClient.get(`/api/team/all-clubs${effUid ? `?user_id=${effUid}` : ""}`),
+        apiClient.get(`/api/races/squads${effUid ? `?user_id=${encodeURIComponent(effUid)}` : ""}`).catch(() => ({ data: { squads: [] } })),
+      ]);
+      setAllClubs(allRes.data?.clubs || []);
+      const rawCities = Array.isArray(allRes.data?.cities) ? allRes.data.cities : ["全部"];
+      setClubDiscoverCities(rawCities.length > 0 ? rawCities : ["全部"]);
+      setRaceSquads(sqRes.data?.squads || []);
     } catch (e) {
       console.error("Fetch all clubs error:", e);
     } finally {
       setLoadingAllClubs(false);
+    }
+  }
+
+  function openRaceSquadJoinModal(squad: any) {
+    const opts = getSquadGroupOptions(squad);
+    setJoiningRaceSquad(squad);
+    setJoinSquadPace(opts[0] || "🏃 完赛集结组");
+    const cat = String(squad.race_category || "").toLowerCase();
+    setJoinSquadTargetTime(
+      cat === "half_marathon" ? "2:00:00" : cat === "10k" ? "0:55:00" : cat === "trail" ? "8:00:00" : "4:00:00"
+    );
+    setJoinSquadSyncPlan(true);
+  }
+
+  async function handleJoinRaceSquad(e: React.FormEvent) {
+    e.preventDefault();
+    if (!user?.id || !joiningRaceSquad || joiningRaceSquadSubmitting) return;
+    setJoiningRaceSquadSubmitting(true);
+    try {
+      const opts = getSquadGroupOptions(joiningRaceSquad);
+      const res = await apiClient.post(`/api/races/squads/${encodeURIComponent(joiningRaceSquad.id)}/join`, {
+        user_id: user.id,
+        pace_group: joinSquadPace.trim() || opts[0] || "🏃 完赛集结组",
+        target_time: joinSquadTargetTime.trim() || undefined,
+        sync_race_plan: joinSquadSyncPlan,
+      });
+      if (typeof window !== "undefined") {
+        localStorage.setItem("rgm_active_club_id", joiningRaceSquad.id);
+      }
+      showToast(
+        res.data?.synced_race_plan
+          ? `🎉 已加入【${joiningRaceSquad.race_name || joiningRaceSquad.name}】！提醒：加入约跑团不等同于官方报名，请前往官方渠道完成报名`
+          : `🎉 已加入【${joiningRaceSquad.race_name || joiningRaceSquad.name}】！请务必前往官方报名链接完成正式报名`
+      );
+      const joinedSnapshot = { ...joiningRaceSquad, ...(res.data || {}), isPostJoin: true };
+      setJoiningRaceSquad(null);
+      setShowAllClubsModal(false);
+      setSquadRegModalData(joinedSnapshot);
+      await loadUserClubs(user.id);
+      await loadAllClubs(user.id);
+    } catch (err: any) {
+      showToast(err?.response?.data?.detail || "加入赛事跑团失败");
+    } finally {
+      setJoiningRaceSquadSubmitting(false);
     }
   }
 
@@ -898,7 +1087,7 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
     return rule.mode === "required" || (rule.mode !== "optional" && Boolean(rule.required));
   }
 
-  function openOrgSettingsModalFor(org: any) {
+  async function openOrgSettingsModalFor(org: any) {
     setActiveManagedOrg(org);
     setEditOrgName(org.name || "");
     setEditOrgCity(org.city || "上海");
@@ -906,6 +1095,37 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
     setEditOrgJoinMode(org.join_mode === "free" ? "free" : "invite");
     setEditOrgInviteCode(org.invite_code || "");
     setShowOrgSettingsModal(true);
+    try {
+      const res = await apiClient.get(`/api/org/${org.id}/sub-clubs?user_id=${encodeURIComponent(user?.id || "")}`);
+      setOrgSettingsSubClubs(res.data?.sub_clubs || []);
+    } catch {
+      setOrgSettingsSubClubs([]);
+    }
+  }
+
+  async function handleToggleOrgOfficialClub(orgId: string, clubId: string, nextOfficial: boolean) {
+    if (!orgId || !clubId || !user?.id || togglingOfficialClubId) return;
+    setTogglingOfficialClubId(clubId);
+    try {
+      const res = await apiClient.put(`/api/org/${orgId}/sub-clubs/${encodeURIComponent(clubId)}/official`, {
+        operator_uid: user.id,
+        is_official: nextOfficial,
+      });
+      showToast(res.data?.message || (nextOfficial ? "已设为大群官方跑团" : "已取消官方跑团标识"));
+      try {
+        const subRes = await apiClient.get(`/api/org/${orgId}/sub-clubs?user_id=${encodeURIComponent(user.id)}`);
+        setOrgSettingsSubClubs(subRes.data?.sub_clubs || []);
+      } catch {}
+      if (showOrgReportModal && activeManagedOrg?.id === orgId) {
+        await fetchOrgReport(orgId, orgReportPeriodType, orgReportPeriodOffset, orgReportTrailMode);
+      }
+      await loadUserClubs(user.id);
+      await loadPrimaryClubStatus(user.id);
+    } catch (err: any) {
+      showToast(err.response?.data?.detail || "更新官方跑团设置失败");
+    } finally {
+      setTogglingOfficialClubId(null);
+    }
   }
 
   async function handleSaveOrgSettings(e: React.FormEvent) {
@@ -1133,7 +1353,7 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
     const effClubId =
       clubId ||
       assigningMemberClubMap[targetUid] ||
-      orgReportData?.sub_club_rankings?.[0]?.club_id;
+      (orgReportData?.all_sub_clubs || orgReportData?.sub_club_rankings)?.[0]?.club_id;
     if (!effClubId) {
       showToast("请先选择要划入的下属分跑团");
       return;
@@ -1256,7 +1476,11 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
       return;
     }
     if (isJoinFieldRequired("id_card") && !orgIdCard.trim()) {
-      showToast("请填写证件号码");
+      showToast("请填写身份证号码");
+      return;
+    }
+    if (isJoinFieldRequired("passport_number") && !orgPassport.trim()) {
+      showToast("请填写护照号码");
       return;
     }
     if (isJoinFieldRequired("emergency_contact") && !orgEmergencyContact.trim()) {
@@ -1300,6 +1524,7 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
         gobi_experience: finalGobi || undefined,
         phone: isJoinFieldVisible("phone") ? orgPhone.trim() : undefined,
         id_card: isJoinFieldVisible("id_card") ? orgIdCard.trim() : undefined,
+        passport_number: isJoinFieldVisible("passport_number") ? orgPassport.trim() : undefined,
         emergency_contact: isJoinFieldVisible("emergency_contact") ? orgEmergencyContact.trim() : undefined,
         clothing_size: isJoinFieldVisible("clothing_size") ? orgClothingSize.trim() : undefined,
         shoe_size: isJoinFieldVisible("shoe_size") ? orgShoeSize.trim() : undefined,
@@ -1386,12 +1611,13 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
   async function fetchClubReport(
     periodType: "week" | "month" = reportPeriodType,
     offset: number = reportPeriodOffset,
-    trailMode: "include" | "exclude_pace" | "exclude_all" = reportTrailMode
+    trailMode: "include" | "exclude_pace" | "exclude_all" = reportTrailMode,
+    memberScope: "primary_only" | "all" = reportMemberScope
   ) {
     if (!currentClub?.id || !user?.id) return;
     setLoadingReport(true);
     try {
-      let url = `/api/team/${currentClub.id}/reports?operator_uid=${user.id}&period_type=${periodType}&trail_mode=${trailMode}`;
+      let url = `/api/team/${currentClub.id}/reports?operator_uid=${user.id}&period_type=${periodType}&trail_mode=${trailMode}&member_scope=${memberScope}`;
       if (offset === -1) {
         const now = new Date();
         if (periodType === "week") {
@@ -1441,9 +1667,88 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
   const [creatingClub, setCreatingClub] = useState(false);
   const [togglingEventId, setTogglingEventId] = useState<string | null>(null);
 
+  function getClubPlanPointsCost(weeks: number, eligibleCount: number): number {
+    const base = weeks <= 4 ? 100 : weeks <= 6 ? 150 : weeks <= 8 ? 200 : weeks <= 12 ? 250 : 300;
+    return eligibleCount === 1 ? base : base * 2;
+  }
+
+  async function loadPrimaryClubStatus(uid: string) {
+    try {
+      const res = await apiClient.get(`/api/team/primary-club/${encodeURIComponent(uid)}`);
+      setPrimaryClubStatus(res.data || null);
+    } catch {
+      // ignore non-critical primary club poll errors
+    }
+  }
+
+  async function loadCreationEligibility(uid: string) {
+    try {
+      const res = await apiClient.get(`/api/team/creation-eligibility/${encodeURIComponent(uid)}`);
+      setCreationEligibility(res.data || null);
+    } catch {
+      setCreationEligibility(null);
+    }
+  }
+
+  useEffect(() => {
+    if (user?.id) {
+      loadPrimaryClubStatus(user.id);
+    }
+  }, [user?.id, currentClub?.id]);
+
+  useEffect(() => {
+    if (showCreateClubModal && user?.id) {
+      loadCreationEligibility(user.id);
+    }
+  }, [showCreateClubModal, user?.id]);
+
+  async function handleSetPrimaryClub(clubId: string) {
+    if (!user?.id || !clubId || settingPrimaryClub) return;
+    if (primaryClubStatus?.primary_club_id === clubId) return;
+    const isFirstSwitch = (primaryClubStatus?.switch_count || 0) === 0;
+    const ok = await askConfirm(
+      isFirstSwitch
+        ? "确认将当前跑团设为您的【唯一主跑团】？首次切换后需等待 7 天才可再次变更，此后每次切换冷却期为 30 天。大群跑团 PK 与默认跑团战报仅计入主跑团成员。"
+        : "确认切换您的【唯一主跑团】？切换后将进入 30 天冷却期（大群跑团 PK 与默认跑团战报仅计入主跑团成员）。",
+      { title: "设为主跑团确认" }
+    );
+    if (!ok) return;
+    setSettingPrimaryClub(true);
+    try {
+      const res = await apiClient.put("/api/team/primary-club", {
+        user_id: user.id,
+        club_id: clubId,
+      });
+      showToast(res.data?.message || "已设为主跑团");
+      await loadPrimaryClubStatus(user.id);
+      if (currentClub?.id) {
+        await loadClubDetails(currentClub.id, user.id);
+      }
+    } catch (err: any) {
+      showToast(err.response?.data?.detail || "设置主跑团失败");
+    } finally {
+      setSettingPrimaryClub(false);
+    }
+  }
+
   async function handleCreateSelfClub(e: React.FormEvent) {
     e.preventDefault();
     if (!user?.id || !newClubName.trim() || creatingClub) return;
+    const ptsCost = creationEligibility?.required_points ?? 500;
+    const availPts = creationEligibility?.available_points ?? 0;
+    if (creationEligibility && !creationEligibility.can_create_club && !user?.is_admin) {
+      showToast(
+        !creationEligibility.referral_unlocked
+          ? `还需邀请 ${creationEligibility.remaining_count ?? 3} 位绑定手表的跑友（或联系管理员特批）方可创建跑团`
+          : `可用积分不足 ${ptsCost} 分（当前 ${availPts} 分），请先累计跑量积分后再开团`
+      );
+      return;
+    }
+    const ok = await askConfirm(
+      `创建专属跑团「${newClubName.trim()}」将扣除 ${ptsCost} 可用积分（当前可用 ${availPts} 分）。累计积分排行榜不受影响，是否继续？`,
+      { title: "确认消费积分创建跑团" }
+    );
+    if (!ok) return;
     setCreatingClub(true);
     try {
       const res = await apiClient.post("/api/team/clubs", {
@@ -1458,11 +1763,13 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
       setNewClubName("");
       setNewClubDesc("");
       showToast(res.data?.message || "✅ 跑团创建成功！");
+      await loadUserClubs(user.id);
+      await loadPrimaryClubStatus(user.id);
       if (createdClub?.id) {
         await loadClubDetails(createdClub.id, user.id);
       }
     } catch (err: any) {
-      showToast(err.response?.data?.detail || "创建跑团失败，请检查邀请解锁条件后重试");
+      showToast(err.response?.data?.detail || "创建跑团失败，请检查邀请解锁与积分条件后重试");
     } finally {
       setCreatingClub(false);
     }
@@ -1522,15 +1829,28 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
 
   async function handleBatchGenerateClubDrafts(onlyWithoutPlan: boolean = true) {
     if (!currentClub?.id || !user?.id || batchGeneratingDrafts) return;
+    const cockpitMembers: any[] = coachCockpit?.members || [];
+    const estimatedEligible = onlyWithoutPlan
+      ? cockpitMembers.filter((m: any) => !m.has_active_plan).length
+      : cockpitMembers.length;
+    const estCost = getClubPlanPointsCost(batchPlanWeeks, Math.max(1, estimatedEligible || 2));
+    const ok = await askConfirm(
+      estimatedEligible === 1
+        ? `仅 1 位成员待生成 ${batchPlanWeeks} 周 AI 计划草案，按 1× 标准扣除 ${estCost} 可用积分，是否继续？`
+        : `将为跑团${onlyWithoutPlan ? "未排课" : "全员"}生成 ${batchPlanWeeks} 周 AI 计划草案（2位及以上成员整批按 2× 封顶扣除 ${estCost} 可用积分，不论最终派发人数），是否继续？`,
+      { title: "确认消费积分批量生成 AI 计划" }
+    );
+    if (!ok) return;
     setBatchGeneratingDrafts(true);
     try {
       const res = await apiClient.post("/api/coach/plan/club-batch-generate", {
         club_id: currentClub.id,
         operator_uid: user.id,
-        weeks: 4,
+        weeks: batchPlanWeeks,
         only_without_plan: onlyWithoutPlan,
       });
-      showToast(res.data?.message || "已批量生成个性化训练计划草案，请点击学员卡片进行审核与发布！");
+      const spentNote = res.data?.points_spent ? `（已扣 ${res.data.points_spent} 积分，剩余 ${res.data.available_points ?? "-"} 分）` : "";
+      showToast(`${res.data?.message || "已批量生成个性化训练计划草案！"}${spentNote}`);
       await loadClubDetails(currentClub.id, user.id);
       if ((res.data?.generated_count || 0) > 0) {
         setCoachPlanFilter("draft_pending");
@@ -2098,24 +2418,44 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
     setReportPeriodType("week");
     setReportPeriodOffset(0);
     setReportTrailMode("include");
+    setReportMemberScope("primary_only");
+    if (
+      typeof window !== "undefined" &&
+      (currentRole === "owner" || currentRole === "coach" || user?.is_admin) &&
+      !localStorage.getItem("rgm_report_slow_pace_notice_v1")
+    ) {
+      setShowSlowPaceRuleBanner(true);
+    }
     setShowReportModal(true);
-    fetchClubReport("week", 0, "include");
+    fetchClubReport("week", 0, "include", "primary_only");
+  }
+
+  function dismissSlowPaceBanner() {
+    setShowSlowPaceRuleBanner(false);
+    if (typeof window !== "undefined") {
+      localStorage.setItem("rgm_report_slow_pace_notice_v1", "1");
+    }
   }
 
   function handleSwitchReportPeriod(type: "week" | "month") {
     setReportPeriodType(type);
     setReportPeriodOffset(0);
-    fetchClubReport(type, 0, reportTrailMode);
+    fetchClubReport(type, 0, reportTrailMode, reportMemberScope);
   }
 
   function handleSwitchReportOffset(offset: number) {
     setReportPeriodOffset(offset);
-    fetchClubReport(reportPeriodType, offset, reportTrailMode);
+    fetchClubReport(reportPeriodType, offset, reportTrailMode, reportMemberScope);
   }
 
   function handleSwitchReportTrailMode(mode: "include" | "exclude_pace" | "exclude_all") {
     setReportTrailMode(mode);
-    fetchClubReport(reportPeriodType, reportPeriodOffset, mode);
+    fetchClubReport(reportPeriodType, reportPeriodOffset, mode, reportMemberScope);
+  }
+
+  function handleSwitchReportMemberScope(scope: "primary_only" | "all") {
+    setReportMemberScope(scope);
+    fetchClubReport(reportPeriodType, reportPeriodOffset, reportTrailMode, scope);
   }
 
   function handleCopyReportText() {
@@ -2127,7 +2467,7 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
 
   function handleExportReportFile() {
     if (!currentClub?.id || !user?.id) return;
-    let url = `/api/team/${currentClub.id}/reports/export?operator_uid=${user.id}&period_type=${reportPeriodType}&trail_mode=${reportTrailMode}`;
+    let url = `/api/team/${currentClub.id}/reports/export?operator_uid=${user.id}&period_type=${reportPeriodType}&trail_mode=${reportTrailMode}&member_scope=${reportMemberScope}`;
     if (reportPeriodOffset === -1) {
       const now = new Date();
       if (reportPeriodType === "week") {
@@ -2168,15 +2508,43 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
       const clubList = res.data?.clubs || [];
       setClubs(clubList);
 
+      const urlClubId =
+        typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("club_id") : null;
+      const savedClubId =
+        urlClubId || (typeof window !== "undefined" ? localStorage.getItem("rgm_active_club_id") : null);
+
+      if (savedClubId && !clubList.some((c: any) => c.id === savedClubId)) {
+        if (typeof window !== "undefined") {
+          localStorage.removeItem("rgm_active_club_id");
+        }
+        try {
+          const sqCheck = await apiClient.get(`/api/races/squads/${encodeURIComponent(savedClubId)}`);
+          const sqInfo = sqCheck.data?.squad;
+          if (sqInfo && (sqInfo.is_closed || sqInfo.status === "closed")) {
+            setAutoClosedClubNotice(
+              `您此前所在的赛事参加者团【${sqInfo.race_name || sqInfo.name || "限时赛事团"}】已在赛后满 1 周自动关闭归档，您的个人跑步记录、完赛成绩与万跑积分已 100% 完整保留！`
+            );
+          } else {
+            setAutoClosedClubNotice(null);
+          }
+        } catch {
+          if (savedClubId.startsWith("race_club_") || savedClubId.startsWith("club_race_")) {
+            setAutoClosedClubNotice(
+              "您此前选择的限时赛事参加者团已结束或自动关闭归档，您的个人跑步记录、完赛成绩与万跑积分已 100% 完整保留！"
+            );
+          }
+        }
+      }
+
       if (clubList.length > 0) {
         let primary = clubList[0];
-        const savedClubId = typeof window !== "undefined" ? localStorage.getItem("rgm_active_club_id") : null;
         if (savedClubId) {
           const matched = clubList.find((c: any) => c.id === savedClubId);
           if (matched) primary = matched;
         }
         if (
           coachWorkbenchMode &&
+          !urlClubId &&
           primary.role !== "owner" &&
           primary.role !== "coach" &&
           primary.owner_id !== uid
@@ -2328,7 +2696,43 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
     }
   }
 
+  async function loadPointsLeaderboard(clubId: string, range: "month" | "year" | "all", uid?: string) {
+    const effUid = uid || user?.id;
+    if (!clubId || clubId === "unaffiliated") {
+      setPointsLbData(null);
+      return;
+    }
+    setLoadingPointsLb(true);
+    try {
+      const res = await apiClient.get(
+        `/api/points/leaderboard?scope=club&club_id=${encodeURIComponent(clubId)}&time_range=${range}&limit=50${
+          effUid ? `&uid=${encodeURIComponent(effUid)}` : ""
+        }`
+      );
+      setPointsLbData(res.data || null);
+    } catch (e) {
+      console.warn("Load club points leaderboard error:", e);
+      setPointsLbData(null);
+    } finally {
+      setLoadingPointsLb(false);
+    }
+  }
+
+  useEffect(() => {
+    if (
+      leaderboardTab === "points" &&
+      currentClub?.id &&
+      currentClub.id !== "unaffiliated" &&
+      !currentClub.is_virtual_unaffiliated &&
+      !clubSuspended
+    ) {
+      loadPointsLeaderboard(currentClub.id, pointsLbRange, user?.id);
+    }
+  }, [leaderboardTab, pointsLbRange, currentClub?.id, currentClub?.is_virtual_unaffiliated, clubSuspended, user?.id]);
+
   function handleSwitchClub(club: any) {
+    setAutoClosedClubNotice(null);
+    setPointsLbData(null);
     setCurrentClub(club);
     setCurrentRole(club.role || "member");
     if (typeof window !== "undefined") {
@@ -2629,6 +3033,8 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
     setEventStartDate(String(evt.start_date || todayStr).slice(0, 10));
     setEventEndDate(String(evt.end_date || monthEndStr).slice(0, 10));
     setEventRules(evt.rules || "");
+    setEventOpenScope(evt.open_scope === "open_public" ? "open_public" : "club_only");
+    setEventPublishToPlaza(Boolean(evt.publish_to_plaza));
     setShowCreateEventModal(true);
   }
 
@@ -2636,11 +3042,13 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
     if (!currentClub) return;
     if (!await askConfirm("确定要删除该跑团活动吗？")) return;
     try {
-      await apiClient.delete(`/api/team/${currentClub.id}/events/${eventId}`);
+      await apiClient.delete(
+        `/api/team/${currentClub.id}/events/${eventId}?operator_uid=${encodeURIComponent(user?.id || "")}`
+      );
       showToast("活动已成功删除");
       loadClubDetails(currentClub.id);
     } catch (e: any) {
-      showToast("删除失败");
+      showToast(e?.response?.data?.detail || "删除失败", "error");
     }
   }
 
@@ -2666,6 +3074,8 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
         payload.location = eventLocation.trim() || undefined;
         payload.pace_requirement = eventPaceRequirement.trim() || undefined;
         payload.max_participants = Number(eventMaxParticipants) || 0;
+        payload.open_scope = eventOpenScope;
+        payload.publish_to_plaza = eventOpenScope === "open_public" ? eventPublishToPlaza : false;
         payload.repeat_rule = !editingEvent ? eventRepeatRule : editingEvent.repeat_rule || "none";
         if (!editingEvent && eventRepeatRule === "weekly") {
           payload.repeat_weeks = Number(eventRepeatWeeks) || 4;
@@ -2778,7 +3188,29 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
               onOpenRoster={openOrgRosterModalFor}
               onOpenSettings={openOrgSettingsModalFor}
               onOpenFieldRules={openOrgFieldRulesModalFor}
+              onOpenArchiveDues={(org) => setOrgArchiveDuesTarget(org)}
             />
+          )}
+          {autoClosedClubNotice && (
+            <div className="bg-amber-500/12 border border-amber-500/35 rounded-3xl p-4 sm:p-5 flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="p-2 rounded-2xl bg-amber-500/20 text-amber-400 shrink-0">
+                  <Flag className="w-4 h-4" />
+                </div>
+                <div className="text-xs leading-relaxed text-[var(--rgm-text)]">
+                  <div className="font-bold text-amber-400 mb-0.5">限时赛事团已完成归档</div>
+                  <p className="text-[var(--rgm-text-2)]">{autoClosedClubNotice}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAutoClosedClubNotice(null)}
+                className="p-1.5 rounded-xl text-[var(--rgm-text-muted)] hover:text-[var(--rgm-text)] hover:bg-[var(--rgm-card-2)] transition cursor-pointer"
+                aria-label="关闭提示"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           )}
           <div className="rgm-bento-card rounded-3xl p-8 sm:p-10 text-center">
             <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-[var(--rgm-brand-tint)] border border-[#FC4C02]/30 text-3xl mb-4">
@@ -2815,27 +3247,144 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
             </div>
           </div>
 
-          {/* All Created Clubs Section */}
-          <div className="space-y-5">
+          {/* Pinned Race Squads + All Created Clubs Section */}
+          <div className="space-y-6">
+            {/* Search & City Filter Bar */}
+            <div className="rgm-bento-card rounded-3xl p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div className="flex items-center gap-2 flex-wrap">
+                {clubDiscoverCities.map((city) => (
+                  <button
+                    key={city}
+                    type="button"
+                    onClick={() => setClubDiscoverCity(city)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                      clubDiscoverCity === city
+                        ? "bg-[#FC4C02] text-white shadow-md shadow-[#FC4C02]/20"
+                        : "bg-[var(--rgm-card-2)] hover:bg-[var(--rgm-card-3)] text-[var(--rgm-text-2)] border border-[var(--rgm-border)]"
+                    }`}
+                  >
+                    {city === "全部" ? "全部城市" : `📍 ${city}`}
+                  </button>
+                ))}
+              </div>
+              <div className="relative w-full md:w-64">
+                <Search className="w-3.5 h-3.5 text-[var(--rgm-text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={clubDiscoverSearch}
+                  onChange={(e) => setClubDiscoverSearch(e.target.value)}
+                  placeholder="搜索赛事团或跑团名称..."
+                  className="w-full bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] rounded-2xl pl-9 pr-3.5 py-2 text-xs text-[var(--rgm-text)] focus:outline-none focus:border-[#FC4C02]"
+                />
+              </div>
+            </div>
+
+            {/* Pinned Hot Race Squads */}
+            {filteredDiscoverSquads.length > 0 && (
+              <div className="space-y-3.5">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <div className="flex items-center gap-2.5 flex-wrap">
+                    <span className="text-lg font-black text-[var(--rgm-text)] flex items-center gap-2">
+                      <Flag className="w-5 h-5 text-[#FC4C02]" />
+                      热门赛事参加者团
+                    </span>
+                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#FC4C02]/20 text-[#FC4C02] border border-[#FC4C02]/30">
+                      不限所在地 · 独立无大群 · 赛后1周关闭
+                    </span>
+                  </div>
+                  <Link
+                    href="/dashboard/races"
+                    className="text-xs font-bold text-[#FC4C02] hover:underline"
+                  >
+                    查看全部全球赛事日历 &rsaquo;
+                  </Link>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {filteredDiscoverSquads.map((sq: any) => {
+                    const isSqMember = Boolean(sq.is_member) || clubs.some((c: any) => c.id === sq.id);
+                    const countdownText =
+                      sq.phase === "post_race"
+                        ? `已完赛 · 距关闭还有 ${sq.days_until_close ?? 0} 天`
+                        : sq.days_until_start != null
+                        ? sq.days_until_start <= 0
+                          ? "🔥 赛事进行中"
+                          : `距开赛 ${sq.days_until_start} 天`
+                        : "限时集结中";
+                    return (
+                      <div
+                        key={sq.id}
+                        className="rgm-bento-card border-[#FC4C02]/35 hover:border-[#FC4C02]/60 rounded-3xl p-5 sm:p-6 transition flex flex-col justify-between gap-4"
+                      >
+                        <div className="space-y-2.5">
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                              🌐 全国/全球跑友直入
+                            </span>
+                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-400 border border-amber-500/30">
+                              ⏳ {countdownText}
+                            </span>
+                          </div>
+                          <h3 className="text-base sm:text-lg font-black text-[var(--rgm-text)]">
+                            {sq.race_name || sq.name}
+                          </h3>
+                          <div className="flex items-center gap-3 text-xs text-[var(--rgm-text-2)] flex-wrap">
+                            <span>🗓️ {sq.race_date || "日期待定"} {sq.race_start_time || ""}</span>
+                            <span>📍 {sq.race_location || sq.city || "赛事举办地"}</span>
+                            <span className="text-[#FC4C02] font-bold">{sq.member_count || 0} 人已集结</span>
+                          </div>
+                          <p className="text-xs text-[var(--rgm-text-muted)] line-clamp-2">
+                            {sq.description || "限时赛事参加者团，独立无大群；按配速分队约跑，赛后满 1 周自动关闭归档。"}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {isSqMember ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const target = clubs.find((c: any) => c.id === sq.id) || sq;
+                                handleSwitchClub(target);
+                              }}
+                              className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-2xl text-xs font-bold transition cursor-pointer"
+                            >
+                              ✓ 已加入 · 进入赛事团
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => openRaceSquadJoinModal(sq)}
+                              className="flex-1 py-2.5 bg-[#FC4C02] hover:bg-[#ff6426] text-white rounded-2xl text-xs font-bold transition shadow-md shadow-[#FC4C02]/20 cursor-pointer"
+                            >
+                              🏁 一键加入参赛团（免受城市限制）
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             <div className="flex items-center justify-between flex-wrap gap-2">
               <div className="flex items-center gap-2.5">
-                <span className="text-lg font-black text-[var(--rgm-text)]">🏆 平台所有跑团</span>
+                <span className="text-lg font-black text-[var(--rgm-text)]">🏆 平台常规跑团</span>
                 <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#FC4C02]/20 text-[#FC4C02] border border-[#FC4C02]/30">
-                  {allClubs.length} 个跑团
+                  {filteredDiscoverRegularClubs.length} 个跑团
                 </span>
               </div>
-              <span className="text-xs text-[var(--rgm-text-2)]">选择您感兴趣的跑团，点击即可一键加入开启训练</span>
+              <span className="text-xs text-[var(--rgm-text-2)]">选择您感兴趣的常驻跑团，点击即可一键加入开启训练</span>
             </div>
 
             {loadingAllClubs ? (
               <div className="py-12 text-center text-xs text-[var(--rgm-text-muted)]">正在加载跑团列表...</div>
-            ) : allClubs.length === 0 ? (
+            ) : filteredDiscoverRegularClubs.length === 0 ? (
               <div className="rgm-bento-card rounded-3xl p-12 text-center text-[var(--rgm-text-2)]">
-                平台暂无已创建跑团，请联系平台超级管理员创建！
+                暂无符合当前城市或关键词条件的常驻跑团
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                {allClubs.map((club) => (
+                {filteredDiscoverRegularClubs.map((club) => (
                   <div
                     key={club.id}
                     className="rgm-bento-card hover:border-[#FC4C02]/45 rounded-3xl p-6 transition flex flex-col justify-between"
@@ -3051,236 +3600,621 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
               onOpenRoster={openOrgRosterModalFor}
               onOpenSettings={openOrgSettingsModalFor}
               onOpenFieldRules={openOrgFieldRulesModalFor}
+              onOpenArchiveDues={(org) => setOrgArchiveDuesTarget(org)}
             />
           )}
-          {/* Header with Multi-Club Selector and Actions */}
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 rgm-bento-card rounded-3xl p-6">
-            <div className="flex items-center gap-4">
-              <img
-                src={currentClub.logo_url || "/logo.png"}
-                alt="Club Logo"
-                className="w-16 h-16 rounded-2xl object-cover border-2 border-[#FC4C02]/40 shadow-lg"
-              />
-              <div>
-                <div className="flex items-center gap-2.5 flex-wrap">
-                  <h1 className="text-xl sm:text-2xl font-black text-[var(--rgm-text)]">
-                    {currentClub.name}
-                  </h1>
-                  {currentClub.org_name && (
-                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30 flex items-center gap-1">
-                      🏛️ {currentClub.org_name}
-                    </span>
-                  )}
-                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#FC4C02]/20 text-[#FC4C02] border border-[#FC4C02]/30">
-                    {currentRole === "owner" ? "👑 跑团主理人" : currentRole === "coach" ? "🧢 认证教练" : "🏃 核心团员"}
-                  </span>
-                  {currentClub.status === "paused" && (
-                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30 flex items-center gap-1">
-                      <Pause className="w-2.5 h-2.5" /> 已暂停
-                    </span>
-                  )}
-                  {currentClub.status === "locked" && (
-                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-500/20 text-blue-300 border border-blue-500/30 flex items-center gap-1">
-                      <Lock className="w-2.5 h-2.5" /> 已锁定
-                    </span>
-                  )}
+          {autoClosedClubNotice && (
+            <div className="bg-amber-500/12 border border-amber-500/35 rounded-3xl p-4 sm:p-5 flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="p-2 rounded-2xl bg-amber-500/20 text-amber-400 shrink-0">
+                  <Flag className="w-4 h-4" />
                 </div>
-                <p className="text-xs text-[var(--rgm-text-2)] mt-1 line-clamp-1 max-w-xl">
-                  {currentClub.description || "精英跑者联盟，追求 PB 突破与健康长久奔跑。"}
-                </p>
-                <div className="flex items-center gap-3 mt-2">
-                  <span className="text-[11px] text-[var(--rgm-text-muted)]">📍 {currentClub.city || "上海"}</span>
+                <div className="text-xs leading-relaxed text-[var(--rgm-text)]">
+                  <div className="font-bold text-amber-400 mb-0.5">限时赛事团已完成归档</div>
+                  <p className="text-[var(--rgm-text-2)]">{autoClosedClubNotice}</p>
                 </div>
-                {clubs.length > 1 && (
-                  <div className="flex items-center gap-2 mt-3 flex-wrap">
-                    <span className="text-[11px] text-[var(--rgm-text-2)] font-medium">切换跑团:</span>
-                    {clubs.map((c: any) => (
-                      <button
-                        key={c.id}
-                        onClick={() => handleSwitchClub(c)}
-                        className={`px-3 py-1 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer ${
-                          currentClub.id === c.id
-                            ? c.is_access_suspended
-                              ? "bg-rose-600 text-white shadow-md shadow-rose-600/20 font-bold"
-                              : "bg-[#FC4C02] text-white shadow-md shadow-[#FC4C02]/20 font-bold"
-                            : c.is_access_suspended
-                            ? "bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30"
-                            : "bg-[var(--rgm-card-2)] hover:bg-[var(--rgm-card-3)] text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)] border border-[var(--rgm-border)]"
-                        }`}
-                      >
-                        <span>{c.name}</span>
-                        {c.is_access_suspended && (
-                          <span className="text-[10px] px-1 py-0.2 bg-rose-950/80 rounded text-rose-300 font-bold">受限</span>
-                        )}
-                        {currentClub.id === c.id && <span>✓</span>}
-                      </button>
-                    ))}
-                  </div>
-                )}
               </div>
+              <button
+                type="button"
+                onClick={() => setAutoClosedClubNotice(null)}
+                className="p-1.5 rounded-xl text-[var(--rgm-text-muted)] hover:text-[var(--rgm-text)] hover:bg-[var(--rgm-card-2)] transition cursor-pointer"
+                aria-label="关闭提示"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+          {/* Header with Multi-Club Selector and Actions (Figma v3.0 60-30-10 Two-Tier Layout) */}
+          <div className="flex flex-col gap-4 rgm-bento-card border-t-[3px] border-t-[#FC4C02] rounded-3xl p-5 sm:p-6">
+            {/* Tier 1: Club Identity + Focused Action Cluster */}
+            <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+              <div className="flex items-start gap-4 min-w-0 flex-1">
+                <div className="shrink-0 flex flex-col items-center gap-1">
+                  <img
+                    src={currentClub.logo_url || "/logo.png"}
+                    alt="Club Logo"
+                    className={`w-14 h-14 sm:w-16 sm:h-16 rounded-2xl border border-[var(--rgm-border)] shadow-sm ${
+                      currentClub.club_type === "race_squad"
+                        ? "object-contain bg-[#0e1528]/10 p-0.5"
+                        : "object-cover"
+                    }`}
+                  />
+                  {currentClub.club_type === "race_squad" && adminTokenForSquad && (
+                    <label
+                      className="cursor-pointer px-1.5 py-0.5 rounded-md bg-[var(--rgm-card-2)] hover:bg-[var(--rgm-card-3)] border border-[var(--rgm-border)] text-[10px] font-bold text-[var(--rgm-text-2)] whitespace-nowrap"
+                      title="超级管理员快速更换赛事跑团 Logo"
+                    >
+                      {updatingSquadLogo ? "上传中..." : "🎨 换Logo"}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        disabled={updatingSquadLogo}
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) handleQuickUpdateRaceSquadLogo(file);
+                          e.target.value = "";
+                        }}
+                      />
+                    </label>
+                  )}
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h1 className="text-xl sm:text-2xl font-black text-[var(--rgm-text)] tracking-tight">
+                      {currentClub.club_type === "race_squad" && <span className="mr-1.5">🏁</span>}
+                      {currentClub.name}
+                    </h1>
+                    {currentClub.club_type === "race_squad" && (
+                      <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-[var(--rgm-green-tint)] text-[var(--rgm-green-text)] border border-[var(--rgm-green-border)]">
+                        🌐 限时赛事团 · 不限所在地 · 独立无大群
+                      </span>
+                    )}
+                    {currentClub.org_name && (
+                      <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-[var(--rgm-card-2)] text-[var(--rgm-text-2)] border border-[var(--rgm-border)] flex items-center gap-1">
+                        🏛️ {currentClub.org_name}
+                      </span>
+                    )}
+                    {currentClub.is_org_official && (
+                      <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-[var(--rgm-brand-tint)] text-[var(--rgm-brand-text)] border border-[var(--rgm-brand-border)]">
+                        🏅 官方跑团
+                      </span>
+                    )}
+                    <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-[var(--rgm-brand-tint)] text-[var(--rgm-brand-text)] border border-[var(--rgm-brand-border)]">
+                      {currentRole === "owner" ? "👑 跑团主理人" : currentRole === "coach" ? "🧢 认证教练" : "🏃 核心团员"}
+                    </span>
+                    {currentClub.club_type !== "race_squad" && !currentClub.is_virtual_unaffiliated && (
+                      primaryClubStatus?.primary_club_id === currentClub.id ? (
+                        <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-[var(--rgm-amber-tint)] text-[var(--rgm-amber-text)] border border-[var(--rgm-amber-border)]">
+                          ⭐ 主跑团
+                        </span>
+                      ) : (primaryClubStatus?.must_use_org_official_club && !currentClub.is_org_official) ? (
+                        <span
+                          title="大群内跑友必须设定大群官方跑团为主跑团，不可将非官方跑团设为主跑团"
+                          className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[var(--rgm-card-2)] text-[var(--rgm-text-muted)] border border-[var(--rgm-border)]"
+                        >
+                          🔒 非官方团不可设主团
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={settingPrimaryClub || (primaryClubStatus && !primaryClubStatus.can_switch)}
+                          onClick={() => handleSetPrimaryClub(currentClub.id)}
+                          title={
+                            primaryClubStatus && !primaryClubStatus.can_switch
+                              ? `主跑团切换冷却中（剩余 ${primaryClubStatus.cooldown_days_remaining} 天）`
+                              : "将该团设为唯一主跑团（纳入大群PK与默认战报口径）"
+                          }
+                          className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-[var(--rgm-card-2)] hover:border-[#FC4C02]/45 text-[var(--rgm-text-2)] hover:text-[#FC4C02] border border-[var(--rgm-border)] transition cursor-pointer disabled:opacity-50"
+                        >
+                          {settingPrimaryClub
+                            ? "切换中..."
+                            : primaryClubStatus && !primaryClubStatus.can_switch
+                            ? `🕒 切换冷却(${primaryClubStatus.cooldown_days_remaining}天)`
+                            : "☆ 设为主跑团"}
+                        </button>
+                      )
+                    )}
+                    {currentClub.status === "paused" && (
+                      <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-[var(--rgm-amber-tint)] text-[var(--rgm-amber-text)] border border-[var(--rgm-amber-border)] flex items-center gap-1">
+                        <Pause className="w-3 h-3" /> 已暂停
+                      </span>
+                    )}
+                    {currentClub.status === "locked" && (
+                      <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-[var(--rgm-card-2)] text-[var(--rgm-text-2)] border border-[var(--rgm-border)] flex items-center gap-1">
+                        <Lock className="w-3 h-3" /> 已锁定
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-sm text-[var(--rgm-text-2)] mt-1.5 line-clamp-2 max-w-2xl">
+                    {currentClub.description || "精英跑者联盟，追求 PB 突破与健康长久奔跑。"}
+                  </p>
+                  <div className="flex items-center gap-3 mt-1.5 flex-wrap">
+                    <span className="text-xs text-[var(--rgm-text-muted)]">
+                      📍 {currentClub.club_type === "race_squad" ? `举办地：${currentClub.race_location || currentClub.city || "赛事地"}（全国/全球跑友可跨城直入）` : currentClub.city || "上海"}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Right: Focused Primary + Secondary + More Actions */}
+              {(() => {
+                const primaryBtnCls =
+                  "px-3.5 py-2 bg-[#FC4C02] hover:bg-[#ea580c] text-white rounded-xl text-xs font-bold transition shadow-sm shadow-[#FC4C02]/20 cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap";
+                const secondaryBtnCls =
+                  "px-3 py-2 bg-[var(--rgm-card-2)] hover:bg-[var(--rgm-card-3)] border border-[var(--rgm-border)] hover:border-[#FC4C02]/45 text-[var(--rgm-text)] rounded-xl text-xs font-bold transition cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap";
+                const menuItemCls =
+                  "w-full text-left px-3 py-2 rounded-xl text-xs font-bold text-[var(--rgm-text)] hover:bg-[var(--rgm-card-2)] transition flex items-center gap-2 cursor-pointer";
+
+                return (
+                  <div className="flex items-center gap-2 flex-wrap lg:justify-end shrink-0">
+                    {coachWorkbenchMode ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setShowScheduleImportModal(true)}
+                          className={primaryBtnCls}
+                          title="上传主教练周日发布的课表截图（支持A~E组或男女组拆解、体能a/b/c合并）并按组一键派发"
+                        >
+                          📸 识图导入周课表
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openTemplateAssignModal()}
+                          className={secondaryBtnCls}
+                        >
+                          📚 分组与专项模版库
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowBroadcastModal(true)}
+                          className={secondaryBtnCls}
+                        >
+                          📢 合练课派发
+                        </button>
+                        <button
+                          type="button"
+                          onClick={openClubReportModal}
+                          className={secondaryBtnCls}
+                        >
+                          <BarChart3 className="w-3.5 h-3.5 text-[var(--rgm-text-2)]" />
+                          跑团周报/月报
+                        </button>
+                        <div className="relative" ref={moreActionsMenuRef}>
+                          <button
+                            type="button"
+                            onClick={() => setShowMoreClubActions((prev) => !prev)}
+                            className={secondaryBtnCls}
+                          >
+                            <MoreHorizontal className="w-4 h-4 text-[var(--rgm-text-2)]" />
+                            更多
+                            <ChevronDown className="w-3.5 h-3.5 text-[var(--rgm-text-muted)]" />
+                          </button>
+                          {showMoreClubActions && (
+                            <div className="absolute right-0 mt-2 w-56 z-40 rounded-2xl bg-[var(--rgm-card)] border border-[var(--rgm-border)] shadow-xl p-1.5 space-y-0.5">
+                              {!currentClub?.is_virtual_unaffiliated && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setShowMoreClubActions(false);
+                                    openClubInviteModal(currentClub);
+                                  }}
+                                  className={menuItemCls}
+                                >
+                                  💌 邀请入团 · 转发微信
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setShowMoreClubActions(false);
+                                  setShowPersonalReportModal(true);
+                                }}
+                                className={menuItemCls}
+                              >
+                                <ImageIcon className="w-3.5 h-3.5 text-[var(--rgm-text-2)]" />
+                                个人周报/月报
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setShowMoreClubActions(false);
+                                  router.push("/dashboard/team");
+                                }}
+                                className={menuItemCls}
+                              >
+                                <Trophy className="w-3.5 h-3.5 text-[var(--rgm-text-2)]" />
+                                跑团主页
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        {!currentClub?.is_virtual_unaffiliated && (
+                          <button
+                            type="button"
+                            onClick={() => openClubInviteModal(currentClub)}
+                            className={primaryBtnCls}
+                            title="生成跑团微信邀请函海报、小程序码与邀请口令，方便转发给微信联系人或微信群"
+                          >
+                            <UserPlus className="w-3.5 h-3.5" />
+                            邀请入团
+                          </button>
+                        )}
+                        {(currentRole === "owner" || currentRole === "coach" || user?.is_admin) && (
+                          <button
+                            type="button"
+                            onClick={() => setShowScheduleImportModal(true)}
+                            className={secondaryBtnCls}
+                            title="上传主教练发布的课表截图（支持A~E组或男女组拆解、体能a/b/c合并）并按组一键派发"
+                          >
+                            📸 识图导入周课表
+                          </button>
+                        )}
+                        {!currentClub?.is_virtual_unaffiliated && (
+                          <button
+                            type="button"
+                            onClick={() => setShowArchiveDuesModal(true)}
+                            className={secondaryBtnCls}
+                          >
+                            <FileText className="w-3.5 h-3.5 text-[var(--rgm-text-2)]" />
+                            档案与会费
+                          </button>
+                        )}
+                        {!currentClub?.is_virtual_unaffiliated && (
+                          <button
+                            type="button"
+                            onClick={() => setShowMileageRuleModal(true)}
+                            className={secondaryBtnCls}
+                          >
+                            <Target className="w-3.5 h-3.5 text-[#FC4C02]" />
+                            跑量规则
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={openClubReportModal}
+                          className={secondaryBtnCls}
+                        >
+                          <BarChart3 className="w-3.5 h-3.5 text-[var(--rgm-text-2)]" />
+                          跑团周报/月报
+                        </button>
+                        <div className="relative" ref={moreActionsMenuRef}>
+                          <button
+                            type="button"
+                            onClick={() => setShowMoreClubActions((prev) => !prev)}
+                            className={secondaryBtnCls}
+                          >
+                            <MoreHorizontal className="w-4 h-4 text-[var(--rgm-text-2)]" />
+                            更多
+                            <ChevronDown className="w-3.5 h-3.5 text-[var(--rgm-text-muted)]" />
+                          </button>
+                          {showMoreClubActions && (
+                            <div className="absolute right-0 mt-2 w-60 z-40 rounded-2xl bg-[var(--rgm-card)] border border-[var(--rgm-border)] shadow-xl p-1.5 space-y-0.5">
+                              <div className="px-3 py-1 text-[10px] font-bold text-[var(--rgm-text-muted)]">
+                                个人与展示
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setShowMoreClubActions(false);
+                                  setShowPersonalReportModal(true);
+                                }}
+                                className={menuItemCls}
+                              >
+                                <ImageIcon className="w-3.5 h-3.5 text-[var(--rgm-text-2)]" />
+                                个人周报/月报
+                              </button>
+                              {!currentClub?.is_virtual_unaffiliated && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setShowMoreClubActions(false);
+                                    router.push(`/dashboard/plaza?club_id=${encodeURIComponent(currentClub.id)}`);
+                                  }}
+                                  className={menuItemCls}
+                                >
+                                  <Globe className="w-3.5 h-3.5 text-[var(--rgm-text-2)]" />
+                                  本团宣传页
+                                </button>
+                              )}
+
+                              <div className="my-1 border-t border-[var(--rgm-border)]" />
+                              <div className="px-3 py-1 text-[10px] font-bold text-[var(--rgm-text-muted)]">
+                                跑团与社区
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setShowMoreClubActions(false);
+                                  setShowAllClubsModal(true);
+                                }}
+                                className={menuItemCls}
+                              >
+                                <Users className="w-3.5 h-3.5 text-[var(--rgm-text-2)]" />
+                                浏览全部跑团 ({allClubs.length})
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setShowMoreClubActions(false);
+                                  setShowJoinModal(true);
+                                }}
+                                className={menuItemCls}
+                              >
+                                <UserPlus className="w-3.5 h-3.5 text-[var(--rgm-text-2)]" />
+                                输入邀请码
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setShowMoreClubActions(false);
+                                  setShowCreateClubModal(true);
+                                }}
+                                className={menuItemCls}
+                              >
+                                <Plus className="w-3.5 h-3.5 text-[var(--rgm-text-2)]" />
+                                自建跑团
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setShowMoreClubActions(false);
+                                  setShowOrgJoinModal(true);
+                                }}
+                                className={menuItemCls}
+                              >
+                                <Shield className="w-3.5 h-3.5 text-[var(--rgm-text-2)]" />
+                                加入大群体 · 戈友认证
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setShowMoreClubActions(false);
+                                  router.push("/dashboard/plaza");
+                                }}
+                                className={menuItemCls}
+                              >
+                                <Sparkles className="w-3.5 h-3.5 text-[var(--rgm-text-2)]" />
+                                选团与名帅展厅
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setShowMoreClubActions(false);
+                                  router.push("/dashboard/discover");
+                                }}
+                                className={menuItemCls}
+                              >
+                                <Target className="w-3.5 h-3.5 text-[var(--rgm-text-2)]" />
+                                同频寻搭子
+                              </button>
+
+                              {!currentClub?.is_virtual_unaffiliated && (
+                                <>
+                                  <div className="my-1 border-t border-[var(--rgm-border)]" />
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setShowMoreClubActions(false);
+                                      openLeaveClubModal();
+                                    }}
+                                    className="w-full text-left px-3 py-2 rounded-xl text-xs font-bold text-[var(--rgm-red-text)] hover:bg-[var(--rgm-red-tint)] transition flex items-center gap-2 cursor-pointer"
+                                    title="主动退出当前跑团（含二次防误触保护）"
+                                  >
+                                    <UserMinus className="w-3.5 h-3.5" />
+                                    退出跑团
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
 
-            {/* Quick Action Buttons */}
-            <div className="flex items-center gap-3 flex-wrap">
-              {coachWorkbenchMode ? (
-                <>
+            {/* Tier 2: Compact Collapsible Club Switcher */}
+            {clubs.length > 1 && (() => {
+              const MAX_QUICK_CLUBS = 6;
+              const currentIdx = clubs.findIndex((c: any) => c.id === currentClub.id);
+              const quickClubs =
+                clubs.length <= MAX_QUICK_CLUBS
+                  ? clubs
+                  : currentIdx >= MAX_QUICK_CLUBS
+                  ? [currentClub, ...clubs.filter((c: any) => c.id !== currentClub.id).slice(0, MAX_QUICK_CLUBS - 1)]
+                  : clubs.slice(0, MAX_QUICK_CLUBS);
+
+              const renderClubPill = (c: any, closeAfterSwitch = false) => {
+                const isActive = currentClub.id === c.id;
+                const pillCls = isActive
+                  ? c.is_access_suspended
+                    ? "bg-rose-600 text-white border-rose-600 shadow-sm font-bold"
+                    : "bg-[#FC4C02] text-white border-[#FC4C02] shadow-sm font-bold"
+                  : c.is_access_suspended
+                  ? "bg-[var(--rgm-red-tint)] hover:opacity-90 text-[var(--rgm-red-text)] border border-[var(--rgm-red-border)]"
+                  : "bg-[var(--rgm-card)] hover:bg-[var(--rgm-card-3)] text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)] border border-[var(--rgm-border)] hover:border-[#FC4C02]/40";
+
+                return (
                   <button
-                    onClick={() => setShowScheduleImportModal(true)}
-                    className="flex items-center gap-1.5 px-4 py-2.5 bg-gradient-to-r from-emerald-400 to-teal-500 hover:from-emerald-300 hover:to-teal-400 text-black rounded-2xl text-xs font-black transition shadow-lg shadow-emerald-500/20 cursor-pointer"
-                    title="上传主教练周日发布的课表截图（支持A~E组或男女组拆解、体能a/b/c合并）并按组一键派发"
+                    key={c.id}
+                    type="button"
+                    onClick={() => {
+                      handleSwitchClub(c);
+                      if (closeAfterSwitch) setShowAllClubSwitcher(false);
+                    }}
+                    className={`px-3 py-1 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer border ${pillCls}`}
                   >
-                    📸 识图导入周课表
-                  </button>
-                  <button
-                    onClick={() => openTemplateAssignModal()}
-                    className="flex items-center gap-1.5 px-4 py-2.5 bg-gradient-to-r from-amber-400 to-orange-500 hover:from-amber-300 hover:to-orange-400 text-black rounded-2xl text-xs font-black transition shadow-lg shadow-amber-500/20 cursor-pointer"
-                  >
-                    📚 分组与专项模版库
-                  </button>
-                  <button
-                    onClick={() => setShowBroadcastModal(true)}
-                    className="flex items-center gap-1.5 px-4 py-2.5 bg-purple-600/25 hover:bg-purple-600/40 border border-purple-500/35 text-purple-200 rounded-2xl text-xs font-bold transition cursor-pointer"
-                  >
-                    📢 合练课派发
-                  </button>
-                  {!currentClub?.is_virtual_unaffiliated && (
-                    <button
-                      onClick={() => openClubInviteModal(currentClub)}
-                      className="flex items-center gap-1.5 px-4 py-2.5 bg-gradient-to-r from-[#22c55e] to-[#10b981] hover:from-[#4ade80] hover:to-[#34d399] text-black rounded-2xl text-xs font-black transition shadow-lg shadow-emerald-500/20 cursor-pointer"
-                      title="生成跑团微信邀请函海报、小程序码与邀请口令，方便转发给微信联系人或微信群"
-                    >
-                      💌 邀请入团 · 转发微信
-                    </button>
-                  )}
-                  <button
-                    onClick={openClubReportModal}
-                    className="flex items-center gap-1.5 px-4 py-2.5 bg-white/5 hover:bg-white/10 border border-white/10 text-amber-300 rounded-2xl text-xs font-bold transition cursor-pointer"
-                  >
-                    <FileText className="w-4 h-4" />
-                    跑团周报/月报
-                  </button>
-                  <button
-                    onClick={() => setShowPersonalReportModal(true)}
-                    className="flex items-center gap-1.5 px-4 py-2.5 bg-white/5 hover:bg-white/10 border border-white/10 text-sky-300 rounded-2xl text-xs font-bold transition cursor-pointer"
-                  >
-                    <ImageIcon className="w-4 h-4" />
-                    个人周报/月报
-                  </button>
-                  <button
-                    onClick={() => router.push("/dashboard/team")}
-                    className="flex items-center gap-1.5 px-4 py-2.5 bg-white/5 border border-white/10 hover:bg-white/10 text-zinc-300 rounded-2xl text-xs font-bold transition cursor-pointer"
-                  >
-                    <Trophy className="w-4 h-4 text-[#FC4C02]" />
-                    跑团主页
-                  </button>
-                </>
-              ) : (
-                <>
-                  {(currentRole === "owner" || currentRole === "coach" || user?.is_admin) && (
-                    <>
-                      <button
-                        onClick={() => setShowScheduleImportModal(true)}
-                        className="flex items-center gap-1.5 px-4 py-2.5 bg-gradient-to-r from-emerald-400 to-teal-500 hover:from-emerald-300 hover:to-teal-400 text-black rounded-2xl text-xs font-black transition shadow-lg shadow-emerald-500/20 cursor-pointer"
-                        title="上传主教练发布的课表截图（支持A~E组或男女组拆解、体能a/b/c合并）并按组一键派发"
+                    <span>
+                      {c.id === primaryClubStatus?.primary_club_id ? "⭐ " : ""}
+                      {c.is_org_official ? "🏅 " : ""}
+                      {c.club_type === "race_squad" ? `🏁 ${c.name}` : c.name}
+                    </span>
+                    {c.is_access_suspended && (
+                      <span
+                        className={`text-[10px] px-1 rounded font-bold ${
+                          isActive
+                            ? "bg-white/20 text-white"
+                            : "bg-[var(--rgm-red-tint)] text-[var(--rgm-red-text)]"
+                        }`}
                       >
-                        📸 识图导入周课表
-                      </button>
+                        受限
+                      </span>
+                    )}
+                    {isActive && <span>✓</span>}
+                  </button>
+                );
+              };
+
+              const switcherGroups = [
+                {
+                  title: "常驻跑团",
+                  items: clubs.filter((c: any) => !c.is_virtual_unaffiliated && c.club_type !== "race_squad"),
+                },
+                {
+                  title: "赛事限时团",
+                  items: clubs.filter((c: any) => c.club_type === "race_squad"),
+                },
+                {
+                  title: "其他",
+                  items: clubs.filter((c: any) => c.is_virtual_unaffiliated),
+                },
+              ].filter((g) => g.items.length > 0);
+
+              return (
+                <div className="pt-3.5 border-t border-[var(--rgm-border)] space-y-2.5">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs font-semibold text-[var(--rgm-text-muted)] shrink-0">
+                      切换跑团:
+                    </span>
+                    {quickClubs.map((c: any) => renderClubPill(c))}
+                    {clubs.length > MAX_QUICK_CLUBS && (
                       <button
-                        onClick={() => switchTeamTab("coach")}
-                        className="flex items-center gap-1.5 px-4 py-2.5 bg-[var(--rgm-card-2)] hover:bg-[var(--rgm-card-3)] border border-[var(--rgm-border)] hover:border-[#FC4C02]/45 text-[var(--rgm-text)] rounded-2xl text-xs font-black transition cursor-pointer"
+                        type="button"
+                        onClick={() => setShowAllClubSwitcher((prev) => !prev)}
+                        className="px-3 py-1 rounded-xl text-xs font-bold bg-[var(--rgm-card-2)] hover:bg-[var(--rgm-card-3)] text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)] border border-[var(--rgm-border)] hover:border-[#FC4C02]/40 transition inline-flex items-center gap-1 cursor-pointer"
                       >
-                        <ClipboardCheck className="w-4 h-4" />
-                        教练工作台
+                        {showAllClubSwitcher ? (
+                          <>
+                            收起跑团列表
+                            <ChevronUp className="w-3.5 h-3.5" />
+                          </>
+                        ) : (
+                          <>
+                            全部跑团 ({clubs.length})
+                            <ChevronDown className="w-3.5 h-3.5" />
+                          </>
+                        )}
                       </button>
-                    </>
+                    )}
+                  </div>
+
+                  {showAllClubSwitcher && clubs.length > MAX_QUICK_CLUBS && (
+                    <div className="rounded-2xl bg-[var(--rgm-card-2)]/80 border border-[var(--rgm-border)] p-3.5 space-y-3">
+                      {switcherGroups.map((grp) => (
+                        <div key={grp.title} className="space-y-1.5">
+                          <div className="text-[11px] font-bold text-[var(--rgm-text-muted)]">
+                            {grp.title} ({grp.items.length})
+                          </div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            {grp.items.map((c: any) => renderClubPill(c, true))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
                   )}
-                  {!currentClub?.is_virtual_unaffiliated && (
-                    <button
-                      onClick={() => openClubInviteModal(currentClub)}
-                      className="flex items-center gap-1.5 px-4 py-2.5 bg-gradient-to-r from-[#22c55e] to-[#10b981] hover:from-[#4ade80] hover:to-[#34d399] text-black rounded-2xl text-xs font-black transition shadow-lg shadow-emerald-500/20 cursor-pointer"
-                      title="生成跑团微信邀请函海报、小程序码与邀请口令，方便转发给微信联系人或微信群"
-                    >
-                      💌 邀请入团 · 转发微信
-                    </button>
-                  )}
-                  <button
-                    onClick={openClubReportModal}
-                    className="flex items-center gap-1.5 px-4 py-2.5 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-300 rounded-2xl text-xs font-bold transition cursor-pointer"
-                  >
-                    <FileText className="w-4 h-4 text-amber-400" />
-                    跑团周报/月报
-                  </button>
-                  <button
-                    onClick={() => setShowPersonalReportModal(true)}
-                    className="flex items-center gap-1.5 px-4 py-2.5 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-sky-300 rounded-2xl text-xs font-bold transition cursor-pointer"
-                  >
-                    <ImageIcon className="w-4 h-4 text-sky-400" />
-                    个人周报/月报
-                  </button>
-                  <button
-                    onClick={() => setShowAllClubsModal(true)}
-                    className="flex items-center gap-1.5 px-4 py-2.5 bg-[#FC4C02] hover:bg-[#ff6426] text-white rounded-2xl text-xs font-bold transition shadow-lg shadow-[#FC4C02]/20"
-                  >
-                    <Users className="w-4 h-4" />
-                    浏览全部跑团 ({allClubs.length})
-                  </button>
-                  <button
-                    onClick={() => router.push("/dashboard/plaza")}
-                    className="flex items-center gap-1.5 px-4 py-2.5 bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] hover:bg-[var(--rgm-card-3)] text-amber-300 rounded-2xl text-xs font-bold transition cursor-pointer"
-                  >
-                    <Sparkles className="w-4 h-4 text-amber-400" />
-                    选团与名帅展厅
-                  </button>
-                  <button
-                    onClick={() => router.push("/dashboard/discover")}
-                    className="flex items-center gap-1.5 px-4 py-2.5 bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] hover:bg-[var(--rgm-card-3)] text-sky-300 rounded-2xl text-xs font-bold transition cursor-pointer"
-                  >
-                    <Target className="w-4 h-4 text-sky-400" />
-                    同频寻搭子
-                  </button>
-                  {!currentClub?.is_virtual_unaffiliated && (
-                    <button
-                      onClick={() => router.push(`/dashboard/plaza?club_id=${encodeURIComponent(currentClub.id)}`)}
-                      className="flex items-center gap-1.5 px-4 py-2.5 bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] hover:bg-[var(--rgm-card-3)] text-[var(--rgm-text)] rounded-2xl text-xs font-bold transition cursor-pointer"
-                    >
-                      🖼️ 本团宣传页
-                    </button>
-                  )}
-                  <button
-                    onClick={() => setShowJoinModal(true)}
-                    className="flex items-center gap-1.5 px-4 py-2.5 bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] hover:bg-[var(--rgm-card-3)] text-[var(--rgm-text)] rounded-2xl text-xs font-bold transition shadow-sm"
-                  >
-                    <UserPlus className="w-4 h-4 text-[#FC4C02]" />
-                    输入邀请码
-                  </button>
-                  <button
-                    onClick={() => setShowCreateClubModal(true)}
-                    className="flex items-center gap-1.5 px-4 py-2.5 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 rounded-2xl text-xs font-bold transition cursor-pointer"
-                  >
-                    <Plus className="w-4 h-4 text-emerald-400" />
-                    自建跑团
-                  </button>
-                  {!currentClub?.is_virtual_unaffiliated && (
-                    <button
-                      onClick={openLeaveClubModal}
-                      className="flex items-center gap-1.5 px-4 py-2.5 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-300 rounded-2xl text-xs font-bold transition"
-                      title="主动退出当前跑团（含二次防误触保护）"
-                    >
-                      <UserMinus className="w-4 h-4 text-rose-400" />
-                      退出跑团
-                    </button>
-                  )}
-                  <button
-                    onClick={() => setShowOrgJoinModal(true)}
-                    className="flex items-center gap-1.5 px-4 py-2.5 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 rounded-2xl text-xs font-bold transition shadow-lg shadow-amber-500/10"
-                  >
-                    <Shield className="w-4 h-4 text-amber-400" />
-                    加入大群体 · 戈友认证
-                  </button>
-                </>
-              )}
-            </div>
+                </div>
+              );
+            })()}
           </div>
+
+          {/* Limited-Time Race Squad Dedicated Banner */}
+          {currentClub.club_type === "race_squad" && (
+            <div className="bg-gradient-to-r from-[#FC4C02]/15 via-amber-500/10 to-emerald-500/10 border border-[#FC4C02]/35 rounded-3xl p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-lg shadow-[#FC4C02]/5">
+              <div className="space-y-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-black bg-[#FC4C02] text-white">
+                    🏁 赛事参加者限时独立团
+                  </span>
+                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[var(--rgm-card-2)] text-[var(--rgm-text)] border border-[var(--rgm-border)]">
+                    不限所在地 · 独立无大群 · 赛后 1 周关闭
+                  </span>
+                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/20 text-amber-400 border border-amber-500/35">
+                    {currentClub.race_phase === "post_race"
+                      ? `🏅 已完赛 · 距自动关闭归档还有 ${currentClub.days_until_close ?? 0} 天`
+                      : currentClub.days_until_start != null
+                      ? currentClub.days_until_start <= 0
+                        ? "🔥 赛事比赛日进行中"
+                        : `⏳ 距开赛还有 ${currentClub.days_until_start} 天`
+                      : "⏳ 赛事备战集结中"}
+                  </span>
+                </div>
+                <div className="flex items-center gap-4 text-xs text-[var(--rgm-text-2)] flex-wrap">
+                  <span>
+                    🗓️ 开赛时间：<strong className="text-[var(--rgm-text)]">{currentClub.race_date || "待定"} {currentClub.race_start_time || ""}</strong>
+                  </span>
+                  <span>
+                    📍 赛事地点：<strong className="text-[var(--rgm-text)]">{currentClub.race_location || currentClub.city || "赛事举办地"}</strong>
+                  </span>
+                  {currentClub.auto_close_at && (
+                    <span>
+                      🔒 自动关闭归档时间：
+                      <strong className="text-amber-400">
+                        {formatBeijingTime(currentClub.auto_close_at) || String(currentClub.auto_close_at).slice(0, 16).replace("T", " ")}
+                      </strong>
+                    </span>
+                  )}
+                </div>
+                <div className="px-3 py-2 rounded-2xl bg-amber-500/15 border border-amber-500/40 text-xs text-amber-300 font-semibold">
+                  ⚠️ 重要提醒：加入本赛事约跑团仅用于跑友集结与训练交流，并不等同于正式完成官方赛事报名！请务必前往官方报名链接或官方小程序完成正式报名与缴费。
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2.5 flex-wrap shrink-0">
+                {(currentClub.official_url ||
+                  currentClub.registration_guide ||
+                  currentClub.registration_qr_url ||
+                  currentClub.registration_pay_qr_url) && (
+                  <button
+                    type="button"
+                    onClick={() => setSquadRegModalData(currentClub)}
+                    className="px-3.5 py-2 bg-amber-500 hover:bg-amber-400 text-zinc-950 rounded-2xl text-xs font-black transition shadow-md shadow-amber-500/20 cursor-pointer"
+                  >
+                    📋 官方报名入口
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => switchTeamTab("events")}
+                  className="px-3.5 py-2 bg-[#FC4C02] hover:bg-[#ff6426] text-white rounded-2xl text-xs font-bold transition shadow-md shadow-[#FC4C02]/20 cursor-pointer"
+                >
+                  🏁 赛事主日程 / 赛后约跑
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    switchTeamTab("events");
+                    openCreateEventModal("group_run");
+                  }}
+                  className="px-3.5 py-2 bg-[var(--rgm-card-2)] hover:bg-[var(--rgm-card-3)] text-[var(--rgm-text)] border border-[var(--rgm-border)] rounded-2xl text-xs font-bold transition cursor-pointer"
+                >
+                  + 发起赛前热身约跑
+                </button>
+                <button
+                  type="button"
+                  onClick={openClubReportModal}
+                  className="px-3.5 py-2 bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border border-amber-500/35 rounded-2xl text-xs font-bold transition cursor-pointer"
+                >
+                  📊 赛事战报海报
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Status Warning Banners for Paused / Locked Clubs */}
           {currentClub.status === "paused" && (
@@ -3599,74 +4533,206 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                 </div>
               )}
             </div>
-            {/* Leaderboard Table */}
+            {/* Leaderboard Table (Distance vs Points) */}
             <div className="rgm-bento-card rounded-3xl p-5">
-              <div className="flex items-center justify-between mb-4">
+              <div className="flex items-center justify-between gap-3 flex-wrap mb-4">
                 <div>
                   <h2 className="text-lg font-black text-[var(--rgm-text)] flex items-center gap-2">
-                    <Trophy className="w-5 h-5 text-amber-400" />
-                    本月英雄榜
+                    {leaderboardTab === "points" ? (
+                      <>
+                        <Coins className="w-5 h-5 text-amber-400" />
+                        跑团积分榜
+                      </>
+                    ) : (
+                      <>
+                        <Trophy className="w-5 h-5 text-amber-400" />
+                        本月英雄榜
+                      </>
+                    )}
                   </h2>
-                  <p className="text-xs text-[var(--rgm-text-2)] mt-0.5">按当月累计跑量实时竞逐排名</p>
+                  <p className="text-xs text-[var(--rgm-text-2)] mt-0.5">
+                    {leaderboardTab === "points"
+                      ? "按万跑积分实时排名（跑量爬升 + 完赛双倍 + 绑表/点评奖励）"
+                      : "按当月累计跑量实时竞逐排名"}
+                  </p>
                 </div>
-                <span className="px-3 py-1 rounded-full text-xs font-bold bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] text-[var(--rgm-text-2)]">
-                  实时更新
-                </span>
-              </div>
 
-              <div className="space-y-2 lg:max-h-[60vh] lg:overflow-y-auto lg:pr-1">
-                {leaderboard.map((runner) => (
-                  <div
-                    key={runner.user_id}
-                    className={`flex items-center justify-between gap-3 p-3 rounded-2xl border transition ${
-                      runner.rank === 1
-                        ? "bg-amber-500/10 border-amber-500/30"
-                        : runner.rank === 2
-                        ? "bg-zinc-400/10 border-zinc-400/20"
-                        : runner.rank === 3
-                        ? "bg-orange-500/10 border-orange-500/20"
-                        : "bg-[var(--rgm-card-2)] border-[var(--rgm-border)]"
+                <div className="flex items-center gap-1.5 bg-[var(--rgm-card-2)] p-1 rounded-xl border border-[var(--rgm-border)]">
+                  <button
+                    type="button"
+                    onClick={() => setLeaderboardTab("distance")}
+                    className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                      leaderboardTab === "distance"
+                        ? "bg-[#FC4C02] text-white shadow-sm"
+                        : "text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)]"
                     }`}
                   >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-7 flex-shrink-0 flex items-center justify-center font-black text-base">
-                        {runner.rank === 1 ? "🥇" : runner.rank === 2 ? "🥈" : runner.rank === 3 ? "🥉" : `#${runner.rank}`}
-                      </div>
-                      <img
-                        src={runner.avatar_url || "/defaults/default-avatar.svg"}
-                        alt={runner.display_name}
-                        className="w-9 h-9 rounded-full object-cover border border-[var(--rgm-border)] flex-shrink-0"
-                      />
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-bold text-[var(--rgm-text)]">{runner.display_name}</span>
-                          {runner.role === "owner" && (
-                            <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 font-bold">团长</span>
-                          )}
-                          {runner.role === "coach" && (
-                            <span className="text-[10px] px-1.5 py-0.2 rounded bg-purple-500/20 text-purple-300 font-bold">教练</span>
-                          )}
-                        </div>
-                        <span className="text-xs text-[var(--rgm-text-2)]">
-                          目标: {runner.target_km} km · 完成度 {runner.progress_pct}%
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="text-right">
-                      <div className="text-base font-black text-[var(--rgm-text)] whitespace-nowrap">
-                        {runner.distance_km} <span className="text-xs text-[#FC4C02]">km</span>
-                      </div>
-                      <div className="w-16 h-1.5 bg-[var(--rgm-card-3)] rounded-full overflow-hidden mt-1 ml-auto">
-                        <div
-                          className="h-full bg-gradient-to-r from-[#FC4C02] to-amber-400 rounded-full"
-                          style={{ width: `${Math.min(100, runner.progress_pct)}%` }}
-                        />
-                      </div>
-                    </div>
-                  </div>
-                ))}
+                    🏃 跑量榜
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLeaderboardTab("points")}
+                    className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                      leaderboardTab === "points"
+                        ? "bg-[#FC4C02] text-white shadow-sm"
+                        : "text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)]"
+                    }`}
+                  >
+                    ✨ 积分榜
+                  </button>
+                </div>
               </div>
+
+              {leaderboardTab === "points" ? (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-1.5">
+                      {(["month", "year", "all"] as const).map((r) => (
+                        <button
+                          key={r}
+                          type="button"
+                          onClick={() => setPointsLbRange(r)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                            pointsLbRange === r
+                              ? "bg-amber-500/20 text-amber-400 border border-amber-500/40"
+                              : "bg-[var(--rgm-card-2)] text-[var(--rgm-text-2)] border border-[var(--rgm-border)] hover:text-[var(--rgm-text)]"
+                          }`}
+                        >
+                          {r === "month" ? "本月" : r === "year" ? "本年" : "累计"}
+                        </button>
+                      ))}
+                    </div>
+                    <Link
+                      href="/dashboard/points"
+                      className="text-[11px] font-bold text-[#FC4C02] hover:underline"
+                    >
+                      积分明细与规则 &rsaquo;
+                    </Link>
+                  </div>
+
+                  {pointsLbData?.my_entry && (
+                    <div className="p-3 rounded-2xl bg-[#FC4C02]/10 border border-[#FC4C02]/30 flex items-center justify-between text-xs">
+                      <span className="font-bold text-[var(--rgm-text)]">
+                        我的本团排名：第 <strong className="text-[#FC4C02]">#{pointsLbData.my_entry.rank}</strong> 名
+                      </span>
+                      <span className="font-black text-[#FC4C02]">
+                        {pointsLbData.my_entry.points ?? 0} 分
+                      </span>
+                    </div>
+                  )}
+
+                  {loadingPointsLb ? (
+                    <div className="py-10 text-center text-xs text-[var(--rgm-text-muted)]">正在加载本团积分榜...</div>
+                  ) : !pointsLbData?.leaderboard || pointsLbData.leaderboard.length === 0 ? (
+                    <div className="py-10 text-center text-xs text-[var(--rgm-text-muted)]">
+                      该统计周期暂无积分记录
+                    </div>
+                  ) : (
+                    <div className="space-y-2 lg:max-h-[55vh] lg:overflow-y-auto lg:pr-1">
+                      {pointsLbData.leaderboard.map((entry: any) => (
+                        <div
+                          key={entry.user_id}
+                          className={`flex items-center justify-between gap-3 p-3 rounded-2xl border transition ${
+                            entry.user_id === user?.id
+                              ? "bg-[#FC4C02]/10 border-[#FC4C02]/35"
+                              : entry.rank === 1
+                              ? "bg-amber-500/10 border-amber-500/30"
+                              : entry.rank === 2
+                              ? "bg-zinc-400/10 border-zinc-400/20"
+                              : entry.rank === 3
+                              ? "bg-orange-500/10 border-orange-500/20"
+                              : "bg-[var(--rgm-card-2)] border-[var(--rgm-border)]"
+                          }`}
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="w-7 flex-shrink-0 flex items-center justify-center font-black text-base">
+                              {entry.rank === 1 ? "🥇" : entry.rank === 2 ? "🥈" : entry.rank === 3 ? "🥉" : `#${entry.rank}`}
+                            </div>
+                            <img
+                              src={entry.avatar_url || "/defaults/default-avatar.svg"}
+                              alt={entry.display_name}
+                              className="w-9 h-9 rounded-full object-cover border border-[var(--rgm-border)] flex-shrink-0"
+                            />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="text-sm font-bold text-[var(--rgm-text)] truncate">{entry.display_name}</span>
+                                {entry.role === "owner" && (
+                                  <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 font-bold">团长</span>
+                                )}
+                                {entry.role === "coach" && (
+                                  <span className="text-[10px] px-1.5 py-0.2 rounded bg-purple-500/20 text-purple-300 font-bold">教练</span>
+                                )}
+                              </div>
+                              <span className="text-[11px] text-[var(--rgm-text-2)]">
+                                累计总积分: {entry.lifetime_points ?? entry.points ?? 0} 分
+                              </span>
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <div className="text-base font-black text-[var(--rgm-text)] whitespace-nowrap">
+                              {entry.points ?? 0} <span className="text-xs text-[#FC4C02]">分</span>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-2 lg:max-h-[60vh] lg:overflow-y-auto lg:pr-1">
+                  {leaderboard.map((runner) => (
+                    <div
+                      key={runner.user_id}
+                      className={`flex items-center justify-between gap-3 p-3 rounded-2xl border transition ${
+                        runner.rank === 1
+                          ? "bg-amber-500/10 border-amber-500/30"
+                          : runner.rank === 2
+                          ? "bg-zinc-400/10 border-zinc-400/20"
+                          : runner.rank === 3
+                          ? "bg-orange-500/10 border-orange-500/20"
+                          : "bg-[var(--rgm-card-2)] border-[var(--rgm-border)]"
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-7 flex-shrink-0 flex items-center justify-center font-black text-base">
+                          {runner.rank === 1 ? "🥇" : runner.rank === 2 ? "🥈" : runner.rank === 3 ? "🥉" : `#${runner.rank}`}
+                        </div>
+                        <img
+                          src={runner.avatar_url || "/defaults/default-avatar.svg"}
+                          alt={runner.display_name}
+                          className="w-9 h-9 rounded-full object-cover border border-[var(--rgm-border)] flex-shrink-0"
+                        />
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-sm font-bold text-[var(--rgm-text)]">{runner.display_name}</span>
+                            {runner.role === "owner" && (
+                              <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 font-bold">团长</span>
+                            )}
+                            {runner.role === "coach" && (
+                              <span className="text-[10px] px-1.5 py-0.2 rounded bg-purple-500/20 text-purple-300 font-bold">教练</span>
+                            )}
+                          </div>
+                          <span className="text-xs text-[var(--rgm-text-2)]">
+                            目标: {runner.target_km} km · 完成度 {runner.progress_pct}%
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="text-right">
+                        <div className="text-base font-black text-[var(--rgm-text)] whitespace-nowrap">
+                          {runner.distance_km} <span className="text-xs text-[#FC4C02]">km</span>
+                        </div>
+                        <div className="w-16 h-1.5 bg-[var(--rgm-card-3)] rounded-full overflow-hidden mt-1 ml-auto">
+                          <div
+                            className="h-full bg-gradient-to-r from-[#FC4C02] to-amber-400 rounded-full"
+                            style={{ width: `${Math.min(100, runner.progress_pct)}%` }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
               </div>
@@ -3749,8 +4815,6 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                           avgPace={act.avg_pace_str}
                           isSegmentHiddenHint={Boolean(act.is_segment_hidden)}
                           clubId={currentClub?.id}
-                          captainCheer={act.captain_cheer}
-                          captainCheerMeta={act.captain_cheer_meta}
                         />
                       )}
 
@@ -3766,20 +4830,6 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                           </div>
                           <p className="text-xs text-[var(--rgm-text)] leading-relaxed font-sans">
                             {act.ai_journal || "正在基于 Canova 耐力生理模型生成点评..."}
-                          </p>
-                        </div>
-                      )}
-
-                      {/* Public Club Captain Cheer Bubble */}
-                      {act.captain_cheer && (
-                        <div className="bg-[var(--rgm-card)] border border-[var(--rgm-border)] rounded-2xl p-4">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-bold text-[#FC4C02] text-[11px]">
-                              📣 {act.captain_cheer_meta?.captain_title || "团长加油"}
-                            </span>
-                          </div>
-                          <p className="text-[var(--rgm-text)] mt-1 text-xs leading-relaxed">
-                            {act.captain_cheer}
                           </p>
                         </div>
                       )}
@@ -4632,11 +5682,24 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                           </div>
                         </td>
                         <td className="py-3.5 px-4">
-                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                            m.role === "owner" ? "bg-amber-500/20 text-amber-300" : m.role === "coach" ? "bg-purple-500/20 text-purple-300" : "bg-[var(--rgm-card-3)] text-[var(--rgm-text-2)]"
-                          }`}>
-                            {m.role === "owner" ? "👑 团长" : m.role === "coach" ? "🧢 教练" : "普通跑者"}
-                          </span>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                              m.role === "owner" ? "bg-amber-500/20 text-amber-300" : m.role === "coach" ? "bg-purple-500/20 text-purple-300" : "bg-[var(--rgm-card-3)] text-[var(--rgm-text-2)]"
+                            }`}>
+                              {m.role === "owner" ? "👑 团长" : m.role === "coach" ? "🧢 教练" : "普通跑者"}
+                            </span>
+                            {currentClub?.club_type !== "race_squad" && (
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                  m.is_primary_member
+                                    ? "bg-amber-400/15 text-amber-300 border border-amber-400/30"
+                                    : "bg-white/5 text-zinc-400 border border-white/10"
+                                }`}
+                              >
+                                {m.is_primary_member ? "⭐ 主团" : "副团"}
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="py-3.5 px-4">
                           <div className="flex items-center gap-2">
@@ -4984,12 +6047,23 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                   >
                     派发记录与回退
                   </button>
-                  <div className="relative group">
+                  <div className="relative group flex items-center gap-1.5">
+                    <select
+                      value={batchPlanWeeks}
+                      onChange={(e) => setBatchPlanWeeks(Number(e.target.value) || 4)}
+                      className="px-2.5 py-2 rounded-xl text-[11px] font-bold bg-[var(--rgm-card-2)] text-[var(--rgm-text)] border border-[var(--rgm-border)] focus:outline-none cursor-pointer"
+                      title="2位以上成员批量生成按2倍整批计费一次（1位按1倍计费）"
+                    >
+                      <option value={4}>4周 · 200分(单人100)</option>
+                      <option value={6}>6周 · 300分(单人150)</option>
+                      <option value={8}>8周 · 400分(单人200)</option>
+                      <option value={12}>12周 · 500分(单人250)</option>
+                    </select>
                     <button
                       onClick={() => handleBatchGenerateClubDrafts(true)}
                       disabled={batchGeneratingDrafts}
                       className="px-3.5 py-2 rounded-xl text-xs font-medium bg-[var(--rgm-card-2)] hover:bg-[var(--rgm-card-3)] text-[var(--rgm-text)] border border-[var(--rgm-border)] transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                      title="根据每位未排课队员的目标赛事、周跑量与体能状态，自动生成个性化草案"
+                      title="根据每位未排课队员的目标赛事、周跑量与体能状态，自动生成个性化草案（整批2×一次扣分）"
                     >
                       {batchGeneratingDrafts ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
                       {batchGeneratingDrafts ? "生成中..." : "智能草案 (未排课)"}
@@ -5344,7 +6418,7 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                                 </>
                               )}
                               <span>·</span>
-                              <span>周目标: <strong className="text-white font-mono">{student.weekly_target || Math.round((student.target_km || 200) / 4)} km</strong></span>
+                              <span>周目标: <strong className="text-white font-mono">{student.weekly_target ?? 0} km</strong></span>
                               <span>·</span>
                               <span>静息心率: <strong className="text-zinc-300 font-mono">{student.resting_heart_rate ? `${student.resting_heart_rate} bpm` : "—"}</strong></span>
                               <span>·</span>
@@ -7094,7 +8168,7 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                 </div>
 
                 <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-12 gap-2 text-center">
-                  {(selectedStudentForReport.monthly_targets || Array(12).fill(200)).map((t: number, idx: number) => {
+                  {(selectedStudentForReport.monthly_targets || Array(12).fill(0)).map((t: number, idx: number) => {
                     const isCurrent = idx === new Date().getMonth();
                     return (
                       <div
@@ -7240,7 +8314,7 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
                 <h2 className="text-lg font-black text-[var(--rgm-text)] flex items-center gap-2">
-                  <Award className="w-5 h-5 text-blue-500" />
+                  <Award className="w-5 h-5 text-[#FC4C02]" />
                   跑团约跑与月度挑战赛
                 </h2>
                 <p className="text-xs text-[var(--rgm-text-muted)] mt-0.5">支持发起本团线下约跑合练与月度里程挑战赛，全团一键报名与自动统计跑量</p>
@@ -7250,18 +8324,20 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                 {activeManagedOrg && (
                   <button
                     onClick={() => openOrgEventsModalFor(activeManagedOrg)}
-                    className="flex items-center gap-1.5 px-4 py-2 bg-purple-500/20 hover:bg-purple-500/30 text-purple-200 border border-purple-500/40 rounded-2xl text-xs font-bold transition cursor-pointer"
+                    className="flex items-center gap-1.5 px-3.5 py-2 bg-[var(--rgm-card-2)] hover:bg-[var(--rgm-card-3)] text-[var(--rgm-text)] border border-[var(--rgm-border)] hover:border-[#FC4C02]/45 rounded-xl text-xs font-bold transition cursor-pointer"
                   >
                     🚩 发起大群跨跑团联合活动
                   </button>
                 )}
-                {(currentRole === "owner" || currentRole === "coach") && (
+                {(currentRole === "owner" || currentRole === "coach" || currentClub?.club_type === "race_squad") && (
                   <button
                     onClick={() => openCreateEventModal("group_run")}
-                    className="flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-2xl text-xs font-bold transition shadow-lg shadow-blue-600/20 self-start sm:self-auto cursor-pointer"
+                    className="flex items-center gap-1.5 px-4 py-2 bg-[#FC4C02] hover:bg-[#ea580c] text-white rounded-xl text-xs font-bold transition shadow-sm shadow-[#FC4C02]/25 self-start sm:self-auto cursor-pointer"
                   >
                     <Plus className="w-4 h-4" />
-                    发起线下约跑 / 挑战赛
+                    {currentClub?.club_type === "race_squad" && currentRole !== "owner" && currentRole !== "coach"
+                      ? "发起赛前热身约跑"
+                      : "发起线下约跑 / 挑战赛"}
                   </button>
                 )}
               </div>
@@ -7272,19 +8348,38 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                 <div
                   key={evt.id}
                   className={`rgm-bento-card rounded-3xl p-6 sm:p-7 flex flex-col justify-between ${
-                    evt.is_org_event ? "border-amber-500/40" : ""
+                    evt.is_race_primary
+                      ? "border-[#FC4C02]/50"
+                      : evt.is_org_event
+                      ? "border-[var(--rgm-amber-border)]"
+                      : ""
                   }`}
                 >
                   <div>
                     <div className="flex items-center justify-between mb-3 gap-2 flex-wrap">
                       <div className="flex items-center gap-1.5 flex-wrap">
+                        {evt.is_race_primary && (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-black bg-[var(--rgm-brand-tint)] text-[var(--rgm-brand-text)] border border-[var(--rgm-brand-border)]">
+                            🏁 赛事官方主会场
+                          </span>
+                        )}
+                        {evt.open_scope === "open_public" && (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-[var(--rgm-green-tint)] text-[var(--rgm-green-text)] border border-[var(--rgm-green-border)]">
+                            🌐 不限跑团 · 开放约跑
+                          </span>
+                        )}
+                        {evt.open_scope === "open_public" && evt.publish_to_plaza && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--rgm-card-2)] text-[var(--rgm-text-2)] border border-[var(--rgm-border)]">
+                            广场公开
+                          </span>
+                        )}
                         {evt.is_org_event && (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-black bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-black bg-[var(--rgm-amber-tint)] text-[var(--rgm-amber-text)] border border-[var(--rgm-amber-border)]">
                             🏛️ 大群跨跑团联合
                           </span>
                         )}
-                        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-blue-500/20 text-blue-400">
-                          <Award className="w-3.5 h-3.5" />
+                        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-[var(--rgm-card-2)] text-[var(--rgm-text-2)] border border-[var(--rgm-border)]">
+                          <Award className="w-3.5 h-3.5 text-[#FC4C02]" />
                           {evt.event_type === "group_run"
                             ? evt.is_org_event
                               ? "📍 线下联合约跑 / 合练"
@@ -7293,8 +8388,11 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                         </div>
                       </div>
 
-                      {/* Edit / Delete actions for Owner/Coach */}
-                      {(currentRole === "owner" || currentRole === "coach") && (
+                      {/* Edit / Delete actions (protect is_race_primary for super admin) */}
+                      {(!evt.is_race_primary || user?.is_admin) &&
+                        (currentRole === "owner" ||
+                          currentRole === "coach" ||
+                          (Boolean(user?.id) && (evt.creator_id === user.id || evt.created_by === user.id))) && (
                         <div className="flex items-center gap-1.5">
                           <button
                             onClick={() => handleOpenEditEvent(evt)}
@@ -7314,13 +8412,49 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
 
                     <h3 className="text-xl font-black text-[var(--rgm-text)] mb-2">{evt.title}</h3>
                     {evt.event_type === "group_run" && (evt.meet_time || evt.location) && (
-                      <div className="flex flex-wrap gap-3 text-xs text-amber-500 mb-2 font-medium">
-                        {evt.meet_time && <span>⏰ 集合时间：{evt.meet_time}</span>}
-                        {evt.location && <span>📍 集合地点：{evt.location}</span>}
-                        {evt.pace_requirement && <span>⚡ 配速分组：{evt.pace_requirement}</span>}
+                      <div className="flex flex-wrap gap-3 text-xs text-[var(--rgm-text-2)] mb-2 font-medium">
+                        {evt.meet_time && (
+                          <span>
+                            ⏰ 集合时间：<span className="text-[var(--rgm-text)] font-semibold">{evt.meet_time}</span>
+                            {evt.is_personalized_schedule && (
+                              <span className="ml-1 text-[10px] text-[var(--rgm-brand-text)]">(已按所选项目同步)</span>
+                            )}
+                          </span>
+                        )}
+                        {evt.location && (
+                          <span>
+                            📍 集合地点：<span className="text-[var(--rgm-text)] font-semibold">{evt.location}</span>
+                          </span>
+                        )}
+                        {evt.pace_requirement && (
+                          <span>
+                            ⚡{" "}
+                            {["trail", "relay"].includes(
+                              String(evt.race_category || currentClub?.race_category || "").toLowerCase()
+                            ) ||
+                            (/组/.test(String(evt.pace_requirement)) && !/配速/.test(String(evt.pace_requirement)))
+                              ? "赛事组别"
+                              : "配速分组"}
+                            ：<span className="text-[var(--rgm-text)] font-semibold">{evt.pace_requirement}</span>
+                          </span>
+                        )}
                       </div>
                     )}
-                    <p className="text-xs text-[var(--rgm-text-2)] leading-relaxed mb-4">{evt.rules}</p>
+                    <p className="text-xs text-[var(--rgm-text-2)] leading-relaxed mb-3 whitespace-pre-line">{evt.rules}</p>
+                    {(evt.is_race_primary || currentClub?.club_type === "race_squad") && (
+                      <div className="mb-3 px-3 py-2 rounded-xl bg-[var(--rgm-amber-tint)] border border-[var(--rgm-amber-border)] flex items-center justify-between gap-2 text-[11px] text-[var(--rgm-amber-text)]">
+                        <span className="font-semibold">
+                          ⚠️ 加入赛事约跑 ≠ 官方报名，请前往官方渠道完成正式报名
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setSquadRegModalData(currentClub)}
+                          className="shrink-0 px-2 py-0.5 rounded-lg bg-[var(--rgm-card)] hover:border-[#FC4C02]/45 border border-[var(--rgm-border)] text-[var(--rgm-text)] font-bold cursor-pointer transition"
+                        >
+                          官方报名入口 ›
+                        </button>
+                      </div>
+                    )}
                   </div>
 
                   <div className="pt-4 border-t border-[var(--rgm-border)] flex items-center justify-between gap-2 flex-wrap">
@@ -7328,7 +8462,7 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                       目标里程: <strong className="text-[var(--rgm-text)] text-sm">{evt.target_km} km</strong>
                       {(evt.participant_count ?? evt.participants_count) != null && (
                         <span className="ml-3 text-[var(--rgm-text-muted)]">
-                          已报名: <strong className="text-amber-500">{evt.participant_count ?? evt.participants_count} 人</strong>
+                          已报名: <strong className="text-[#FC4C02]">{evt.participant_count ?? evt.participants_count} 人</strong>
                         </span>
                       )}
                     </span>
@@ -7693,13 +8827,13 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
               </div>
               )}
 
-              {/* 身份证号码 / 证件号 */}
+              {/* 身份证号码 */}
               {isJoinFieldVisible("id_card") && (
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label className="text-zinc-400 font-semibold flex items-center gap-1.5">
                     <span>
-                      身份证号码 / 证件号{" "}
+                      身份证号码{" "}
                       {isJoinFieldRequired("id_card") ? (
                         <span className="text-rose-400">*</span>
                       ) : (
@@ -7726,6 +8860,44 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                     className="absolute right-2.5 text-zinc-400 hover:text-white transition p-1"
                   >
                     {showOrgIdCard ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+              )}
+
+              {/* 护照号码 */}
+              {isJoinFieldVisible("passport_number") && (
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-zinc-400 font-semibold flex items-center gap-1.5">
+                    <span>
+                      护照号码{" "}
+                      {isJoinFieldRequired("passport_number") ? (
+                        <span className="text-rose-400">*</span>
+                      ) : (
+                        <span className="text-zinc-500 font-normal">(选填)</span>
+                      )}
+                    </span>
+                    <span className="text-[10px] text-emerald-400/80 bg-emerald-500/10 px-1.5 py-0.2 rounded border border-emerald-500/20">加密存储</span>
+                  </label>
+                  <span className="text-[11px] text-zinc-500">{showOrgPassport ? "明文" : "掩码"}</span>
+                </div>
+                <div className="relative flex items-center">
+                  <input
+                    type={showOrgPassport ? "text" : "password"}
+                    required={isJoinFieldRequired("passport_number")}
+                    maxLength={20}
+                    value={orgPassport}
+                    onChange={(e) => setOrgPassport(e.target.value)}
+                    placeholder="海外赛事或外籍跑友填报（如 E12345678）"
+                    className="w-full bg-[#1c1c20] border border-white/10 rounded-xl px-3.5 py-2.5 pr-10 text-white focus:outline-none focus:border-amber-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowOrgPassport(!showOrgPassport)}
+                    className="absolute right-2.5 text-zinc-400 hover:text-white transition p-1"
+                  >
+                    {showOrgPassport ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
               </div>
@@ -8043,6 +9215,52 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                     📋 复制
                   </button>
                 </div>
+              </div>
+
+              <div className="pt-2 border-t border-white/10 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-zinc-300 font-bold">🏅 大群官方跑团设定</label>
+                  <span className="text-[10px] text-zinc-400">仅官方跑团参与大群 PK；群员须设官方团为主跑团</span>
+                </div>
+                {orgSettingsSubClubs.length === 0 ? (
+                  <div className="p-3 rounded-xl bg-white/5 text-zinc-500 text-center">
+                    当前大群暂无下属分跑团
+                  </div>
+                ) : (
+                  <div className="space-y-2 max-h-44 overflow-y-auto pr-1">
+                    {orgSettingsSubClubs.map((sc: any) => (
+                      <div
+                        key={sc.id}
+                        className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#1c1c20] border border-white/10"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-bold text-white truncate">
+                            {sc.is_org_official ? "🏅 " : ""}{sc.name}
+                          </div>
+                          <div className="text-[10px] text-zinc-400">
+                            {sc.city || "上海"} · {sc.member_count || 0} 人
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={togglingOfficialClubId === sc.id}
+                          onClick={() => handleToggleOrgOfficialClub(activeManagedOrg.id, sc.id, !sc.is_org_official)}
+                          className={`px-3 py-1.5 rounded-xl text-[11px] font-bold transition cursor-pointer shrink-0 disabled:opacity-50 ${
+                            sc.is_org_official
+                              ? "bg-[#FC4C02]/20 text-[#FF7843] border border-[#FC4C02]/45 hover:bg-[#FC4C02]/30"
+                              : "bg-white/5 text-zinc-300 border border-white/15 hover:bg-white/10"
+                          }`}
+                        >
+                          {togglingOfficialClubId === sc.id
+                            ? "处理中..."
+                            : sc.is_org_official
+                            ? "🏅 已设为官方 (取消)"
+                            : "+ 设为官方跑团"}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div className="flex gap-3 pt-2">
@@ -8506,6 +9724,9 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                     {tm.label}
                   </button>
                 ))}
+                <span className="text-[11px] text-amber-300/90 ml-1">
+                  💡 除包含外，另同步剔除配速慢于 9&apos;00&quot;/km 记录；PK榜仅含各分团主跑团成员
+                </span>
               </div>
             </div>
 
@@ -8632,9 +9853,39 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                 {/* TAB 1: 下属分跑团横向 PK 榜 */}
                 {orgReportTab === "clubs_pk" && (
                   <div className="space-y-3">
+                    {Array.isArray(orgReportData.all_sub_clubs) && orgReportData.all_sub_clubs.length > 0 && (
+                      <div className="bg-[#18181c] border border-white/10 rounded-2xl p-3.5 space-y-2">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <span className="text-xs font-bold text-amber-300">
+                            🏅 官方跑团 PK 名单与主跑团限定（{orgReportData.official_sub_clubs_count ?? (orgReportData.sub_club_rankings?.length || 0)}/{orgReportData.all_sub_clubs.length} 个官方团）
+                          </span>
+                          <span className="text-[11px] text-zinc-400">
+                            仅官方跑团参与 PK，且大群跑友必须设定官方跑团为主跑团
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          {orgReportData.all_sub_clubs.map((sc: any) => (
+                            <button
+                              key={sc.club_id}
+                              type="button"
+                              disabled={togglingOfficialClubId === sc.club_id}
+                              onClick={() => handleToggleOrgOfficialClub(activeManagedOrg.id, sc.club_id, !sc.is_org_official)}
+                              className={`px-3 py-1 rounded-xl text-xs font-bold transition cursor-pointer border disabled:opacity-50 ${
+                                sc.is_org_official
+                                  ? "bg-[#FC4C02]/20 text-[#FF7843] border-[#FC4C02]/45 hover:bg-[#FC4C02]/30"
+                                  : "bg-white/5 text-zinc-400 border-white/10 hover:text-white hover:bg-white/10"
+                              }`}
+                            >
+                              {sc.is_org_official ? `🏅 ${sc.club_name} (官方 · 点击取消)` : `+ ${sc.club_name} (设为官方)`}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
                     {(!orgReportData.sub_club_rankings || orgReportData.sub_club_rankings.length === 0) ? (
                       <div className="text-center py-12 text-zinc-500 text-xs">
-                        当前大群暂未挂载下属分跑团，可在大群工作台创建或划入下属分跑团。
+                        当前大群暂未设定「官方跑团」参与 PK，请在上方将下属分跑团设为官方跑团。
                       </div>
                     ) : (
                       [...(orgReportData.sub_club_rankings || [])]
@@ -8666,7 +9917,7 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                                 </span>
                                 <h4 className="text-base font-black text-white">{sc.club_name}</h4>
                                 <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-white/5 text-zinc-300 border border-white/10">
-                                  在册 {sc.member_count} 人 · 出勤 {sc.active_count} 人 ({sc.attendance_rate}%)
+                                  主团 {sc.primary_member_count ?? sc.member_count}/{sc.total_club_member_count ?? sc.member_count} 人 · 出勤 {sc.active_count} 人 ({sc.attendance_rate}%)
                                 </span>
                                 <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
                                   达标 {sc.achieved_count} 人 ({sc.achievement_rate}%)
@@ -8742,7 +9993,7 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                         >
                           全部大群成员 ({orgReportData.member_rankings?.length || 0})
                         </button>
-                        {(orgReportData.sub_club_rankings || []).map((sc: any) => (
+                        {(orgReportData.all_sub_clubs || orgReportData.sub_club_rankings || []).map((sc: any) => (
                           <button
                             key={sc.club_id}
                             type="button"
@@ -8753,7 +10004,7 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                                 : "bg-white/5 text-zinc-300 hover:bg-white/10"
                             }`}
                           >
-                            {sc.club_name} ({sc.member_count})
+                            {sc.is_org_official ? "🏅 " : ""}{sc.club_name} ({sc.total_club_member_count ?? sc.member_count ?? 0})
                           </button>
                         ))}
                         <button
@@ -8898,7 +10149,7 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
 
                             <div className="flex items-center gap-2 shrink-0">
                               <select
-                                value={assigningMemberClubMap[um.user_id] || orgReportData.sub_club_rankings?.[0]?.club_id || ""}
+                                value={assigningMemberClubMap[um.user_id] || (orgReportData.all_sub_clubs || orgReportData.sub_club_rankings)?.[0]?.club_id || ""}
                                 onChange={(e) =>
                                   setAssigningMemberClubMap((prev) => ({
                                     ...prev,
@@ -8907,9 +10158,9 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                                 }
                                 className="bg-black/50 border border-white/15 rounded-xl px-2.5 py-1.5 text-xs text-white"
                               >
-                                {(orgReportData.sub_club_rankings || []).map((sc: any) => (
+                                {(orgReportData.all_sub_clubs || orgReportData.sub_club_rankings || []).map((sc: any) => (
                                   <option key={sc.club_id} value={sc.club_id}>
-                                    {sc.club_name}
+                                    {sc.is_org_official ? "🏅 " : ""}{sc.club_name}
                                   </option>
                                 ))}
                               </select>
@@ -8917,12 +10168,12 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                                 type="button"
                                 disabled={
                                   assigningMemberLoadingUid === um.user_id ||
-                                  !(assigningMemberClubMap[um.user_id] || orgReportData.sub_club_rankings?.[0]?.club_id)
+                                  !(assigningMemberClubMap[um.user_id] || (orgReportData.all_sub_clubs || orgReportData.sub_club_rankings)?.[0]?.club_id)
                                 }
                                 onClick={() =>
                                   handleAssignOrgMemberToClub(
                                     um.user_id,
-                                    assigningMemberClubMap[um.user_id] || orgReportData.sub_club_rankings?.[0]?.club_id
+                                    assigningMemberClubMap[um.user_id] || (orgReportData.all_sub_clubs || orgReportData.sub_club_rankings)?.[0]?.club_id
                                   )
                                 }
                                 className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-black transition cursor-pointer disabled:opacity-40"
@@ -9187,7 +10438,14 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                             <h4 className="text-sm sm:text-base font-black text-white">{ev.title}</h4>
                           </div>
                           <div className="text-[11px] text-zinc-400 mt-1 flex flex-wrap gap-3">
-                            {ev.meet_time && <span>⏰ {ev.meet_time}</span>}
+                            {ev.meet_time && (
+                              <span>
+                                ⏰ {ev.meet_time}
+                                {ev.is_personalized_schedule && (
+                                  <span className="ml-1 text-[10px] text-amber-300/80">(已按所选项目同步)</span>
+                                )}
+                              </span>
+                            )}
                             {ev.location && <span>📍 {ev.location}</span>}
                             <span>🎯 目标 {ev.target_km} km</span>
                             {ev.pace_requirement && <span>⚡ {ev.pace_requirement}</span>}
@@ -9266,7 +10524,7 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
               <div className="md:col-span-6 bg-gradient-to-b from-[#18181c] via-[#121215] to-[#18181c] border border-white/15 rounded-2xl p-5 flex flex-col justify-between space-y-4 shadow-xl relative overflow-hidden">
                 <div className="space-y-3">
                   <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FC4C02]/15 border border-[#FC4C02]/40 text-[#ff7a45] text-[11px] font-bold">
-                    💌 万跑跑团助手 · 官方入团邀请卡
+                    💌 万跑团 · 官方入团邀请卡
                   </div>
                   <div>
                     <p className="text-sm font-black text-white">
@@ -9417,7 +10675,7 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                       📱 微信扫码或长按识别入团
                     </div>
                     <div className="text-xs font-bold text-white">
-                      打开「万跑跑团助手」小程序
+                      打开「万跑团」小程序
                     </div>
                     <div className="text-[10px] text-zinc-400">
                       直达受邀跑团主页 · 一键加入
@@ -9702,7 +10960,7 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                         📱 微信内推荐：长按或扫码直接进跑团
                       </div>
                       <div className="text-[11px] text-zinc-300">
-                        打开「万跑跑团助手」小程序自动入团并进入跑团主页
+                        打开「万跑团」小程序自动入团并进入跑团主页
                       </div>
                     </div>
                     <div className="w-16 h-16 rounded-xl bg-white p-1.5 shrink-0">
@@ -9757,8 +11015,34 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
           <div className="bg-[#151518] border border-white/10 rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4">
             <h3 className="text-lg font-black text-white">✨ 创建专属跑团</h3>
             <p className="text-xs text-zinc-400 leading-relaxed">
-              创建后您将自动成为跑团团长兼认证教练，可邀请跑友入团、发起线下约跑并批量派发训练课表（需累计邀请满 3 位绑定手表的跑友解锁）。
+              创建后您将自动成为跑团团长兼认证教练，可邀请跑友入团、发起线下约跑并批量派发训练课表。开团需满足门槛且每次不可免除消费 <span className="text-amber-400 font-bold">{creationEligibility?.required_points ?? 500} 可用积分</span>。
             </p>
+            {creationEligibility && (
+              <div className="p-3 rounded-2xl bg-white/[0.04] border border-white/10 space-y-1.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-zinc-400">1. 开团门槛校验</span>
+                  {creationEligibility.admin_bypass_referral ? (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                      🎁 管理员特批免邀3人
+                    </span>
+                  ) : creationEligibility.referral_unlocked ? (
+                    <span className="text-emerald-400 font-bold">
+                      ✅ 已邀 {creationEligibility.invited_count}/{creationEligibility.required_count} 位绑表跑友
+                    </span>
+                  ) : (
+                    <span className="text-amber-300 font-bold">
+                      ⏳ 已邀 {creationEligibility.invited_count}/{creationEligibility.required_count} 位（还需 {creationEligibility.remaining_count} 位）
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-zinc-400">2. 积分余额校验</span>
+                  <span className={creationEligibility.points_sufficient || user?.is_admin ? "text-emerald-400 font-bold" : "text-rose-400 font-bold"}>
+                    可用 {creationEligibility.available_points ?? 0} 分 / 需扣 {creationEligibility.required_points ?? 500} 分
+                  </span>
+                </div>
+              </div>
+            )}
             <form onSubmit={handleCreateSelfClub} className="space-y-3.5">
               <div>
                 <label className="text-xs text-zinc-400 block mb-1">跑团名称</label>
@@ -9864,162 +11148,466 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
       {/* All Clubs Modal (Browse and Select/Join) */}
       {showAllClubsModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
-          <div className="bg-[#151518] border border-white/10 rounded-3xl max-w-2xl w-full p-6 shadow-2xl space-y-4 max-h-[85vh] flex flex-col">
-            <div className="flex items-center justify-between pb-3 border-b border-white/10">
+          <div className="bg-[var(--rgm-card)] border border-[var(--rgm-border)] rounded-3xl max-w-2xl w-full p-6 shadow-2xl space-y-4 max-h-[85vh] flex flex-col">
+            <div className="flex items-center justify-between pb-3 border-b border-[var(--rgm-border)]">
               <div>
-                <h3 className="text-lg font-black text-white flex items-center gap-2">
-                  🏆 平台所有跑团 ({allClubs.length})
+                <h3 className="text-lg font-black text-[var(--rgm-text)] flex items-center gap-2">
+                  🏆 发现赛事团与全部跑团 ({raceSquads.length + allClubs.filter((c: any) => c.club_type !== "race_squad").length})
                 </h3>
-                <p className="text-xs text-zinc-400 mt-0.5">浏览平台已创建跑团，点击即可切换查看或加入新跑团</p>
+                <p className="text-xs text-[var(--rgm-text-2)] mt-0.5">赛事参加者团不限所在地直入；常规跑团支持按城市筛选切换或兼团</p>
               </div>
               <button
                 onClick={() => setShowAllClubsModal(false)}
-                className="w-8 h-8 rounded-full bg-white/5 hover:bg-white/10 flex items-center justify-center text-zinc-400 hover:text-white transition"
+                className="w-8 h-8 rounded-full bg-[var(--rgm-card-2)] hover:bg-[var(--rgm-card-3)] flex items-center justify-center text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)] transition cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="overflow-y-auto space-y-3.5 pr-1 flex-1">
-              {allClubs.map((club) => {
-                const isCurrent = currentClub?.id === club.id;
-                const isMember = clubs.some((c) => c.id === club.id) || club.is_member;
-
-                return (
-                  <div
-                    key={club.id}
-                    className={`border rounded-2xl p-4 flex items-center justify-between gap-4 transition ${
-                      isCurrent
-                        ? "bg-[#FC4C02]/10 border-[#FC4C02]/40"
-                        : "bg-[#1c1c20] border-white/5 hover:border-white/20"
+            {/* Search & City Filter */}
+            <div className="space-y-2.5">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-[var(--rgm-text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={clubDiscoverSearch}
+                  onChange={(e) => setClubDiscoverSearch(e.target.value)}
+                  placeholder="搜索赛事名、城市或跑团名..."
+                  className="w-full bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] rounded-2xl pl-9 pr-3.5 py-2 text-xs text-[var(--rgm-text)] focus:outline-none focus:border-[#FC4C02]"
+                />
+              </div>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {clubDiscoverCities.map((city) => (
+                  <button
+                    key={city}
+                    type="button"
+                    onClick={() => setClubDiscoverCity(city)}
+                    className={`px-2.5 py-1 rounded-xl text-[11px] font-bold transition cursor-pointer ${
+                      clubDiscoverCity === city
+                        ? "bg-[#FC4C02] text-white"
+                        : "bg-[var(--rgm-card-2)] text-[var(--rgm-text-2)] border border-[var(--rgm-border)] hover:text-[var(--rgm-text)]"
                     }`}
                   >
-                    <div className="flex items-center gap-3.5 min-w-0">
-                      <img
-                        src={club.logo_url || "/logo.png"}
-                        alt={club.name}
-                        className="w-12 h-12 rounded-xl object-cover border border-white/10 shrink-0"
-                      />
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <h4 className="text-sm font-bold text-white truncate">{club.name}</h4>
-                          {club.org_name && (
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                              🏛️ {club.org_name}
+                    {city === "全部" ? "全部城市" : city}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="overflow-y-auto space-y-4 pr-1 flex-1">
+              {/* Pinned Race Squads (NEVER filtered by city) */}
+              {filteredDiscoverSquads.length > 0 && (
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-xs font-black text-[#FC4C02] flex items-center gap-1.5">
+                      <Flag className="w-3.5 h-3.5" />
+                      热门赛事参加者团（不限所在地 · 独立无大群 · 赛后1周关闭）
+                    </span>
+                    <Link
+                      href="/dashboard/races"
+                      onClick={() => setShowAllClubsModal(false)}
+                      className="text-[11px] font-bold text-[#FC4C02] hover:underline"
+                    >
+                      全球赛事日历 &rsaquo;
+                    </Link>
+                  </div>
+
+                  {filteredDiscoverSquads.map((sq: any) => {
+                    const isCurrent = currentClub?.id === sq.id;
+                    const isMember = clubs.some((c: any) => c.id === sq.id) || Boolean(sq.is_member);
+                    return (
+                      <div
+                        key={sq.id}
+                        className={`border rounded-2xl p-3.5 flex items-center justify-between gap-3 transition ${
+                          isCurrent
+                            ? "bg-[#FC4C02]/12 border-[#FC4C02]/50"
+                            : "bg-gradient-to-r from-[#FC4C02]/10 to-amber-500/5 border-[#FC4C02]/30 hover:border-[#FC4C02]/55"
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <h4 className="text-sm font-black text-[var(--rgm-text)] truncate">
+                              🏁 {sq.race_name || sq.name}
+                            </h4>
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                              不限城市
                             </span>
-                          )}
-                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                            club.join_mode === "invite"
-                              ? "bg-amber-500/20 text-amber-300 border border-amber-500/30"
-                              : "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
-                          }`}>
-                            {club.join_mode === "invite" ? "🔒 需邀请码" : "🟢 自由入团"}
-                          </span>
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white/10 text-zinc-300">
-                            {club.city || "上海"}
-                          </span>
-                          {isCurrent && (
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#FC4C02] text-white">
-                              当前查看
-                            </span>
-                          )}
+                            {isCurrent && (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#FC4C02] text-white">
+                                当前查看
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2.5 text-[11px] text-[var(--rgm-text-2)] mt-1 flex-wrap">
+                            <span>🗓️ {sq.race_date || "待定"}</span>
+                            <span>📍 {sq.race_location || sq.city || "赛事地"}</span>
+                            <span className="text-[#FC4C02] font-bold">{sq.member_count || 0} 人已加入</span>
+                          </div>
                         </div>
-                        <p className="text-xs text-zinc-400 truncate mt-0.5 max-w-md">
-                          {club.description || "精英跑者联盟，追求 PB 突破与健康长久奔跑。"}
-                        </p>
-                        <div className="flex items-center gap-3 text-[11px] text-zinc-500 mt-1">
-                          <span>团长: {club.owner_name || "平台指定"}</span>
-                          <span>·</span>
-                          <span className="text-zinc-400">{club.member_count || 1} 位跑者</span>
+                        <div className="shrink-0">
+                          {isCurrent ? (
+                            <span className="text-xs text-[#FC4C02] font-bold px-3 py-1.5 bg-[#FC4C02]/10 rounded-xl">
+                              正在查看
+                            </span>
+                          ) : isMember ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const target = clubs.find((c: any) => c.id === sq.id) || sq;
+                                handleSwitchClub(target);
+                                setShowAllClubsModal(false);
+                              }}
+                              className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition cursor-pointer"
+                            >
+                              切换查看
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => openRaceSquadJoinModal(sq)}
+                              className="px-3.5 py-2 bg-[#FC4C02] hover:bg-[#ff6426] text-white rounded-xl text-xs font-bold transition shadow-md shadow-[#FC4C02]/20 cursor-pointer"
+                            >
+                              一键加入
+                            </button>
+                          )}
                         </div>
                       </div>
-                    </div>
+                    );
+                  })}
+                </div>
+              )}
 
-                    <div className="shrink-0 flex items-center gap-2 flex-wrap">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowAllClubsModal(false);
-                          router.push(`/dashboard/plaza?club_id=${encodeURIComponent(club.id)}`);
-                        }}
-                        className="px-3 py-2 bg-white/5 hover:bg-white/10 text-zinc-300 rounded-xl text-xs font-bold transition cursor-pointer"
+              {/* Regular / Org Clubs */}
+              <div className="space-y-2.5">
+                <div className="text-xs font-black text-[var(--rgm-text-2)]">
+                  🏆 常规与大群跑团 ({filteredDiscoverRegularClubs.length})
+                </div>
+                {filteredDiscoverRegularClubs.length === 0 ? (
+                  <div className="p-6 text-center text-xs text-[var(--rgm-text-muted)] bg-[var(--rgm-card-2)] rounded-2xl border border-[var(--rgm-border)]">
+                    当前筛选条件下暂无常规跑团
+                  </div>
+                ) : (
+                  filteredDiscoverRegularClubs.map((club) => {
+                    const isCurrent = currentClub?.id === club.id;
+                    const isMember = clubs.some((c) => c.id === club.id) || club.is_member;
+
+                    return (
+                      <div
+                        key={club.id}
+                        className={`border rounded-2xl p-4 flex items-center justify-between gap-4 transition ${
+                          isCurrent
+                            ? "bg-[#FC4C02]/10 border-[#FC4C02]/40"
+                            : "bg-[var(--rgm-card-2)] border-[var(--rgm-border)] hover:border-[#FC4C02]/30"
+                        }`}
                       >
-                        宣传页 ›
-                      </button>
-                      {isCurrent ? (
-                        <span className="text-xs text-[#FC4C02] font-bold px-3 py-1.5 bg-[#FC4C02]/10 rounded-xl">
-                          正在查看
-                        </span>
-                      ) : isMember ? (
-                        <button
-                          onClick={() => {
-                            const target = clubs.find((c) => c.id === club.id) || club;
-                            handleSwitchClub(target);
-                            setShowAllClubsModal(false);
-                          }}
-                          className="px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-bold transition"
-                        >
-                          切换查看
-                        </button>
-                      ) : inlineInviteClubId === club.id ? (
-                        <div className="flex items-center gap-1.5">
-                          <input
-                            type="text"
-                            value={inlineInviteCode}
-                            onChange={(e) => setInlineInviteCode(e.target.value)}
-                            placeholder="6位邀请码"
-                            className="w-24 px-2.5 py-1.5 rounded-lg bg-[#121215] border border-amber-500/40 text-xs text-white uppercase"
+                        <div className="flex items-center gap-3.5 min-w-0">
+                          <img
+                            src={club.logo_url || "/logo.png"}
+                            alt={club.name}
+                            className={`w-12 h-12 rounded-xl border border-[var(--rgm-border)] shrink-0 ${
+                              club.club_type === "race_squad"
+                                ? "object-contain bg-[#0e1528]/10 p-0.5"
+                                : "object-cover"
+                            }`}
                           />
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <h4 className="text-sm font-bold text-[var(--rgm-text)] truncate">{club.name}</h4>
+                              {club.org_name && (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-400 border border-amber-500/30">
+                                  🏛️ {club.org_name}
+                                </span>
+                              )}
+                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                club.join_mode === "invite"
+                                  ? "bg-amber-500/20 text-amber-400 border border-amber-500/30"
+                                  : "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30"
+                              }`}>
+                                {club.join_mode === "invite" ? "🔒 需邀请码" : "🟢 自由入团"}
+                              </span>
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--rgm-card-3)] text-[var(--rgm-text-2)]">
+                                {club.location_unrestricted ? "不限地区" : club.city || "上海"}
+                              </span>
+                              {isCurrent && (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#FC4C02] text-white">
+                                  当前查看
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs text-[var(--rgm-text-2)] truncate mt-0.5 max-w-md">
+                              {club.description || "精英跑者联盟，追求 PB 突破与健康长久奔跑。"}
+                            </p>
+                            <div className="flex items-center gap-3 text-[11px] text-[var(--rgm-text-muted)] mt-1">
+                              <span>团长: {club.owner_name || "平台指定"}</span>
+                              <span>·</span>
+                              <span>{club.member_count || 1} 位跑者</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="shrink-0 flex items-center gap-2 flex-wrap">
                           <button
                             type="button"
                             onClick={() => {
-                              if (inlineInviteCode.trim()) {
-                                handleJoinClubDirect(club.id, inlineInviteCode.trim().toUpperCase());
-                                setInlineInviteClubId(null);
-                                setInlineInviteCode("");
-                              }
+                              setShowAllClubsModal(false);
+                              router.push(`/dashboard/plaza?club_id=${encodeURIComponent(club.id)}`);
                             }}
-                            className="px-3 py-1.5 bg-amber-600 text-white rounded-lg text-xs font-bold cursor-pointer"
+                            className="px-3 py-2 bg-[var(--rgm-card-3)] hover:opacity-90 text-[var(--rgm-text-2)] rounded-xl text-xs font-bold transition cursor-pointer"
                           >
-                            加入
+                            宣传页 ›
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => setInlineInviteClubId(null)}
-                            className="px-2 py-1.5 text-xs text-zinc-400 cursor-pointer"
-                          >
-                            取消
-                          </button>
+                          {isCurrent ? (
+                            <span className="text-xs text-[#FC4C02] font-bold px-3 py-1.5 bg-[#FC4C02]/10 rounded-xl">
+                              正在查看
+                            </span>
+                          ) : isMember ? (
+                            <button
+                              onClick={() => {
+                                const target = clubs.find((c) => c.id === club.id) || club;
+                                handleSwitchClub(target);
+                                setShowAllClubsModal(false);
+                              }}
+                              className="px-4 py-2 bg-[var(--rgm-card-3)] hover:opacity-90 text-[var(--rgm-text)] border border-[var(--rgm-border)] rounded-xl text-xs font-bold transition cursor-pointer"
+                            >
+                              切换查看
+                            </button>
+                          ) : inlineInviteClubId === club.id ? (
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="text"
+                                value={inlineInviteCode}
+                                onChange={(e) => setInlineInviteCode(e.target.value)}
+                                placeholder="6位邀请码"
+                                className="w-24 px-2.5 py-1.5 rounded-lg bg-[var(--rgm-card)] border border-amber-500/40 text-xs text-[var(--rgm-text)] uppercase"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (inlineInviteCode.trim()) {
+                                    handleJoinClubDirect(club.id, inlineInviteCode.trim().toUpperCase());
+                                    setInlineInviteClubId(null);
+                                    setInlineInviteCode("");
+                                  }
+                                }}
+                                className="px-3 py-1.5 bg-amber-600 text-white rounded-lg text-xs font-bold cursor-pointer"
+                              >
+                                加入
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setInlineInviteClubId(null)}
+                                className="px-2 py-1.5 text-xs text-[var(--rgm-text-muted)] cursor-pointer"
+                              >
+                                取消
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              onClick={() => {
+                                if (club.join_mode === "invite") {
+                                  setInlineInviteClubId(club.id);
+                                  setInlineInviteCode("");
+                                } else {
+                                  handleJoinClubDirect(club.id);
+                                }
+                              }}
+                              disabled={joiningClubId === club.id}
+                              className={`px-4 py-2 text-white rounded-xl text-xs font-bold transition shadow-md cursor-pointer ${
+                                club.join_mode === "invite"
+                                  ? "bg-amber-600 hover:bg-amber-500 shadow-amber-600/20"
+                                  : "bg-[#FC4C02] hover:bg-[#ff6426] shadow-[#FC4C02]/20"
+                              }`}
+                            >
+                              {joiningClubId === club.id
+                                ? "加入中..."
+                                : club.join_mode === "invite"
+                                ? "🔑 凭码加入"
+                                : "+ 自由兼团"}
+                            </button>
+                          )}
                         </div>
-                      ) : (
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* One-Click Join Race Squad Modal */}
+      {joiningRaceSquad && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+          onClick={() => setJoiningRaceSquad(null)}
+        >
+          <div
+            className="bg-[var(--rgm-card)] border border-[var(--rgm-border)] rounded-3xl max-w-md w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-[#FC4C02]/15 text-[#FC4C02] border border-[#FC4C02]/30">
+                  🏁 不限所在地 · 独立无大群 · 赛后1周关闭
+                </span>
+                <h3 className="text-lg font-black text-[var(--rgm-text)] mt-2">
+                  加入 {joiningRaceSquad.race_name || joiningRaceSquad.name}
+                </h3>
+                <p className="text-xs text-[var(--rgm-text-2)] mt-0.5">
+                  🗓️{" "}
+                  {joiningRaceSquad.race_end_date && joiningRaceSquad.race_end_date !== joiningRaceSquad.race_date
+                    ? `${joiningRaceSquad.race_date} ~ ${joiningRaceSquad.race_end_date}`
+                    : joiningRaceSquad.race_date || "待定"}{" "}
+                  · 📍 {joiningRaceSquad.race_location || joiningRaceSquad.city || "赛事地"}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setJoiningRaceSquad(null)}
+                className="p-1.5 rounded-xl text-[var(--rgm-text-muted)] hover:text-[var(--rgm-text)] hover:bg-[var(--rgm-card-2)] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleJoinRaceSquad} className="space-y-3.5">
+              <div>
+                <label className="text-xs font-bold text-[var(--rgm-text-2)] block mb-1.5">
+                  {getSquadGroupLabel(joiningRaceSquad)}
+                </label>
+                {(() => {
+                  const items = getSquadGroupOptionItems(joiningRaceSquad);
+                  if (hasScheduledGroupOptions(items)) {
+                    const groups = groupOptionItemsByStage(items);
+                    return (
+                      <div className="max-h-60 overflow-y-auto space-y-2.5 pr-1 mb-2">
+                        {groups.map((grp) => (
+                          <div key={grp.stage} className="space-y-1.5">
+                            <div className="text-[11px] font-black text-[#FC4C02]">📅 {grp.stage}</div>
+                            <div className="grid grid-cols-1 gap-1.5">
+                              {grp.items.map((item) => {
+                                const selected = joinSquadPace === item.value;
+                                return (
+                                  <button
+                                    key={item.value}
+                                    type="button"
+                                    onClick={() => setJoinSquadPace(item.value)}
+                                    className={`px-3 py-2 rounded-xl text-left border transition cursor-pointer ${
+                                      selected
+                                        ? "bg-[#FC4C02]/15 border-[#FC4C02] text-[var(--rgm-text)]"
+                                        : "bg-[var(--rgm-card-2)] border-[var(--rgm-border)] text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)]"
+                                    }`}
+                                  >
+                                    <div className="flex items-center justify-between gap-2 text-xs font-bold">
+                                      <span>
+                                        {item.is_night ? "🌙" : item.category_tag === "100M" ? "🏔️" : "☀️"}{" "}
+                                        {item.category_tag ? `${item.category_tag} · ` : ""}
+                                        {item.label}
+                                      </span>
+                                      {selected && <span className="text-[10px] font-black text-[#FC4C02]">✓ 已选</span>}
+                                    </div>
+                                    <div className="text-[10px] font-mono text-[var(--rgm-text-muted)] mt-0.5">
+                                      {formatShortScheduleBadge(item)}
+                                    </div>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  }
+                  return (
+                    <div className="grid grid-cols-2 gap-2 mb-2">
+                      {items.map((item) => (
                         <button
-                          onClick={() => {
-                            if (club.join_mode === "invite") {
-                              setInlineInviteClubId(club.id);
-                              setInlineInviteCode("");
-                            } else {
-                              handleJoinClubDirect(club.id);
-                            }
-                          }}
-                          disabled={joiningClubId === club.id}
-                          className={`px-4 py-2 text-white rounded-xl text-xs font-bold transition shadow-md ${
-                            club.join_mode === "invite"
-                              ? "bg-amber-600 hover:bg-amber-500 shadow-amber-600/20"
-                              : "bg-[#FC4C02] hover:bg-[#ff6426] shadow-[#FC4C02]/20"
+                          key={item.value}
+                          type="button"
+                          onClick={() => setJoinSquadPace(item.value)}
+                          className={`px-2.5 py-2 rounded-xl text-xs font-bold border transition text-left cursor-pointer ${
+                            joinSquadPace === item.value
+                              ? "bg-[#FC4C02]/15 border-[#FC4C02] text-[#FC4C02]"
+                              : "bg-[var(--rgm-card-2)] border-[var(--rgm-border)] text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)]"
                           }`}
                         >
-                          {joiningClubId === club.id
-                            ? "加入中..."
-                            : club.join_mode === "invite"
-                            ? "🔑 凭码加入"
-                            : "+ 自由兼团"}
+                          {item.value}
                         </button>
-                      )}
+                      ))}
                     </div>
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })()}
+                <input
+                  type="text"
+                  value={joinSquadPace}
+                  onChange={(e) => setJoinSquadPace(e.target.value)}
+                  placeholder={getSquadGroupPlaceholder(joiningRaceSquad)}
+                  className="w-full bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] rounded-2xl px-3.5 py-2 text-xs text-[var(--rgm-text)] focus:outline-none focus:border-[#FC4C02]"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-bold text-[var(--rgm-text-2)] block mb-1">目标完赛成绩（选填）</label>
+                <input
+                  type="text"
+                  value={joinSquadTargetTime}
+                  onChange={(e) => setJoinSquadTargetTime(e.target.value)}
+                  placeholder={getSquadTargetTimePlaceholder(joiningRaceSquad)}
+                  className="w-full bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] rounded-2xl px-3.5 py-2 text-xs text-[var(--rgm-text)] font-mono focus:outline-none focus:border-[#FC4C02]"
+                />
+              </div>
+
+              <label className="flex items-start gap-2.5 p-3 rounded-2xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={joinSquadSyncPlan}
+                  onChange={(e) => setJoinSquadSyncPlan(e.target.checked)}
+                  className="mt-0.5 accent-[#FC4C02]"
+                />
+                <span className="text-xs text-[var(--rgm-text)] leading-relaxed">
+                  <strong>同时添加到「我的参赛日历」</strong>
+                  <span className="block text-[11px] text-[var(--rgm-text-2)]">
+                    在个人主页与月历中自动同步该场比赛倒计时
+                  </span>
+                </span>
+              </label>
+
+              <div className="p-3.5 rounded-2xl bg-amber-500/12 border border-amber-500/35 space-y-1.5 text-xs">
+                <div className="font-black text-amber-400">⚠️ 重要报名提醒：加入约跑团 ≠ 官方报名</div>
+                <p className="text-[11px] text-[var(--rgm-text-2)] leading-relaxed">
+                  加入本赛事参加者团或约跑仅用于跑友集结、配速分组与训练交流，并不等同于正式完成官方赛事报名！请务必前往官方报名链接或官方小程序完成正式报名与缴费。
+                </p>
+                {(joiningRaceSquad.official_url ||
+                  joiningRaceSquad.registration_guide ||
+                  joiningRaceSquad.registration_qr_url) && (
+                  <button
+                    type="button"
+                    onClick={() => setSquadRegModalData(joiningRaceSquad)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 text-[11px] font-bold cursor-pointer"
+                  >
+                    📋 先看官方报名入口 / 链接 ›
+                  </button>
+                )}
+              </div>
+
+              <div className="flex gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setJoiningRaceSquad(null)}
+                  className="flex-1 py-2.5 bg-[var(--rgm-card-2)] hover:bg-[var(--rgm-card-3)] text-[var(--rgm-text-2)] rounded-2xl text-xs font-bold transition cursor-pointer"
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  disabled={joiningRaceSquadSubmitting}
+                  className="flex-1 py-2.5 bg-[#FC4C02] hover:bg-[#ff6426] disabled:opacity-50 text-white rounded-2xl text-xs font-bold transition shadow-lg shadow-[#FC4C02]/20 cursor-pointer"
+                >
+                  {joiningRaceSquadSubmitting ? "加入中..." : "确认一键加入"}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
@@ -10060,36 +11648,38 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
             </div>
 
             {/* Event Type Switcher: 线下约跑 (default) vs 跑量挑战赛 */}
-            <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)]">
-              <button
-                type="button"
-                onClick={() => {
-                  setEventType("group_run");
-                  if (!editingEvent && eventTargetKm === 200) setEventTargetKm(15);
-                }}
-                className={`py-2 px-3 rounded-xl text-xs font-black transition cursor-pointer ${
-                  eventType === "group_run"
-                    ? "bg-[#FC4C02] text-white shadow-md shadow-[#FC4C02]/20"
-                    : "text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)]"
-                }`}
-              >
-                🏃 线下约跑 / 合练
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setEventType("distance_challenge");
-                  if (!editingEvent && eventTargetKm <= 42) setEventTargetKm(200);
-                }}
-                className={`py-2 px-3 rounded-xl text-xs font-black transition cursor-pointer ${
-                  eventType === "distance_challenge"
-                    ? "bg-blue-600 text-white shadow-md shadow-blue-600/20"
-                    : "text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)]"
-                }`}
-              >
-                🏆 跑量挑战赛
-              </button>
-            </div>
+            {(currentRole === "owner" || currentRole === "coach" || user?.is_admin) && (
+              <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEventType("group_run");
+                    if (!editingEvent && eventTargetKm === 200) setEventTargetKm(15);
+                  }}
+                  className={`py-2 px-3 rounded-xl text-xs font-black transition cursor-pointer ${
+                    eventType === "group_run"
+                      ? "bg-[#FC4C02] text-white shadow-md shadow-[#FC4C02]/20"
+                      : "text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)]"
+                  }`}
+                >
+                  🏃 线下约跑 / 合练
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEventType("distance_challenge");
+                    if (!editingEvent && eventTargetKm <= 42) setEventTargetKm(200);
+                  }}
+                  className={`py-2 px-3 rounded-xl text-xs font-black transition cursor-pointer ${
+                    eventType === "distance_challenge"
+                      ? "bg-blue-600 text-white shadow-md shadow-blue-600/20"
+                      : "text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)]"
+                  }`}
+                >
+                  🏆 跑量挑战赛
+                </button>
+              </div>
+            )}
 
             <form onSubmit={handleCreateOrEditEvent} className="space-y-3">
               <div>
@@ -10210,6 +11800,51 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                           )}
                         </div>
                       </div>
+                    )}
+                  </div>
+
+                  {/* Open Scope & Plaza Visibility */}
+                  <div className="p-3.5 rounded-2xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] space-y-2.5">
+                    <label className="text-xs font-bold text-[var(--rgm-text-2)] block">参与范围</label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEventOpenScope("club_only");
+                          setEventPublishToPlaza(false);
+                        }}
+                        className={`py-2 px-2.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                          eventOpenScope === "club_only"
+                            ? "bg-[#FC4C02]/15 border-[#FC4C02] text-[#FC4C02]"
+                            : "bg-[var(--rgm-card)] border-[var(--rgm-border)] text-[var(--rgm-text-2)]"
+                        }`}
+                      >
+                        🔒 仅限本团
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEventOpenScope("open_public")}
+                        className={`py-2 px-2.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                          eventOpenScope === "open_public"
+                            ? "bg-emerald-500/15 border-emerald-500 text-emerald-400"
+                            : "bg-[var(--rgm-card)] border-[var(--rgm-border)] text-[var(--rgm-text-2)]"
+                        }`}
+                      >
+                        🌐 不限跑团 · 跑后1周自动解散
+                      </button>
+                    </div>
+                    {eventOpenScope === "open_public" && (
+                      <label className="flex items-start gap-2 pt-1 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={eventPublishToPlaza}
+                          onChange={(e) => setEventPublishToPlaza(e.target.checked)}
+                          className="mt-0.5 accent-emerald-500"
+                        />
+                        <span className="text-[11px] text-[var(--rgm-text-2)] leading-relaxed">
+                          <strong className="text-[var(--rgm-text)]">同时公开到同城约跑广场</strong>（不勾选则默认仅微信转发直达；任何人免加团即可一键报名，跑后满 1 周自动解散归档）
+                        </span>
+                      </label>
                     )}
                   </div>
                 </>
@@ -10379,6 +12014,51 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                 </button>
               </div>
 
+              {showSlowPaceRuleBanner && (
+                <div className="p-3 rounded-2xl bg-amber-500/15 border border-amber-500/40 flex items-start justify-between gap-3">
+                  <div className="text-[11px] text-amber-200 leading-relaxed">
+                    <span className="font-black text-amber-300">📢 统计口径升级通知：</span>
+                    跑团/大群战报在「仅去除越野配速」与「去除越野跑量/配速」模式下，现已同步剔除配速慢于 <strong className="font-mono">9&apos;00&quot;/km</strong> 的跑步记录，保障团内配速榜单公平（个人周报/月报不受影响）。
+                  </div>
+                  <button
+                    type="button"
+                    onClick={dismissSlowPaceBanner}
+                    className="px-2.5 py-1 rounded-lg bg-amber-500 text-black text-[10px] font-black shrink-0 cursor-pointer"
+                  >
+                    我知道了
+                  </button>
+                </div>
+              )}
+
+              {/* Member Scope Selector */}
+              <div className="flex items-center justify-between gap-2 p-2 bg-white/[0.03] rounded-2xl border border-white/10">
+                <span className="text-[11px] font-bold text-zinc-300 px-1">👥 人员口径</span>
+                <div className="flex gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchReportMemberScope("primary_only")}
+                    className={`py-1 px-2.5 rounded-xl text-[11px] font-bold border transition cursor-pointer ${
+                      reportMemberScope === "primary_only"
+                        ? "bg-amber-500/20 text-amber-300 border-amber-500/40"
+                        : "bg-white/5 text-zinc-400 border-white/5 hover:text-white"
+                    }`}
+                  >
+                    仅主跑团成员 (默认)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchReportMemberScope("all")}
+                    className={`py-1 px-2.5 rounded-xl text-[11px] font-bold border transition cursor-pointer ${
+                      reportMemberScope === "all"
+                        ? "bg-amber-500/20 text-amber-300 border-amber-500/40"
+                        : "bg-white/5 text-zinc-400 border-white/5 hover:text-white"
+                    }`}
+                  >
+                    全员 (含副团成员)
+                  </button>
+                </div>
+              </div>
+
               {/* Trail running filter selector */}
               <div className="p-2 bg-white/[0.03] rounded-2xl border border-white/10 space-y-1.5">
                 <div className="flex items-center justify-between px-1">
@@ -10423,6 +12103,13 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                     去除越野跑量/配速
                   </button>
                 </div>
+                <p className="text-[10px] text-zinc-400 px-1 pt-0.5">
+                  💡 规则提示：后两项已同步剔除配速慢于 <span className="text-amber-300 font-mono font-bold">9&apos;00&quot;/km</span> 的打卡记录
+                  {reportData && Number(reportData.slow_activities_count || 0) > 0
+                    ? `（本周期共 ${reportData.slow_activities_count} 次慢配速 / ${reportData.slow_distance_km || 0} km）`
+                    : ""}
+                  。
+                </p>
               </div>
 
               {/* View mode switcher */}
@@ -10482,9 +12169,12 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                           <div className="text-[10px] text-zinc-400 font-mono">{reportData.date_range_str}</div>
                           {reportData.trail_mode && reportData.trail_mode !== "include" && (
                             <div className="mt-1 inline-block px-2 py-0.5 rounded-full text-[9px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
-                              {reportData.trail_mode === "exclude_pace" ? "⏱️ 均速已去除越野跑" : "🛣️ 已去除越野跑量与配速"}
+                              {reportData.trail_mode === "exclude_pace" ? "⏱️ 均速已去越野及>9'00\"/km" : "🛣️ 已去越野与>9'00\"/km跑量配速"}
                             </div>
                           )}
+                          <div className="mt-1 inline-block ml-1 px-2 py-0.5 rounded-full text-[9px] font-bold bg-white/10 text-zinc-300 border border-white/15">
+                            {reportData.member_scope === "all" ? "全员口径" : "⭐ 仅主跑团成员"}
+                          </div>
                         </div>
                       </div>
 
@@ -10609,13 +12299,13 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                       <div className="flex items-center justify-between gap-4 pt-4 border-t border-white/10">
                         <div className="space-y-1">
                           <div className="flex items-center gap-2">
-                            <span className="text-xs font-black text-white tracking-wider">万跑跑团助手</span>
+                            <span className="text-xs font-black text-white tracking-wider">万跑团</span>
                             <span className="px-2 py-0.5 rounded text-[9px] font-black tracking-wider text-amber-400 border border-amber-400/60">
                               官方认证战报
                             </span>
                           </div>
-                          <div className="text-xs font-bold text-amber-300">微信扫码打开万跑跑团助手小程序</div>
-                          <div className="text-[10px] text-zinc-500">万跑跑团助手 · 科学耐力训练与跑团系统</div>
+                          <div className="text-xs font-bold text-amber-300">微信扫码打开万跑团小程序</div>
+                          <div className="text-[10px] text-zinc-500">万跑团 · 科学耐力训练与跑团系统</div>
                         </div>
                         {(reportData.qrcode_base64 || reportData.qrcode_url) && (
                           <div className="shrink-0 flex flex-col items-center gap-1">
@@ -10626,7 +12316,7 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                                     ? `data:image/jpeg;base64,${reportData.qrcode_base64}`
                                     : reportData.qrcode_url
                                 }
-                                alt="万跑跑团小程序码"
+                                alt="万跑团小程序码"
                                 className="w-16 h-16 sm:w-20 sm:h-20 object-contain"
                               />
                             </div>
@@ -11079,9 +12769,20 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
           coachUid={user.id}
           students={coachCockpit?.students || []}
           onClose={() => setShowScheduleImportModal(false)}
-          onAssignedSuccess={async () => {
+          onAssignedSuccess={async (result?: any) => {
             await loadClubDetails(currentClub.id, user.id);
             await loadCoachTemplates();
+            await loadClubPlanBatches(currentClub.id);
+            if (result?.as_draft && (coachPlanFilter === "published" || coachPlanFilter === "none")) {
+              setCoachPlanFilter("draft_pending");
+            }
+          }}
+          onNavigateToDrafts={() => {
+            setShowScheduleImportModal(false);
+            setCoachViewMode("compass");
+            setCoachStatusFilter("all");
+            setCoachGroupFilter("all");
+            setCoachPlanFilter("draft_pending");
           }}
         />
       )}
@@ -11272,6 +12973,116 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
           </div>
         </div>
       )}
+      {squadRegModalData && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto"
+          onClick={() => setSquadRegModalData(null)}
+        >
+          <div
+            className="bg-[var(--rgm-card)] border border-[var(--rgm-border)] rounded-3xl max-w-2xl w-full p-6 shadow-2xl space-y-4 my-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <span className="text-[11px] font-black text-[#FC4C02]">📋 赛事官方报名入口与指南</span>
+                <h3 className="text-lg font-black text-[var(--rgm-text)] mt-0.5">
+                  {squadRegModalData.race_name || squadRegModalData.name}
+                </h3>
+                <p className="text-[11px] text-[var(--rgm-text-muted)] mt-0.5">
+                  📅 {squadRegModalData.race_date || "待定"} {squadRegModalData.race_start_time || ""}
+                  {squadRegModalData.registration_status ? ` · ${squadRegModalData.registration_status}` : ""}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSquadRegModalData(null)}
+                className="p-1.5 rounded-xl text-[var(--rgm-text-muted)] hover:text-[var(--rgm-text)] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {squadRegModalData.isPostJoin && (
+              <div className="p-3 rounded-2xl bg-[var(--rgm-green-tint)] border border-emerald-500/35 text-xs font-bold text-emerald-500">
+                🎉 您已成功加入本赛事参加者团！
+              </div>
+            )}
+
+            <div className="p-4 rounded-2xl bg-amber-500/15 border border-amber-500/40 space-y-1 text-xs">
+              <div className="font-black text-amber-400">
+                ⚠️ 重要提醒：加入本赛事约跑团并不等同于正式报名！
+              </div>
+              <p className="text-[var(--rgm-text-2)] leading-relaxed">
+                {squadRegModalData.registration_notice ||
+                  "加入本约跑团仅用于跑友集结、配速分组与交流，不会替您向赛事组委会提交报名。请务必前往下方官方渠道完成正式报名与缴费。"}
+              </p>
+            </div>
+
+            {squadRegModalData.registration_guide && (
+              <div className="p-4 rounded-2xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] space-y-2">
+                <div className="text-xs font-black text-[var(--rgm-text)]">官方报名流程指引</div>
+                <div className="text-xs text-[var(--rgm-text-2)] leading-relaxed whitespace-pre-line max-h-60 overflow-y-auto">
+                  {squadRegModalData.registration_guide}
+                </div>
+              </div>
+            )}
+
+            {(squadRegModalData.registration_qr_url || squadRegModalData.registration_pay_qr_url) && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {squadRegModalData.registration_qr_url && (
+                  <div className="p-3.5 rounded-2xl bg-white text-zinc-900 flex flex-col items-center text-center gap-2 border border-[var(--rgm-border)]">
+                    <img
+                      src={squadRegModalData.registration_qr_url}
+                      alt="官方报名小程序码"
+                      className="w-44 h-44 object-contain rounded-xl"
+                    />
+                    <div className="text-xs font-black">📱 微信扫码进入官方报名小程序</div>
+                    <div className="text-[11px] text-zinc-600">
+                      队长建队获取邀请码 · 队员输码报名并电子签《参赛声明》
+                    </div>
+                  </div>
+                )}
+                {squadRegModalData.registration_pay_qr_url && (
+                  <div className="p-3.5 rounded-2xl bg-white text-zinc-900 flex flex-col items-center text-center gap-2 border border-[var(--rgm-border)]">
+                    <img
+                      src={squadRegModalData.registration_pay_qr_url}
+                      alt="官方报名费收款码"
+                      className="w-44 h-44 object-contain rounded-xl"
+                    />
+                    <div className="text-xs font-black">💳 微信扫码支付报名费</div>
+                    <div className="text-[11px] text-zinc-600">
+                      支付时请备注：队伍名称 + 姓名 + 手机号
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2 border-t border-[var(--rgm-border)]">
+              {squadRegModalData.official_url && (
+                <a
+                  href={squadRegModalData.official_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#FC4C02] hover:bg-orange-600 text-white text-xs font-black transition shadow-md shadow-[#FC4C02]/20"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  {String(squadRegModalData.official_url).toLowerCase().endsWith(".pdf")
+                    ? "查看 / 下载官方报名流程 PDF"
+                    : "前往官方报名链接"}
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={() => setSquadRegModalData(null)}
+                className="px-4 py-2.5 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] text-xs font-bold text-[var(--rgm-text)] cursor-pointer"
+              >
+                我已知晓
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {showcaseStudioMode && user?.id && (
         <ShowcaseStudioModal
           open={Boolean(showcaseStudioMode)}
@@ -11279,6 +13090,41 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
           mode={showcaseStudioMode}
           ownerId={showcaseStudioMode === "club" ? currentClub?.id || "" : user.id}
           operatorUid={user.id}
+        />
+      )}
+      {currentClub?.id && user?.id && !currentClub?.is_virtual_unaffiliated && (
+        <ClubArchiveDuesModal
+          open={showArchiveDuesModal}
+          onClose={() => setShowArchiveDuesModal(false)}
+          clubId={currentClub.id}
+          clubName={currentClub.name || "跑团"}
+          userId={user.id}
+          isOwnerOrAdmin={currentRole === "owner" || Boolean(user?.is_admin)}
+          isCoach={currentRole === "coach"}
+        />
+      )}
+      {currentClub?.id && user?.id && !currentClub?.is_virtual_unaffiliated && (
+        <ClubMileageRuleModal
+          open={showMileageRuleModal}
+          onClose={() => setShowMileageRuleModal(false)}
+          clubId={currentClub.id}
+          clubName={currentClub.name || "跑团"}
+          userId={user.id}
+          isOwner={currentRole === "owner"}
+        />
+      )}
+      {orgArchiveDuesTarget?.id && user?.id && (
+        <ClubArchiveDuesModal
+          scope="org"
+          open={Boolean(orgArchiveDuesTarget)}
+          onClose={() => setOrgArchiveDuesTarget(null)}
+          clubId={orgArchiveDuesTarget.id}
+          orgId={orgArchiveDuesTarget.id}
+          clubName={orgArchiveDuesTarget.name || "大群"}
+          orgName={orgArchiveDuesTarget.name || "大群"}
+          userId={user.id}
+          isOwnerOrAdmin={true}
+          isCoach={false}
         />
       )}
     </div>

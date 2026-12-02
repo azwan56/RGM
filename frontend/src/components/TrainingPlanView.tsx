@@ -370,8 +370,35 @@ function computeCurrentWeekIndex(planData: any): number {
     }
   }
 
+  function getPersonalPlanPointsCost(w: number) {
+    if (w <= 4) return 100;
+    if (w <= 6) return 150;
+    if (w <= 8) return 200;
+    if (w <= 12) return 250;
+    return 300;
+  }
+
   async function handleGeneratePlan() {
     if (!user?.id) return;
+    const cost = getPersonalPlanPointsCost(weeksCount);
+    let availPts: number | null = null;
+    try {
+      const ptsRes = await apiClient.get("/api/points/me", { params: { uid: user.id, limit: 1 } });
+      if (typeof ptsRes.data?.available_points === "number") {
+        availPts = ptsRes.data.available_points;
+      }
+    } catch {
+      // ignore pre-check network error; backend enforces atomically
+    }
+    if (availPts !== null && availPts < cost) {
+      showToast(`可用积分不足：AI制定 ${weeksCount} 周计划需 ${cost} 分，当前可用 ${availPts} 分（还差 ${cost - availPts} 分）`, "error");
+      return;
+    }
+    const balLine = availPts !== null ? `\n当前可用积分：${availPts} 分` : "";
+    if (typeof window !== "undefined" && !window.confirm(`确认使用 AI 制定 ${weeksCount} 周训练计划吗？\n本次将消耗 ${cost} 万跑积分（每次重新制作计划均消耗一次）。${balLine}`)) {
+      return;
+    }
+
     setGenerating(true);
     try {
       const payload: any = {
@@ -407,10 +434,13 @@ function computeCurrentWeekIndex(planData: any): number {
         const curWk = nextPlan.current_week_index || computeCurrentWeekIndex(nextPlan);
         setSelectedWeekIdx(curWk);
         setShowConfig(false);
+        if (res.data?.points_spent) {
+          showToast(`已生成 ${weeksCount} 周 AI 训练计划（消耗 ${res.data.points_spent} 积分）`);
+        }
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error("Generate plan error:", err);
-      showToast("生成训练计划失败，请稍后重试！");
+      showToast(err?.response?.data?.detail || "生成训练计划失败，请稍后重试！", "error");
     } finally {
       setGenerating(false);
     }
@@ -1104,11 +1134,10 @@ function computeCurrentWeekIndex(planData: any): number {
                 onChange={(e) => setWeeksCount(parseInt(e.target.value))}
                 className="w-full bg-[#18181c] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-purple-500"
               >
-                <option value={4}>4 周快速强化周期</option>
-                <option value={6}>6 周稳固进阶周期</option>
-                <option value={8}>8 周经典大周期 (推荐)</option>
-                <option value={12}>12 周完整赛季备战</option>
-                <option value={16}>16 周巅峰突破周期</option>
+                <option value={4}>4 周快速强化周期（消耗 100 积分）</option>
+                <option value={6}>6 周稳固进阶周期（消耗 150 积分）</option>
+                <option value={8}>8 周经典大周期（消耗 200 积分）</option>
+                <option value={12}>12 周完整赛季备战（消耗 250 积分）</option>
               </select>
             </div>
 
@@ -1144,7 +1173,7 @@ function computeCurrentWeekIndex(planData: any): number {
             <div className="flex items-center gap-2">
               <Target className="w-4 h-4 text-purple-400 shrink-0" />
               <span>
-                自定周跑量基准：<strong className="text-white">{userGoal?.weekly_target || 50} km/周</strong> (系统将自动以此为基准，波浪式规划各周负荷)
+                自定周跑量基准：<strong className="text-white">{userGoal?.weekly_target ? `${userGoal.weekly_target} km/周` : "0 km/周（未设定，将按历史跑量估算）"}</strong> (系统将自动以此为基准，波浪式规划各周负荷)
               </span>
             </div>
             <span className="text-[11px] text-purple-400/80 bg-purple-500/20 px-2 py-0.5 rounded-full font-bold">已自动锚定</span>
@@ -1422,6 +1451,12 @@ function computeCurrentWeekIndex(planData: any): number {
                       <span>🎯 本周核心重点：</span>
                       <span className="text-zinc-200">{activeWeek.key_focus}</span>
                     </p>
+                    {activeWeek.week_description && (
+                      <div className="mt-2 p-3 rounded-2xl bg-sky-500/10 border border-sky-500/25 text-xs text-sky-100 whitespace-pre-line leading-relaxed">
+                        <span className="font-bold text-sky-300 block mb-1">📌 本周周描述：</span>
+                        {activeWeek.week_description}
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-3 shrink-0 flex-wrap">
@@ -1539,13 +1574,22 @@ function computeCurrentWeekIndex(planData: any): number {
 
                               <td className="py-3 px-3 align-top">
                                 <div className="font-bold text-white flex items-center gap-1.5 flex-wrap">
+                                  {day.intensity_code && (
+                                    <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                                      {day.intensity_code}
+                                    </span>
+                                  )}
                                   <span>{day.title}</span>
                                   {!isRest && (
-                                    <span className="text-[#FC4C02] font-mono text-xs">{day.distance_km}km</span>
+                                    <span className="text-[#FC4C02] font-mono text-xs">
+                                      {day.distance_display || `${day.distance_km}km`}
+                                    </span>
                                   )}
                                 </div>
                                 {day.description && (
-                                  <div className="text-[11px] text-zinc-400 mt-0.5 leading-snug">{day.description}</div>
+                                  <div className="text-[11px] text-zinc-400 mt-1 leading-snug whitespace-pre-line">
+                                    {day.description}
+                                  </div>
                                 )}
                               </td>
 
@@ -1711,21 +1755,25 @@ function computeCurrentWeekIndex(planData: any): number {
 
                           {/* Title & Distance */}
                           <div>
-                            <div className="text-xs font-bold text-zinc-200 line-clamp-2 leading-snug">
-                              {day.title}
+                            <div className="text-xs font-bold text-zinc-200 line-clamp-2 leading-snug flex items-center gap-1 flex-wrap">
+                              {day.intensity_code && (
+                                <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                                  {day.intensity_code}
+                                </span>
+                              )}
+                              <span>{day.title}</span>
                             </div>
                             {!isRest && (
                               <div className="mt-1.5 flex items-baseline gap-1">
-                                <span className="text-base font-black text-white tracking-tight">
-                                  {day.distance_km || 0}
+                                <span className="text-sm font-black text-white tracking-tight font-mono">
+                                  {day.distance_display || `${day.distance_km || 0} km`}
                                 </span>
-                                <span className="text-[10px] text-zinc-400">km</span>
                               </div>
                             )}
                           </div>
 
                           {/* Description */}
-                          <p className="text-[11px] text-zinc-400 leading-relaxed font-light line-clamp-3">
+                          <p className="text-[11px] text-zinc-400 leading-relaxed font-light whitespace-pre-line">
                             {day.description}
                           </p>
 

@@ -14,6 +14,40 @@
 
     <!-- Filter Chips -->
     <view class="rgm-card filter-card">
+      <!-- City Selector for 同城公开 -->
+      <view v-if="scope === 'public'" class="city-selector-box">
+        <view class="city-bar-head">
+          <view class="city-bar-title">
+            <text class="city-bar-label">📍 城市筛选</text>
+            <text v-if="city" class="city-active-tag">{{ city }}</text>
+            <text v-else class="city-all-tag">全部城市</text>
+          </view>
+          <picker mode="region" level="city" @change="onPickRegion">
+            <view class="city-picker-btn">全部地区 ▾</view>
+          </picker>
+        </view>
+        <scroll-view scroll-x class="city-chips-scroll" :show-scrollbar="false">
+          <view class="city-chips-row">
+            <view
+              class="city-chip"
+              :class="{ active: !city }"
+              @click="selectCity('')"
+            >
+              全部城市
+            </view>
+            <view
+              v-for="ct in quickCityChips"
+              :key="ct"
+              class="city-chip"
+              :class="{ active: city === ct }"
+              @click="selectCity(ct)"
+            >
+              {{ ct }}{{ viewerCity && ct === viewerCity ? ' · 我在' : '' }}
+            </view>
+          </view>
+        </scroll-view>
+      </view>
+
       <view class="filter-row">
         <view class="f-chip" :class="{ active: matchMyVdot }" @click="toggleVdotMatch">
           ⚡ 与我同频 ±2{{ viewerVdot ? ` (${viewerVdot})` : '' }}
@@ -41,7 +75,16 @@
     <!-- Results -->
     <view v-if="loading" class="empty-box">正在按六维同频检索中...</view>
     <view v-else-if="candidates.length === 0" class="rgm-card empty-box">
-      <text class="empty-txt">当前条件下暂无匹配的公开跑友，可尝试关闭 ±2 限制或切换检索范围</text>
+      <text class="empty-txt">
+        {{
+          scope === 'public' && city
+            ? `【${city}】当前条件下暂无匹配的公开跑友，可尝试切换城市、关闭 ±2 限制或查看全部城市`
+            : '当前条件下暂无匹配的公开跑友，可尝试关闭 ±2 限制或切换检索范围'
+        }}
+      </text>
+      <view v-if="scope === 'public' && city" class="empty-action-row">
+        <view class="empty-reset-btn" @click="selectCity('')">查看全部城市跑友</view>
+      </view>
     </view>
 
     <view v-for="cand in candidates" :key="cand.user_id" class="rgm-card cand-card">
@@ -102,16 +145,24 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import { onLoad, onShow, onPullDownRefresh } from "@dcloudio/uni-app";
 import { currentTheme, themeClass, applySystemTheme } from "../../utils/theme";
 import { getStoredUser, request, resolveAssetUrl, wechatLogin } from "../../utils/api";
+
+const DEFAULT_CITIES = [
+  "上海", "北京", "深圳", "广州", "杭州", "南京", "成都", "武汉",
+  "苏州", "西安", "厦门", "重庆", "天津", "长沙", "青岛", "宁波",
+];
 
 const scope = ref<"org" | "club" | "public">("org");
 const ageGroup = ref("");
 const gender = ref("");
 const matchMyVdot = ref(true);
 const monthlyKmMin = ref("");
+const city = ref("");
+const viewerCity = ref("");
+const cityOptions = ref<string[]>([...DEFAULT_CITIES]);
 const landmark = ref("");
 const viewerVdot = ref<number | null>(null);
 const candidates = ref<any[]>([]);
@@ -122,6 +173,43 @@ const ageLabels = ["全部组别", "青年组", "中坚组", "壮年组", "大�
 const kmLabels = ["不限跑量", "≥ 50 km", "≥ 100 km", "≥ 180 km", "≥ 250 km"];
 const kmValues = ["", "50", "100", "180", "250"];
 
+const quickCityChips = computed(() => {
+  const list: string[] = [];
+  if (city.value && !list.includes(city.value)) list.push(city.value);
+  if (viewerCity.value && !list.includes(viewerCity.value)) list.push(viewerCity.value);
+  for (const ct of cityOptions.value) {
+    if (ct && !list.includes(ct)) list.push(ct);
+  }
+  return list;
+});
+
+function normalizeCityLabel(raw: string): string {
+  let ct = String(raw || "").trim();
+  if (
+    !ct ||
+    ["全部", "全部城市", "不限", "全国", "全局", "市辖区", "县", "省直辖县级行政区划", "自治区直辖县级行政区划"].includes(ct)
+  ) {
+    return "";
+  }
+  if (ct.endsWith("特别行政区")) {
+    ct = ct.slice(0, -5);
+  } else if (ct.length >= 3 && ct.endsWith("市")) {
+    ct = ct.slice(0, -1);
+  }
+  return ct;
+}
+
+function extractCityFromRegion(arr: string[]): string {
+  if (!Array.isArray(arr) || arr.length === 0) return "";
+  const prov = String(arr[0] || "").trim();
+  const c = String(arr[1] || "").trim();
+  const dist = String(arr[2] || "").trim();
+  if (c.includes("直辖县")) {
+    return normalizeCityLabel(dist) || normalizeCityLabel(prov);
+  }
+  return normalizeCityLabel(c) || normalizeCityLabel(prov);
+}
+
 onShow(() => {
   applySystemTheme(currentTheme.value);
 });
@@ -129,6 +217,13 @@ onShow(() => {
 onLoad(async (opts?: any) => {
   if (opts?.scope && ["org", "club", "public"].includes(opts.scope)) {
     scope.value = opts.scope;
+  }
+  if (opts?.city) {
+    try {
+      city.value = normalizeCityLabel(decodeURIComponent(opts.city));
+    } catch {
+      city.value = normalizeCityLabel(opts.city);
+    }
   }
   await loadCandidates();
 });
@@ -149,11 +244,23 @@ async function loadCandidates() {
     if (gender.value) qs.push(`gender=${encodeURIComponent(gender.value)}`);
     if (matchMyVdot.value) qs.push(`match_my_vdot=1`);
     if (monthlyKmMin.value) qs.push(`monthly_km_min=${encodeURIComponent(monthlyKmMin.value)}`);
+    if (scope.value === "public" && city.value) qs.push(`city=${encodeURIComponent(city.value)}`);
     if (landmark.value.trim()) qs.push(`landmark=${encodeURIComponent(landmark.value.trim())}`);
 
     const res: any = await request(`/api/community/discover?${qs.join("&")}`);
     candidates.value = res?.candidates || [];
     viewerVdot.value = res?.viewer_vdot ?? null;
+    if (typeof res?.viewer_city === "string") {
+      viewerCity.value = normalizeCityLabel(res.viewer_city);
+    }
+    if (Array.isArray(res?.city_options) && res.city_options.length > 0) {
+      const merged: string[] = [];
+      for (const rawCt of res.city_options) {
+        const ct = normalizeCityLabel(String(rawCt || ""));
+        if (ct && !merged.includes(ct)) merged.push(ct);
+      }
+      if (merged.length > 0) cityOptions.value = merged;
+    }
   } catch (e: any) {
     uni.showToast({ title: e?.message || "加载失败", icon: "none" });
   } finally {
@@ -163,6 +270,20 @@ async function loadCandidates() {
 
 function switchScope(s: "org" | "club" | "public") {
   scope.value = s;
+  loadCandidates();
+}
+
+function selectCity(ct: string) {
+  const next = ct && ct === city.value ? "" : ct;
+  if (next === city.value) return;
+  city.value = next;
+  loadCandidates();
+}
+
+function onPickRegion(e: any) {
+  const picked = extractCityFromRegion(e?.detail?.value || []);
+  if (!picked) return;
+  city.value = picked;
   loadCandidates();
 }
 
@@ -242,6 +363,17 @@ async function openPk(targetUid: string) {
 .sub-title { font-size: 36rpx; font-weight: 900; display: block; color: var(--rgm-text); }
 .sub-sub { font-size: 22rpx; color: var(--rgm-text-2); display: block; margin-top: 6rpx; }
 .filter-card { margin-top: 18rpx; padding: 20rpx; }
+.city-selector-box { margin-bottom: 18rpx; padding-bottom: 16rpx; border-bottom: 1rpx solid var(--rgm-line); }
+.city-bar-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12rpx; }
+.city-bar-title { display: flex; align-items: center; gap: 10rpx; }
+.city-bar-label { font-size: 22rpx; font-weight: 800; color: var(--rgm-text); }
+.city-active-tag { font-size: 20rpx; font-weight: 800; padding: 2rpx 12rpx; border-radius: 999rpx; background: var(--rgm-brand-tint); color: var(--rgm-brand); }
+.city-all-tag { font-size: 20rpx; color: var(--rgm-text-2); }
+.city-picker-btn { font-size: 22rpx; font-weight: 700; color: var(--rgm-brand); padding: 6rpx 16rpx; border-radius: 999rpx; background: var(--rgm-brand-tint); border: 1rpx solid var(--rgm-brand); }
+.city-chips-scroll { white-space: nowrap; width: 100%; }
+.city-chips-row { display: inline-flex; gap: 10rpx; padding: 2rpx 0; }
+.city-chip { flex-shrink: 0; padding: 8rpx 20rpx; border-radius: 999rpx; font-size: 22rpx; font-weight: 700; background: var(--rgm-card-2); color: var(--rgm-text-2); border: 1rpx solid var(--rgm-line); }
+.city-chip.active { background: var(--rgm-brand-tint); color: var(--rgm-brand); border-color: var(--rgm-brand); }
 .filter-row { display: flex; flex-wrap: wrap; gap: 12rpx; }
 .f-chip { padding: 10rpx 18rpx; border-radius: 999rpx; font-size: 22rpx; font-weight: 700; background: var(--rgm-card-2); color: var(--rgm-text-2); border: 1rpx solid var(--rgm-line); }
 .f-chip.active { background: var(--rgm-brand-tint); color: var(--rgm-brand); border-color: var(--rgm-brand); }
@@ -265,6 +397,8 @@ async function openPk(targetUid: string) {
 .follow-btn.following { background: var(--rgm-card-2); color: var(--rgm-text-2); border: 1rpx solid var(--rgm-line); }
 .pk-btn { height: 68rpx; line-height: 68rpx; padding: 0 26rpx; border-radius: 16rpx; font-size: 24rpx; font-weight: 800; background: var(--rgm-card-2); color: var(--rgm-text); border: 1rpx solid var(--rgm-line); margin: 0; }
 .empty-box { padding: 48rpx 24rpx; text-align: center; margin-top: 24rpx; font-size: 24rpx; color: var(--rgm-text-2); }
+.empty-action-row { display: flex; justify-content: center; margin-top: 20rpx; }
+.empty-reset-btn { padding: 12rpx 28rpx; border-radius: 999rpx; font-size: 22rpx; font-weight: 800; background: var(--rgm-brand-tint); color: var(--rgm-brand); border: 1rpx solid var(--rgm-brand); }
 .pk-mask { position: fixed; inset: 0; background: rgba(0,0,0,0.72); z-index: 999; display: flex; align-items: flex-end; }
 .pk-sheet { width: 100%; border-radius: 32rpx 32rpx 0 0; padding: 32rpx 28rpx 56rpx; }
 .pk-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 24rpx; }

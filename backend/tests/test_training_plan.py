@@ -37,6 +37,16 @@ def setup_test_runner():
         cursor.execute("DELETE FROM activities WHERE user_id = ?", (uid,))
         cursor.execute("DELETE FROM training_plans WHERE user_id = ?", (uid,))
         cursor.execute("DELETE FROM race_plans WHERE user_id = ?", (uid,))
+        cursor.execute("DELETE FROM user_points_ledger WHERE user_id = ?", (uid,))
+        cursor.execute(
+            """
+            INSERT INTO user_points_ledger (
+                id, user_id, source_type, source_key, points, raw_score,
+                event_date, title, formula_desc, meta_json, created_at, updated_at
+            ) VALUES ('seed_tp_u', ?, 'admin_adjust', 'seed_tp_u', 1000, 1000.0, '2026-10-15', '测试积分', '测试积分', '{}', '2026-10-15T00:00:00+08:00', '2026-10-15T00:00:00+08:00')
+            """,
+            (uid,),
+        )
         
         # Insert a long run 30km from 3 months ago
         d1 = (today - timedelta(days=90)).isoformat()
@@ -59,6 +69,8 @@ def setup_test_runner():
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (f"act_test_3_{uid}", uid, "佘山越野爬坡拉练", "running", f"{d3}T06:30:00", 22000, 7800, "5:54 /km", 650, 152, 195))
 
+        from utils.points_engine import refresh_user_point_balances
+        refresh_user_point_balances(conn, uid)
         conn.commit()
 
     yield uid

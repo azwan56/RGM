@@ -53,6 +53,10 @@ export function formatMeetTime(meetTimeStr: string): string {
   return `${d.getMonth() + 1}月${d.getDate()}日 (${weekdays[d.getDay()]}) ${hh}:${mm}`;
 }
 
+export const GROUP_RUN_ONGOING_MS = 4 * 3600 * 1000;
+export const GROUP_RUN_AUTO_ARCHIVE_HOURS = 24;
+export const GROUP_RUN_AUTO_ARCHIVE_MS = GROUP_RUN_AUTO_ARCHIVE_HOURS * 3600 * 1000;
+
 export function getCountdownText(meetTimeStr: string): string {
   if (!meetTimeStr) return "";
   const targetDate = parseMeetDate(meetTimeStr);
@@ -60,7 +64,11 @@ export function getCountdownText(meetTimeStr: string): string {
   const target = targetDate.getTime();
   const nowDate = new Date();
   const diffMs = target - nowDate.getTime();
-  if (diffMs < 0) return diffMs > -4 * 3600 * 1000 ? "🔥 正在进行中" : "已结束";
+  if (diffMs < 0) {
+    if (diffMs > -GROUP_RUN_ONGOING_MS) return "🔥 正在进行中";
+    if (diffMs > -GROUP_RUN_AUTO_ARCHIVE_MS) return "💬 活动互动中";
+    return "已结束";
+  }
   const diffHours = Math.floor(diffMs / 3600000);
 
   // 按自然日判断今天 / 明天 / 后天，避免周六早 8 点看周日早 6:30（相隔 22 小时 < 24h）误判为“今天开跑”
@@ -136,45 +144,93 @@ export function openRunLocation(evt: any) {
   });
 }
 
+export function isOpenPublicGroupRun(evt: any): boolean {
+  if (!evt) return false;
+  return Boolean(
+    evt.open_scope === "open_public" ||
+      evt.club_id === "__open_standalone__" ||
+      evt.is_standalone
+  );
+}
+
+function parseAutoCloseTs(evt: any): number {
+  const raw = String(evt?.auto_close_at || "").trim();
+  if (!raw) return NaN;
+  return new Date(raw.replace(" ", "T")).getTime();
+}
+
 export function isGroupRunArchived(evt: any): boolean {
   if (!evt) return false;
+  if (evt.is_closed || evt.lifecycle_status === "closed" || evt.status === "closed") return true;
   if (evt.is_archived || evt.lifecycle_status === "archived") return true;
+  const isExtendedWindow =
+    evt.lifecycle_status === "post_race" ||
+    evt.phase === "post_race" ||
+    Boolean(evt.is_race_primary) ||
+    isOpenPublicGroupRun(evt);
+  if (isExtendedWindow) {
+    const closeTs = parseAutoCloseTs(evt);
+    if (!isNaN(closeTs) && Date.now() >= closeTs) return true;
+    return evt.status === "archived";
+  }
   if (evt.status === "archived" || evt.status === "completed" || evt.status === "ended") return true;
   const ts = meetTimestamp(evt);
-  if (!isNaN(ts) && Date.now() >= ts + 4 * 3600 * 1000) return true;
+  if (!isNaN(ts) && Date.now() >= ts + GROUP_RUN_AUTO_ARCHIVE_MS) return true;
   return false;
 }
 
 /**
- * 查询「我已报名、尚未结束」的所有近期约跑（汇总所有已加入的跑团，按集合时间升序排列，最近的一场在 index 0）。
- * 开跑后 4 小时内仍视为进行中；已完成/归档约跑自动排除；没有则返回 []。
+ * 查询「我已报名、尚未结束」的所有近期约跑（汇总所有已加入的跑团 + 独立开放约跑，按集合时间升序排列）。
+ * 赛事主活动 / 开放约跑在赛后7天窗口内仍保留；常规约跑开跑后 24 小时内仍视为进行/互动中；没有则返回 []。
  */
 export async function fetchMyUpcomingGroupRuns(uid: string): Promise<any[]> {
   if (!uid || uid === "runner_001") return [];
-  const myRes: any = await request(`/api/team/my-clubs/${uid}`).catch(() => null);
-  const clubs: any[] = (myRes?.clubs || []).filter((c: any) => !c.is_access_suspended);
-  if (!clubs.length) return [];
+  const [myRes, openRes] = await Promise.all([
+    request(`/api/team/my-clubs/${uid}`).catch(() => null),
+    request(`/api/races/open-runs?user_id=${encodeURIComponent(uid)}&joined_only=1`).catch(() => null),
+  ]);
+  const clubs: any[] = ((myRes as any)?.clubs || []).filter((c: any) => !c.is_access_suspended);
   const results: any[][] = [];
   for (let i = 0; i < clubs.length; i += 6) {
     const chunk = clubs.slice(i, i + 6);
     const chunkRes = await Promise.all(
       chunk.map((c: any) =>
         request(`/api/team/${c.id}/events?user_id=${encodeURIComponent(uid)}`)
-          .then((r: any) => (r?.events || []).map((e: any) => ({ ...e, club_id: c.id, club_name: c.name })))
+          .then((r: any) =>
+            (r?.events || []).map((e: any) => ({
+              ...e,
+              club_id: c.id,
+              club_name: c.name,
+              club_type: c.club_type || e.club_type || "regular",
+            }))
+          )
           .catch(() => [])
       )
     );
     results.push(...chunkRes);
   }
-  const cutoff = Date.now() - 4 * 3600 * 1000;
+  const openRuns: any[] = ((openRes as any)?.open_runs || [])
+    .filter((e: any) => e && e.is_joined)
+    .map((e: any) => ({
+      ...e,
+      open_scope: e.open_scope || "open_public",
+      club_id: e.club_id || "__open_standalone__",
+      club_name: e.club_name || "公开约跑广场",
+    }));
+  const cutoff = Date.now() - GROUP_RUN_AUTO_ARCHIVE_MS;
   const seenIds = new Set<string>();
   const upcoming: any[] = [];
-  for (const e of ([] as any[]).concat(...results)) {
-    if (!e || !e.is_joined || isGroupRunArchived(e) || !(e.event_type === "group_run" || e.meet_time)) {
+  for (const e of ([] as any[]).concat(...results, openRuns)) {
+    if (!e || !e.is_joined || isGroupRunArchived(e) || !(e.event_type === "group_run" || e.meet_time || e.start_date)) {
       continue;
     }
+    const isExtended =
+      e.lifecycle_status === "post_race" ||
+      e.phase === "post_race" ||
+      Boolean(e.is_race_primary) ||
+      isOpenPublicGroupRun(e);
     const ts = meetTimestamp(e);
-    if (isNaN(ts) || ts < cutoff) continue;
+    if (!isExtended && (isNaN(ts) || ts < cutoff)) continue;
     const eid = String(e.id || "");
     if (eid && seenIds.has(eid)) continue;
     if (eid) seenIds.add(eid);
@@ -190,7 +246,7 @@ export async function fetchMyUpcomingGroupRuns(uid: string): Promise<any[]> {
 
 /**
  * 查询「我已报名、尚未结束」的最近一场约跑（汇总所有已加入的跑团）。
- * 开跑后 4 小时内仍视为进行中；已完成归档约跑自动排除；没有则返回 null。
+ * 开跑后 24 小时内仍视为进行/互动中；已完成归档约跑自动排除；没有则返回 null。
  */
 export async function fetchMyNextGroupRun(uid: string): Promise<any | null> {
   const list = await fetchMyUpcomingGroupRuns(uid);
@@ -204,9 +260,10 @@ export function openTeamEvents(clubId?: string) {
   uni.switchTab({ url: "/pages/team/team" });
 }
 
-/** 判断约跑是否已进入「约跑后（开跑中/已结束/已有完赛数据）」阶段 */
+/** 判断约跑是否已进入「约跑后（开跑中/已结束/已有完赛数据/赛后7天窗口）」阶段 */
 export function isGroupRunPostStage(evt: any): boolean {
   if (!evt) return false;
+  if (evt.lifecycle_status === "post_race" || evt.phase === "post_race") return true;
   if (Number(evt.completed_count || 0) > 0) return true;
   if (evt.status === "completed" || evt.status === "ended" || evt.status === "archived" || evt.is_archived) return true;
   const ts = meetTimestamp(evt);
@@ -222,13 +279,24 @@ export function buildGroupRunSharePayload(
   stage: "pre" | "post" = "pre",
   posterImg?: string
 ) {
-  const cId = evt?.club_id || "";
+  const isOpenPublic = isOpenPublicGroupRun(evt);
+  const cId = evt?.club_id || (isOpenPublic ? "__open_standalone__" : "");
   const eId = evt?.id || evt?.event_id || "";
-  const cName = clubName || evt?.club_name || "万跑跑团";
+  const cName = clubName || evt?.club_name || "万跑团";
   const eTitle = evt?.title || "跑团约跑";
   const timeText = formatMeetTime(evt?.meet_time || evt?.start_date || "");
   const inviterParam = inviterUid ? `&inviter_uid=${encodeURIComponent(inviterUid)}` : "";
   const isPost = stage === "post";
+  if (isOpenPublic) {
+    const title = isPost
+      ? `🏆 开放约跑完赛战报｜${eTitle}`
+      : `🌐 开放约跑 · 不限跑团一键报名｜${eTitle}${timeText ? `（${timeText}）` : ""}`;
+    return {
+      title,
+      path: `/pages/group-run/group-run?club_id=${encodeURIComponent(cId)}&event_id=${encodeURIComponent(eId)}&open=1&invite=1&stage=${stage}${inviterParam}`,
+      imageUrl: posterImg || evt?.cover_image || undefined,
+    };
+  }
   const title = isPost
     ? `🏆 完赛战报｜【${cName}】${eTitle}`
     : `🏃 约跑邀请｜${eTitle}（${timeText}）`;
@@ -240,12 +308,19 @@ export function buildGroupRunSharePayload(
 }
 
 /** 打开约跑详情页，支持指定 stage='pre'（约跑前集结）或 stage='post'（约跑后完赛战报）以及自动弹出海报 */
-export function openGroupRunDetail(clubId: string, eventId: string, stage?: "pre" | "post", openPoster?: boolean) {
+export function openGroupRunDetail(
+  clubId: string,
+  eventId: string,
+  stage?: "pre" | "post",
+  openPoster?: boolean,
+  openPublic?: boolean
+) {
   if (!clubId || !eventId) return;
   const stageParam = stage ? `&stage=${stage}` : "";
   const posterParam = openPoster ? "&poster=1" : "";
+  const openParam = openPublic || clubId === "__open_standalone__" ? "&open=1" : "";
   uni.navigateTo({
-    url: `/pages/group-run/group-run?club_id=${encodeURIComponent(clubId)}&event_id=${encodeURIComponent(eventId)}${stageParam}${posterParam}`,
+    url: `/pages/group-run/group-run?club_id=${encodeURIComponent(clubId)}&event_id=${encodeURIComponent(eventId)}${stageParam}${posterParam}${openParam}`,
   });
 }
 

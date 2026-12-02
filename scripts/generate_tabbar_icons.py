@@ -87,7 +87,7 @@ def draw_train(color):
     return img
 
 # ──────────────────────────────────────────────────────────────
-# iOS App 同款风格图标（与 ios/RGM/Views/MainTabView.swift 的 Tab 图标造型一致）
+# iOS App 同款风格图标（与独立仓库 rgm-cn-ios 中 MainTabView.swift 的 Tab 图标造型一致）
 # SF Symbols 授权不允许在非 Apple 平台使用，这里按相同造型自行绘制。
 # 以 4 倍尺寸绘制后缩小，获得平滑抗锯齿边缘。
 # ──────────────────────────────────────────────────────────────

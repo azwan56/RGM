@@ -5,7 +5,7 @@
       <text class="pp-title">用户隐私保护提示</text>
       <text class="pp-desc">
         使用前请阅读
-        <text class="pp-link" @click="openContract">{{ contractName || "《万跑跑团助手小程序隐私保护指引》" }}</text>
+        <text class="pp-link" @click="openContract">{{ contractName || "《万跑团小程序隐私保护指引》" }}</text>
         。我们仅在上传头像、保存战报、复制邀请码、集合定位及训练诊断中处理必要信息，绝不向第三方出售或共享。
       </text>
       <text class="pp-sub">不同意仍可浏览，但上述功能将受限。</text>

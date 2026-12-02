@@ -176,7 +176,7 @@
           </view>
         </view>
 
-        <!-- ── Minimalist 2-Tab Segmented Switcher ── -->
+        <!-- ── 3-Tab Segmented Switcher ── -->
         <view class="rgm-seg-bar" style="margin-bottom: 20rpx;">
           <view
             class="rgm-seg-item"
@@ -191,6 +191,13 @@
             @click="switchRankTab('feed')"
           >
             打卡动态{{ feed.length ? ` (${feed.length})` : '' }}
+          </view>
+          <view
+            class="rgm-seg-item"
+            :class="{ active: activeRankTab === 'points' }"
+            @click="switchRankTab('points')"
+          >
+            ✨ 积分榜
           </view>
         </view>
 
@@ -348,7 +355,7 @@
           </view>
         </view>
 
-      <!-- ── SECTION 2: 🔥 跑团打卡动态 · 跑步记录与AI点评 ── -->
+      <!-- ── SECTION 2: 🔥 跑团打卡动态 · 跑步记录与复盘 ── -->
       <view v-if="activeRankTab === 'feed'" class="section-card" id="feed-section">
         <view class="card-header-row">
           <view class="title-with-icon">
@@ -457,7 +464,7 @@
               @click="toggleExpandFeedNote(act.id)"
             >
               <view class="rk-cb-head">
-                <text class="rk-cb-title">Canova 教练点评 · AI生成（人工智能生成，仅供参考）</text>
+                <text class="rk-cb-title">Canova 训练复盘（仅供参考）</text>
                 <text class="rk-cb-toggle">{{ expandedFeedNoteIds[act.id] ? '收起' : '展开' }}</text>
               </view>
               <text
@@ -466,17 +473,6 @@
               >
                 {{ formatCleanJournal(act.ai_journal) || "点评生成中..." }}
               </text>
-            </view>
-
-            <!-- Public Club Captain Cheer Bubble -->
-            <view v-if="act.captain_cheer" class="coach-bubble captain-bubble">
-              <view class="coach-badge-row">
-                <view class="coach-badge-left">
-                  <text class="coach-badge-title captain-title">{{ act.captain_cheer_meta?.captain_title || "团长加油" }}</text>
-                </view>
-                <text class="ai-comment-tip">全员可见</text>
-              </view>
-              <text class="coach-comment-text">{{ act.captain_cheer }}</text>
             </view>
 
             <!-- Layer 3: Compact Interaction Bar + 4 Quick Praise Pills + Collapsible Threads -->
@@ -665,6 +661,70 @@
           <text class="empty-text">当前筛选分类暂无打卡记录</text>
         </view>
       </view>
+
+      <!-- ── SECTION 3: ✨ 本团万跑积分榜 (本月 / 本年 / 总榜) ── -->
+      <view v-if="activeRankTab === 'points'" class="section-card" id="points-section">
+        <view class="card-header-row">
+          <view class="title-with-icon">
+            <text class="icon">✨</text>
+            <text class="card-title">跑团积分榜</text>
+            <text v-if="clubPointsBoard.length" class="count-badge">({{ clubPointsBoard.length }}人)</text>
+          </view>
+          <text class="pts-detail-link" @click="goToPointsPage">全平台榜 & 明细 ›</text>
+        </view>
+
+        <view class="pts-range-tabs">
+          <view
+            v-for="rg in [
+              { label: '本月', val: 'month' },
+              { label: '本年', val: 'year' },
+              { label: '总榜', val: 'all' }
+            ]"
+            :key="rg.val"
+            class="pts-range-chip"
+            :class="{ active: pointsTimeRange === rg.val }"
+            @click="selectPointsRange(rg.val as 'month' | 'year' | 'all')"
+          >
+            <text>{{ rg.label }}</text>
+          </view>
+        </view>
+
+        <view v-if="myPointsEntry" class="pts-my-bar">
+          <text class="pts-my-left">我的排名 #{{ myPointsEntry.rank }} · 总积分 {{ myPointsEntry.lifetime_points ?? myPointsEntry.points }}</text>
+          <text class="pts-my-right">{{ myPointsEntry.points }} 分</text>
+        </view>
+
+        <view v-if="loadingClubPoints" class="empty-box">
+          <text class="empty-text">正在加载跑团积分榜...</text>
+        </view>
+        <view v-else-if="clubPointsBoard.length === 0" class="empty-box">
+          <text class="empty-icon">✨</text>
+          <text class="empty-text">本期暂无积分排行数据</text>
+        </view>
+        <view v-else class="pts-rank-list">
+          <view
+            v-for="item in clubPointsBoard"
+            :key="item.user_id"
+            class="pts-rank-row"
+            :class="{ 'is-me': item.user_id === user?.id }"
+          >
+            <text class="pts-rank-idx">{{ item.rank <= 3 ? ['🥇', '🥈', '🥉'][item.rank - 1] : `#${item.rank}` }}</text>
+            <image
+              class="pts-rank-avatar"
+              :src="item.avatar_url || '/static/defaults/default-avatar.svg'"
+              mode="aspectFill"
+            />
+            <view class="pts-rank-info">
+              <text class="pts-rank-name">{{ item.display_name || '跑者' }}</text>
+              <text class="pts-rank-sub">累计总积分 {{ item.lifetime_points ?? item.points }}</text>
+            </view>
+            <view class="pts-rank-score-wrap">
+              <text class="pts-rank-score">{{ item.points }}</text>
+              <text class="pts-rank-unit">积分</text>
+            </view>
+          </view>
+        </view>
+      </view>
     </view>
     </view>
 
@@ -793,7 +853,6 @@
     <PersonalShareCardModal
       :visible="showPersonalShareModal"
       :activity-id="shareCardActivityId"
-      :target-uid="shareCardTargetUid"
       @close="showPersonalShareModal = false"
     />
     <!-- 微信隐私保护指引授权弹窗 -->
@@ -828,7 +887,6 @@ import {
 const selectedTrackActivity = ref<any>(null);
 const showPersonalShareModal = ref(false);
 const shareCardActivityId = ref<string>("");
-const shareCardTargetUid = ref<string>("");
 
 function openTrackModal(act: any) {
   selectedTrackActivity.value = act;
@@ -837,10 +895,14 @@ function openTrackModal(act: any) {
 function handleShareCardFromTrack(actId?: string) {
   const curAct = selectedTrackActivity.value;
   const resolvedActId = actId || curAct?.id || curAct?.activity_id || "";
-  const resolvedUid = curAct?.user_id || user.value?.id || getStoredUser()?.id || "";
+  const myUid = String(user.value?.id || getStoredUser()?.id || "").trim();
+  const actOwnerUid = String(curAct?.user_id || "").trim();
+  if (!myUid || !actOwnerUid || actOwnerUid !== myUid) {
+    uni.showToast({ title: "仅本人可分享自己的打卡记录", icon: "none" });
+    return;
+  }
   selectedTrackActivity.value = null;
   shareCardActivityId.value = resolvedActId;
-  shareCardTargetUid.value = resolvedUid;
   showPersonalShareModal.value = true;
 }
 
@@ -992,17 +1054,58 @@ function openQuickPraise(act: any, preset: string) {
 }
 
 // ── 英雄榜视图切换 & 折叠分页状态（默认展示前 10 名） ──
-const activeRankTab = ref<"rank" | "feed">("rank");
+const activeRankTab = ref<"rank" | "feed" | "points">("rank");
 const rankPageSize = ref(10);
 const currentRankPage = ref(1);
 const isRankExpanded = ref(true);
 
-function switchRankTab(tab: "rank" | "feed") {
+const pointsTimeRange = ref<"month" | "year" | "all">("month");
+const clubPointsBoard = ref<any[]>([]);
+const myPointsEntry = ref<any>(null);
+const loadingClubPoints = ref(false);
+
+function goToPointsPage() {
+  uni.navigateTo({ url: "/pages/points/points" });
+}
+
+async function loadClubPointsLeaderboard(explicitClubId?: string) {
+  const cid = explicitClubId || currentClub.value?.id;
+  if (!cid) return;
+  loadingClubPoints.value = true;
+  try {
+    const uid = user.value?.id || getStoredUser()?.id || "";
+    const qs = [
+      "scope=club",
+      `club_id=${encodeURIComponent(cid)}`,
+      `time_range=${encodeURIComponent(pointsTimeRange.value)}`,
+      "limit=50",
+    ];
+    if (uid) qs.push(`uid=${encodeURIComponent(uid)}`);
+    const res: any = await request(`/api/points/leaderboard?${qs.join("&")}`);
+    clubPointsBoard.value = Array.isArray(res?.leaderboard) ? res.leaderboard : [];
+    myPointsEntry.value = res?.my_entry || null;
+  } catch {
+    clubPointsBoard.value = [];
+    myPointsEntry.value = null;
+  } finally {
+    loadingClubPoints.value = false;
+  }
+}
+
+function selectPointsRange(range: "month" | "year" | "all") {
+  pointsTimeRange.value = range;
+  loadClubPointsLeaderboard();
+}
+
+function switchRankTab(tab: "rank" | "feed" | "points") {
   if (activeRankTab.value === tab) return;
   activeRankTab.value = tab;
+  if (tab === "points") {
+    loadClubPointsLeaderboard();
+  }
   trackClick(
     "rank_view_switch",
-    tab === "rank" ? "榜单Tab: 本月英雄榜" : "榜单Tab: 打卡动态",
+    tab === "rank" ? "榜单Tab: 本月英雄榜" : tab === "feed" ? "榜单Tab: 打卡动态" : "榜单Tab: 积分榜",
     { club_id: currentClub.value?.id, tab }
   );
 }
@@ -1288,6 +1391,7 @@ function getCountdownText(meetTimeStr: string) {
     const diffMs = target - nowDate.getTime();
     if (diffMs < 0) {
       if (diffMs > -4 * 3600 * 1000) return "🔥 正在进行中";
+      if (diffMs > -24 * 3600 * 1000) return "💬 活动互动中";
       return "已结束";
     }
     const diffHours = Math.floor(diffMs / (3600 * 1000));
@@ -1332,7 +1436,7 @@ const upcomingGroupRuns = computed(() => {
       const cleanStr = sanitizeMeetTimeStr(e.meet_time || e.start_date || "");
       if (!cleanStr) return true;
       const t = new Date(cleanStr.replace(/-/g, "/")).getTime();
-      return isNaN(t) || t > (now - 4 * 3600 * 1000);
+      return isNaN(t) || t > (now - 24 * 3600 * 1000);
     })
     .sort((a: any, b: any) => {
       const cleanA = sanitizeMeetTimeStr(a.meet_time || a.start_date || "");
@@ -1565,6 +1669,9 @@ async function loadRankData(preferredClubId?: string) {
       currentRole.value = targetClub.role || "member";
       const clubId = targetClub.id;
       const clubChanged = Boolean(prevClubId && prevClubId !== clubId);
+      if (activeRankTab.value === "points") {
+        loadClubPointsLeaderboard(clubId);
+      }
 
       if (targetClub.is_access_suspended) {
         isRankSuspended.value = true;
@@ -1894,6 +2001,8 @@ onLoad((options: any) => {
   if (options?.section === "feed") {
     activeRankTab.value = "feed";
     pendingScrollToFeed = true;
+  } else if (options?.section === "points") {
+    activeRankTab.value = "points";
   }
 });
 
@@ -3267,7 +3376,7 @@ onShareTimeline(() => {
   font-weight: bold;
 }
 
-/* AI Coach Bubble */
+/* Coach Bubble */
 .coach-bubble {
   background: var(--rgm-brand-tint, linear-gradient(135deg, rgba(191, 90, 242, 0.12) 0%, rgba(10, 132, 255, 0.08) 100%));
   border: 1rpx solid var(--rgm-brand-line, rgba(191, 90, 242, 0.25));
@@ -3937,5 +4046,116 @@ onShareTimeline(() => {
   background: var(--rgm-card-2);
   border: 1rpx solid var(--rgm-line);
   color: var(--rgm-ink-2);
+}
+.pts-detail-link {
+  font-size: 22rpx;
+  font-weight: 700;
+  color: var(--rgm-brand-text, var(--rgm-brand));
+}
+.pts-range-tabs {
+  display: flex;
+  gap: 12rpx;
+  margin-bottom: 18rpx;
+}
+.pts-range-chip {
+  flex: 1;
+  text-align: center;
+  padding: 10rpx 0;
+  border-radius: 12rpx;
+  background: var(--rgm-card-2);
+  border: 1rpx solid var(--rgm-line);
+  font-size: 24rpx;
+  color: var(--rgm-ink-2);
+}
+.pts-range-chip.active {
+  background: var(--rgm-brand);
+  color: #ffffff;
+  border-color: var(--rgm-brand);
+  font-weight: 700;
+}
+.pts-my-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 14rpx 18rpx;
+  border-radius: 14rpx;
+  background: var(--rgm-tint);
+  border: 1rpx solid var(--rgm-brand-line, var(--rgm-line));
+  margin-bottom: 16rpx;
+}
+.pts-my-left {
+  font-size: 23rpx;
+  font-weight: 700;
+  color: var(--rgm-ink);
+}
+.pts-my-right {
+  font-size: 26rpx;
+  font-weight: 900;
+  color: var(--rgm-brand-text, var(--rgm-brand));
+}
+.pts-rank-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+}
+.pts-rank-row {
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
+  padding: 16rpx 18rpx;
+  border-radius: 16rpx;
+  background: var(--rgm-card-2);
+  border: 1rpx solid var(--rgm-line);
+}
+.pts-rank-row.is-me {
+  border-color: var(--rgm-brand);
+  background: var(--rgm-tint);
+}
+.pts-rank-idx {
+  width: 52rpx;
+  text-align: center;
+  font-size: 26rpx;
+  font-weight: 800;
+  color: var(--rgm-ink-2);
+}
+.pts-rank-avatar {
+  width: 66rpx;
+  height: 66rpx;
+  border-radius: 50%;
+  background: var(--rgm-card);
+  flex-shrink: 0;
+}
+.pts-rank-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+}
+.pts-rank-name {
+  font-size: 26rpx;
+  font-weight: 700;
+  color: var(--rgm-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pts-rank-sub {
+  font-size: 20rpx;
+  color: var(--rgm-ink-3);
+}
+.pts-rank-score-wrap {
+  text-align: right;
+}
+.pts-rank-score {
+  display: block;
+  font-size: 28rpx;
+  font-weight: 900;
+  color: var(--rgm-ink);
+}
+.pts-rank-unit {
+  display: block;
+  font-size: 19rpx;
+  color: var(--rgm-ink-3);
 }
 </style>

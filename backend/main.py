@@ -18,7 +18,7 @@ from config import settings
 from middleware.auth import SupabaseAuthMiddleware
 from utils.local_store import db_connect
 
-from routers import auth, sync, coach, profile, science, team, miniapp, admin, organization, notifications, community, assistant
+from routers import auth, sync, coach, profile, science, team, miniapp, admin, organization, notifications, community, assistant, race_hub, points
 from scheduler.tasks import start_scheduler, stop_scheduler
 
 _DEFAULT_SVG_ASSETS = {
@@ -47,6 +47,21 @@ async def lifespan(app: FastAPI):
     # Startup
     _ensure_default_static_assets()
     try:
+        from utils.race_squad_store import (
+            close_expired_race_squads_and_open_runs,
+            seed_initial_race_catalog_and_squads,
+        )
+        seed_initial_race_catalog_and_squads()
+        close_expired_race_squads_and_open_runs(force=True)
+    except Exception as e:
+        print(f"[startup] Race hub seed/lifecycle failed: {e}")
+    try:
+        from utils.local_store import LocalStore
+        LocalStore.backfill_primary_clubs()
+        LocalStore.notify_captains_report_rule_update()
+    except Exception as e:
+        print(f"[startup] Primary club backfill / captain notify warning: {e}")
+    try:
         start_scheduler()
     except Exception as e:
         print(f"[startup] Scheduler start failed: {e}")
@@ -56,8 +71,8 @@ async def lifespan(app: FastAPI):
 
 _is_prod = settings.ENVIRONMENT.lower() == "production"
 app = FastAPI(
-    title="万跑跑团助手 API",
-    description="基于阿里云 + 多品牌手表直连 + 微信小程序与 Web 一体化的万跑跑团助手与 Canova 科学教练系统",
+    title="万跑团 API",
+    description="基于阿里云 + 多品牌手表直连 + 微信小程序与 Web 一体化的万跑团与 Canova 科学教练系统",
     version="2.0.0-cn",
     docs_url=None if _is_prod else "/docs",
     redoc_url=None,
@@ -91,6 +106,10 @@ avatars_dir = os.path.join(os.path.dirname(__file__), "data", "avatars")
 os.makedirs(avatars_dir, exist_ok=True)
 app.mount("/api/avatars", StaticFiles(directory=avatars_dir), name="avatars")
 
+race_logos_dir = os.path.join(os.path.dirname(__file__), "static", "race_logos")
+os.makedirs(race_logos_dir, exist_ok=True)
+app.mount("/api/race-logos", StaticFiles(directory=race_logos_dir), name="race_logos")
+
 race_photos_dir = os.path.join(os.path.dirname(__file__), "data", "race_photos")
 os.makedirs(race_photos_dir, exist_ok=True)
 app.mount("/api/race-photos", StaticFiles(directory=race_photos_dir), name="race_photos")
@@ -98,6 +117,10 @@ app.mount("/api/race-photos", StaticFiles(directory=race_photos_dir), name="race
 showcase_photos_dir = os.path.join(os.path.dirname(__file__), "data", "showcase_photos")
 os.makedirs(showcase_photos_dir, exist_ok=True)
 app.mount("/api/showcase-photos", StaticFiles(directory=showcase_photos_dir), name="showcase_photos")
+
+poster_assets_dir = os.path.join(os.path.dirname(__file__), "static", "poster-assets")
+os.makedirs(poster_assets_dir, exist_ok=True)
+app.mount("/api/poster-assets", StaticFiles(directory=poster_assets_dir), name="poster_assets")
 
 # 4. Include Routers
 app.include_router(auth.router,     prefix="/api/auth",     tags=["认证与佳明直连"])
@@ -112,6 +135,8 @@ app.include_router(admin.router,    prefix="/api/admin",    tags=["平台超级�
 app.include_router(notifications.router, prefix="/api",     tags=["系统通知与消息推送"])
 app.include_router(community.router, prefix="/api/community", tags=["社区脉冲·寻搭子·宣传展厅·靶向纳新"])
 app.include_router(assistant.router, prefix="/api/assistant", tags=["AI操作助手与语音引导"])
+app.include_router(race_hub.router, prefix="/api/races", tags=["赛事跑团·全球赛历·公开约跑"])
+app.include_router(points.router, prefix="/api/points", tags=["万跑积分制"])
 
 from typing import Optional
 
@@ -134,7 +159,7 @@ def api_coros_disconnect_alias(request: auth.CorosUnbindRequest, authorization: 
 @app.get("/")
 def read_root():
     return {
-        "name": "万跑跑团助手 API",
+        "name": "万跑团 API",
         "status": "online",
         "cloud": "Alibaba Cloud",
         "database": "SQLite WAL (LocalStore)",
@@ -165,7 +190,7 @@ def get_privacy_policy():
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>万跑跑团助手 - 用户隐私政策</title>
+    <title>万跑团 - 用户隐私政策</title>
     <style>
         body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; line-height: 1.6; max-width: 800px; margin: 0 auto; padding: 24px; color: #222; background: #fafafa; }
         .card { background: #fff; padding: 32px; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.06); }
@@ -177,9 +202,9 @@ def get_privacy_policy():
 </head>
 <body>
     <div class="card">
-        <h1>万跑跑团助手 · 隐私政策</h1>
+        <h1>万跑团 · 隐私政策</h1>
         <p>更新日期：2026年10月1日</p>
-        <p>欢迎使用万跑跑团助手（以下简称“本应用”）。我们高度重视用户的隐私保护与个人信息安全。本隐私政策旨在向您说明我们如何收集、使用、存储及保护您的个人信息。</p>
+        <p>欢迎使用万跑团（以下简称“本应用”）。我们高度重视用户的隐私保护与个人信息安全。本隐私政策旨在向您说明我们如何收集、使用、存储及保护您的个人信息。</p>
         
         <h2>1. 我们收集的信息</h2>
         <ul>
@@ -212,7 +237,7 @@ def get_scientific_citations():
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>万跑跑团助手 - 运动生理学理论来源、文献引用与健康免责声明</title>
+    <title>万跑团 - 运动生理学理论来源、文献引用与健康免责声明</title>
     <style>
         body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; line-height: 1.6; max-width: 820px; margin: 0 auto; padding: 24px; color: #222; background: #f8fafc; }
         .card { background: #fff; padding: 32px; border-radius: 14px; box-shadow: 0 2px 10px rgba(0,0,0,0.06); }
@@ -234,7 +259,7 @@ def get_scientific_citations():
 
         <div class="disclaimer-box">
             <strong>⚠️ 运动健康与医学免责声明 (Medical & Health Disclaimer)</strong>
-            万跑跑团助手所展示的体能与疲劳模型（CTL/ATL/TSB）、心率区间划分（Karvonen）、跑力与完赛预测（Daniels VDOT）以及 Canova AI 教练的训练建议，均基于公开发表的运动生理学经典数学模型与耐力训练学术理论。上述计算模型与分析建议仅作为耐力跑者与教练日常科学训练的参考依据，<strong>不构成任何临床诊断、医疗健康处方或医学治疗方案</strong>。在开始任何高强度耐力跑步训练或备战马拉松前，请务必咨询专业医疗机构及执业医师。
+            万跑团所展示的体能与疲劳模型（CTL/ATL/TSB）、心率区间划分（Karvonen）、跑力与完赛预测（Daniels VDOT）以及 Canova 教练的训练建议，均基于公开发表的运动生理学经典数学模型与耐力训练学术理论。上述计算模型与分析建议仅作为耐力跑者与教练日常科学训练的参考依据，<strong>不构成任何临床诊断、医疗健康处方或医学治疗方案</strong>。在开始任何高强度耐力跑步训练或备战马拉松前，请务必咨询专业医疗机构及执业医师。
         </div>
 
         <h2>1. Banister 冲动-响应体能与疲劳模型 (CTL / ATL / TSB)</h2>
@@ -265,7 +290,7 @@ def get_scientific_citations():
         <div class="citation-item">
             <div class="citation-title">Marathon Training: A Scientific Approach</div>
             <div class="citation-meta">Canova, R. (1999). New Studies in Athletics, International Association of Athletics Federations (IAAF), 14(4), 27–42.</div>
-            <p>应用场景：Canova AI 教练的专项化配速矩阵（基础期、预备期、专项期、特异期）构建、长距离阻断期（Special Block）课表设计与马拉松特异耐力发展指导。</p>
+            <p>应用场景：Canova 教练的专项化配速矩阵（基础期、预备期、专项期、特异期）构建、长距离阻断期（Special Block）课表设计与马拉松特异耐力发展指导。</p>
             <div>学术引文索引：<a href="https://worldathletics.org" target="_blank" rel="noopener">World Athletics (IAAF) Coaching Literature</a></div>
         </div>
 

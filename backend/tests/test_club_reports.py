@@ -85,7 +85,7 @@ def test_club_periodic_reports_and_permissions():
     assert "战报荣耀跑团" in w_data["forward_text"]
     assert "【荣耀榜单 Top 3】" in w_data["forward_text"]
 
-    # Verify member_progress_list & targets
+    # Verify member_progress_list & targets (unset users default to 0.0 / 未设定)
     assert "member_progress_list" in w_data
     assert len(w_data["member_progress_list"]) >= 2
     for prog in w_data["member_progress_list"]:
@@ -94,8 +94,9 @@ def test_club_periodic_reports_and_permissions():
         assert "completion_rate" in prog
         assert "is_achieved" in prog
         assert "status" in prog
-        assert prog["target_km"] > 0
-    assert w_data["total_target_km"] > 0
+        assert prog["target_km"] == 0.0
+        assert prog["status"] == "未设定"
+    assert w_data["total_target_km"] == 0.0
     assert "team_completion_rate" in w_data
     assert "achieved_members_count" in w_data
     assert "【全员跑量目标与完成度】" in w_data["forward_text"]
@@ -108,15 +109,14 @@ def test_club_periodic_reports_and_permissions():
     assert round(m_data["total_distance_km"], 1) == 44.1
     assert "member_progress_list" in m_data
     assert len(m_data["member_progress_list"]) >= 2
-    assert m_data["member_progress_list"][0]["target_km"] > 0
+    assert m_data["member_progress_list"][0]["target_km"] == 0.0
 
-    # 7b. Test Past Period: status should be 未达标 instead of 进行中
-    res_past = client.get(f"/api/team/{club_id}/reports", params={"operator_uid": owner_uid, "period_type": "month", "year": 2025, "period_index": 1})
-    assert res_past.status_code == 200
-    past_data = res_past.json()
-    assert past_data["is_past_period"] is True
-    unachieved = next(p for p in past_data["member_progress_list"] if not p["is_achieved"])
-    assert unachieved["status"] == "未达标"
+    # 7b. Test Past Period before goals are set: status should be 未设定
+    res_past_unset = client.get(f"/api/team/{club_id}/reports", params={"operator_uid": owner_uid, "period_type": "month", "year": 2025, "period_index": 1})
+    assert res_past_unset.status_code == 200
+    past_unset_data = res_past_unset.json()
+    assert past_unset_data["is_past_period"] is True
+    assert all(p["status"] == "未设定" for p in past_unset_data["member_progress_list"])
 
     # 8. Set custom goal for member_1 and re-verify
     LocalStore.upsert_goal(member_1, {
@@ -126,12 +126,21 @@ def test_club_periodic_reports_and_permissions():
     })
     res_custom = client.get(f"/api/team/{club_id}/reports", params={"operator_uid": owner_uid, "period_type": "week"})
     custom_data = res_custom.json()
+    assert custom_data["total_target_km"] == 20.0
     m1_item = next(p for p in custom_data["member_progress_list"] if p["user_id"] == member_1)
     assert m1_item["target_km"] == 20.0
     assert m1_item["distance_km"] == 23.0 # 15 + 8
     assert m1_item["is_achieved"] is True
     assert m1_item["status"] == "已达标"
     assert m1_item["completion_rate"] == 115.0
+
+    # Past period once member_1 has a goal set should show 未达标
+    res_past = client.get(f"/api/team/{club_id}/reports", params={"operator_uid": owner_uid, "period_type": "month", "year": 2025, "period_index": 1})
+    assert res_past.status_code == 200
+    past_data = res_past.json()
+    assert past_data["is_past_period"] is True
+    m1_past = next(p for p in past_data["member_progress_list"] if p["user_id"] == member_1)
+    assert m1_past["status"] == "未达标"
 
     # 9. Owner Export Test: PlainText download
     res_export = client.get(f"/api/team/{club_id}/reports/export", params={"operator_uid": owner_uid, "period_type": "week"})

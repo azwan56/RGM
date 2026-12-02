@@ -1,6 +1,6 @@
 from fastapi import APIRouter, HTTPException, BackgroundTasks, Request, Header
 from pydantic import BaseModel
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, Tuple
 import os
 import hashlib
 import logging
@@ -109,6 +109,7 @@ PENDING_COROS_2FA_ADAPTERS: Dict[str, Any] = {}
 _PENDING_LOCK = threading.Lock()
 _PENDING_TTL_SECONDS = 300
 _PENDING_MAX_ENTRIES = 256
+_GARMIN_BIND_LOCKS: Dict[str, threading.Lock] = {}
 
 
 def _set_pending_adapter(store: Dict[str, Any], key: str, adapter: Any) -> None:
@@ -124,10 +125,14 @@ def _set_pending_adapter(store: Dict[str, Any], key: str, adapter: Any) -> None:
         while len(store) >= _PENDING_MAX_ENTRIES:
             oldest_key = next(iter(store))
             store.pop(oldest_key, None)
-        store[key] = {"adapter": adapter, "expires_at": now + _PENDING_TTL_SECONDS}
+        store[key] = {
+            "adapter": adapter,
+            "created_at": now,
+            "expires_at": now + _PENDING_TTL_SECONDS,
+        }
 
 
-def _get_pending_adapter(store: Dict[str, Any], key: str) -> Any:
+def _get_pending_adapter_entry(store: Dict[str, Any], key: str) -> Optional[Dict[str, Any]]:
     now = _auth_time.time()
     with _PENDING_LOCK:
         entry = store.get(key)
@@ -137,8 +142,76 @@ def _get_pending_adapter(store: Dict[str, Any], key: str) -> Any:
             if float(entry.get("expires_at") or 0.0) <= now:
                 store.pop(key, None)
                 return None
-            return entry.get("adapter")
-        return entry
+            return dict(entry)
+        return {"adapter": entry, "created_at": 0.0, "expires_at": now + _PENDING_TTL_SECONDS}
+
+
+def _get_pending_adapter(store: Dict[str, Any], key: str) -> Any:
+    entry = _get_pending_adapter_entry(store, key)
+    return entry.get("adapter") if entry else None
+
+
+def _get_garmin_bind_lock(email_key: str) -> threading.Lock:
+    with _PENDING_LOCK:
+        lock = _GARMIN_BIND_LOCKS.get(email_key)
+        if lock is None:
+            if len(_GARMIN_BIND_LOCKS) >= _PENDING_MAX_ENTRIES:
+                for k in list(_GARMIN_BIND_LOCKS.keys()):
+                    cand = _GARMIN_BIND_LOCKS[k]
+                    if not cand.locked():
+                        _GARMIN_BIND_LOCKS.pop(k, None)
+                        break
+            lock = threading.Lock()
+            _GARMIN_BIND_LOCKS[email_key] = lock
+        return lock
+
+
+def _find_recent_pending_mfa(
+    email_key: str,
+    primary_domain: str,
+    alt_domain: str,
+    password: str,
+    max_age_sec: float = 20.0,
+) -> Optional[Tuple[Any, str]]:
+    now = _auth_time.time()
+    for dom in (primary_domain, alt_domain):
+        entry = _get_pending_adapter_entry(PENDING_MFA_ADAPTERS, f"{email_key}::{dom}")
+        if not entry:
+            continue
+        adapter = entry.get("adapter")
+        created_at = float(entry.get("created_at") or 0.0)
+        if (
+            adapter
+            and getattr(adapter, "client", None)
+            and getattr(adapter, "password", None) == password
+            and (now - created_at) < max_age_sec
+        ):
+            resolved_dom = getattr(adapter, "domain", None) or dom
+            return adapter, resolved_dom
+    return None
+
+
+def _can_skip_garmin_relogin(
+    existing_p: Optional[Dict[str, Any]],
+    account: str,
+    password: str,
+    domain: str,
+) -> bool:
+    if not existing_p or not account or not password:
+        return False
+    saved_pwd = decrypt_string(existing_p.get("garmin_encrypted_password", ""))
+    if not saved_pwd or saved_pwd != password:
+        return False
+    saved_dom = str(existing_p.get("garmin_domain") or "garmin.cn").lower().strip()
+    saved_dom = "garmin.com" if ("garmin.com" in saved_dom or saved_dom in ("global", "us")) else "garmin.cn"
+    if saved_dom != domain:
+        return False
+    probe = GarminAdapter(email=account, password=password, domain=domain)
+    if not os.path.exists(probe.token_path):
+        return False
+    if os.path.exists(probe.auth_blocked_path):
+        return False
+    return True
 
 
 def _pop_pending_adapter(store: Dict[str, Any], key: str) -> Any:
@@ -888,9 +961,10 @@ def device_login(request: DeviceLoginRequest, background_tasks: BackgroundTasks,
         else:
             domain = "garmin.cn"
 
-        email_key = f"{account.lower()}::{domain}"
+        acct_lower = account.lower()
+        email_key = f"{acct_lower}::{domain}"
         alt_garmin_dom = "garmin.com" if domain == "garmin.cn" else "garmin.cn"
-        alt_email_key = f"{account.lower()}::{alt_garmin_dom}"
+        alt_email_key = f"{acct_lower}::{alt_garmin_dom}"
         existing_p = LocalStore.get_profile_by_garmin_email(account)
         password_verified = False
         if request.mfa_code:
@@ -899,35 +973,47 @@ def device_login(request: DeviceLoginRequest, background_tasks: BackgroundTasks,
             if not adapter:
                 adapter = _get_pending_adapter(PENDING_MFA_ADAPTERS, alt_email_key)
                 if adapter:
-                    domain = alt_garmin_dom
+                    domain = getattr(adapter, "domain", None) or alt_garmin_dom
                     resolved_mfa_key = alt_email_key
             if not adapter or not getattr(adapter, "client", None):
                 raise HTTPException(status_code=400, detail="安全验证码会话已过期，请重新点击登录获取新验证码")
             ok = adapter.complete_mfa(request.mfa_code)
             if not ok:
                 raise HTTPException(status_code=400, detail=adapter.last_error or "验证码错误或已失效")
+            domain = getattr(adapter, "domain", None) or domain
             _pop_pending_adapter(PENDING_MFA_ADAPTERS, resolved_mfa_key)
             password_verified = True
-        elif existing_p:
-            saved_pwd = decrypt_string(existing_p.get("garmin_encrypted_password", ""))
-            if saved_pwd and saved_pwd == pwd:
-                password_verified = True
+        elif _can_skip_garmin_relogin(existing_p, account, pwd, domain):
+            password_verified = True
 
         if not password_verified:
-            adapter = GarminAdapter(email=account, password=pwd, domain=domain)
-            if HAS_GARMINCONNECT:
-                ok = adapter.login(use_token=False)
-                if not ok:
-                    if adapter.needs_mfa:
-                        _set_pending_adapter(PENDING_MFA_ADAPTERS, email_key, adapter)
-                        return {
-                            "success": False,
-                            "needs_mfa": True,
-                            "message": "佳明官方已向您的注册邮箱或手机发送安全验证码，请输入验证码完成登录",
-                            "email": account,
-                            "domain": domain
-                        }
-                    raise HTTPException(status_code=400, detail=adapter.last_error or f"佳明账号或密码错误（区域：{domain}）")
+            with _get_garmin_bind_lock(acct_lower):
+                recent = _find_recent_pending_mfa(acct_lower, domain, alt_garmin_dom, pwd)
+                if recent:
+                    _, pending_domain = recent
+                    return {
+                        "success": False,
+                        "needs_mfa": True,
+                        "message": "佳明官方已向您的注册邮箱或手机发送安全验证码，请输入验证码完成登录",
+                        "email": account,
+                        "domain": pending_domain,
+                    }
+                adapter = GarminAdapter(email=account, password=pwd, domain=domain)
+                if HAS_GARMINCONNECT:
+                    ok = adapter.login(use_token=False)
+                    if not ok:
+                        if adapter.needs_mfa:
+                            resolved_dom = getattr(adapter, "domain", None) or domain
+                            _set_pending_adapter(PENDING_MFA_ADAPTERS, f"{acct_lower}::{resolved_dom}", adapter)
+                            return {
+                                "success": False,
+                                "needs_mfa": True,
+                                "message": "佳明官方已向您的注册邮箱或手机发送安全验证码，请输入验证码完成登录",
+                                "email": account,
+                                "domain": resolved_dom,
+                            }
+                        raise HTTPException(status_code=400, detail=adapter.last_error or f"佳明账号或密码错误（区域：{domain}）")
+                    domain = getattr(adapter, "domain", None) or domain
         if existing_p:
             user_id = existing_p["id"]
             update_data = {
@@ -1216,7 +1302,8 @@ def bind_garmin(request: GarminBindRequest, background_tasks: BackgroundTasks, h
 
     from utils.local_store import LocalStore, DB_PATH, sqlite3
 
-    email_key = request.email.strip().lower()
+    clean_email = "".join((request.email or "").split())
+    email_key = clean_email.lower()
     enforce_rate_limit(
         "garmin_bind",
         f"{(request.uid or email_key)}:{get_client_ip(http_req)}",
@@ -1227,12 +1314,10 @@ def bind_garmin(request: GarminBindRequest, background_tasks: BackgroundTasks, h
     mfa_key = f"{email_key}::{domain}"
     alt_domain_key = "garmin.com" if domain == "garmin.cn" else "garmin.cn"
     alt_mfa_key = f"{email_key}::{alt_domain_key}"
-    existing_p = LocalStore.get_profile_by_garmin_email(request.email)
+    existing_p = LocalStore.get_profile_by_garmin_email(clean_email)
     password_verified = False
-    if existing_p and not request.mfa_code:
-        saved_pwd = decrypt_string(existing_p.get("garmin_encrypted_password", ""))
-        if saved_pwd and saved_pwd == request.password:
-            password_verified = True
+    if not request.mfa_code and _can_skip_garmin_relogin(existing_p, clean_email, request.password, domain):
+        password_verified = True
 
     if request.mfa_code:
         # MFA submission path
@@ -1241,62 +1326,80 @@ def bind_garmin(request: GarminBindRequest, background_tasks: BackgroundTasks, h
         if not adapter:
             adapter = _get_pending_adapter(PENDING_MFA_ADAPTERS, alt_mfa_key)
             if adapter:
-                domain = alt_domain_key
+                domain = getattr(adapter, "domain", None) or alt_domain_key
                 resolved_mfa_key = alt_mfa_key
         if not adapter or not getattr(adapter, "client", None):
             raise HTTPException(status_code=400, detail="验证码会话已过期，请重新点击绑定获取新验证码")
         ok = adapter.complete_mfa(request.mfa_code)
         if not ok:
             raise HTTPException(status_code=400, detail=adapter.last_error or "验证码错误或已失效，请重新输入邮件/短信中的 6 位验证码")
+        domain = getattr(adapter, "domain", None) or domain
         _pop_pending_adapter(PENDING_MFA_ADAPTERS, resolved_mfa_key)
     elif not password_verified:
-        # Initial login path
-        adapter = GarminAdapter(email=request.email, password=request.password, domain=domain)
-        # Clear any stale token file on disk so binding always tests fresh credentials
-        if os.path.exists(adapter.token_path):
-            try:
-                os.remove(adapter.token_path)
-            except Exception:
-                pass
-        if HAS_GARMINCONNECT:
-            ok = adapter.login(use_token=False)
-            if not ok:
-                if adapter.needs_mfa:
-                    _set_pending_adapter(PENDING_MFA_ADAPTERS, mfa_key, adapter)
-                    return {
-                        "success": False,
-                        "connected": False,
-                        "needs_mfa": True,
-                        "message": "佳明官方已向您的注册邮箱或手机发送了 6 位安全验证码，请输入验证码完成绑定。",
-                        "email": request.email,
-                        "domain": domain
-                    }
-                err_msg = adapter.last_error or ""
-                is_rate_limit = any(k in err_msg for k in ("429", "频繁", "Too Many Requests", "Rate limit"))
-                if not is_rate_limit:
-                    alt_domain = "garmin.com" if domain == "garmin.cn" else "garmin.cn"
-                    alt_adapter = GarminAdapter(email=request.email, password=request.password, domain=alt_domain)
-                    if os.path.exists(alt_adapter.token_path):
-                        try:
-                            os.remove(alt_adapter.token_path)
-                        except Exception:
-                            pass
-                    if alt_adapter.login(use_token=False):
-                        ok = True
-                        adapter = alt_adapter
-                        domain = alt_domain
-                    elif alt_adapter.needs_mfa:
-                        _set_pending_adapter(PENDING_MFA_ADAPTERS, f"{email_key}::{alt_domain}", alt_adapter)
+        # Serialize initial login per email so duplicate double-taps cannot overwrite the pending MFA session
+        with _get_garmin_bind_lock(email_key):
+            recent = _find_recent_pending_mfa(email_key, domain, alt_domain_key, request.password)
+            if recent:
+                _, pending_domain = recent
+                return {
+                    "success": False,
+                    "connected": False,
+                    "needs_mfa": True,
+                    "message": "佳明官方已向您的注册邮箱或手机发送了 6 位安全验证码，请输入验证码完成绑定。",
+                    "email": clean_email,
+                    "domain": pending_domain,
+                }
+            # Initial login path
+            adapter = GarminAdapter(email=clean_email, password=request.password, domain=domain)
+            # Clear any stale token file on disk so binding always tests fresh credentials
+            if os.path.exists(adapter.token_path):
+                try:
+                    os.remove(adapter.token_path)
+                except Exception:
+                    pass
+            if HAS_GARMINCONNECT:
+                ok = adapter.login(use_token=False)
+                if ok:
+                    domain = getattr(adapter, "domain", None) or domain
+                else:
+                    if adapter.needs_mfa:
+                        resolved_dom = getattr(adapter, "domain", None) or domain
+                        _set_pending_adapter(PENDING_MFA_ADAPTERS, f"{email_key}::{resolved_dom}", adapter)
                         return {
                             "success": False,
                             "connected": False,
                             "needs_mfa": True,
-                            "message": f"已为您自动切换至佳明{'国际区' if alt_domain == 'garmin.com' else '中国区'}并发送 6 位安全验证码，请输入验证码完成绑定。",
-                            "email": request.email,
-                            "domain": alt_domain,
+                            "message": "佳明官方已向您的注册邮箱或手机发送了 6 位安全验证码，请输入验证码完成绑定。",
+                            "email": clean_email,
+                            "domain": resolved_dom,
                         }
-                if not ok:
-                    raise HTTPException(status_code=400, detail=err_msg or f"绑定失败，请检查佳明账号、密码及选择的区域（{domain}）。")
+                    err_msg = adapter.last_error or ""
+                    is_rate_limit = any(k in err_msg for k in ("429", "频繁", "Too Many Requests", "Rate limit"))
+                    if not is_rate_limit:
+                        alt_domain = "garmin.com" if domain == "garmin.cn" else "garmin.cn"
+                        alt_adapter = GarminAdapter(email=clean_email, password=request.password, domain=alt_domain)
+                        if os.path.exists(alt_adapter.token_path):
+                            try:
+                                os.remove(alt_adapter.token_path)
+                            except Exception:
+                                pass
+                        if alt_adapter.login(use_token=False):
+                            ok = True
+                            adapter = alt_adapter
+                            domain = getattr(alt_adapter, "domain", None) or alt_domain
+                        elif alt_adapter.needs_mfa:
+                            resolved_alt_dom = getattr(alt_adapter, "domain", None) or alt_domain
+                            _set_pending_adapter(PENDING_MFA_ADAPTERS, f"{email_key}::{resolved_alt_dom}", alt_adapter)
+                            return {
+                                "success": False,
+                                "connected": False,
+                                "needs_mfa": True,
+                                "message": f"已为您自动切换至佳明{'国际区' if resolved_alt_dom == 'garmin.com' else '中国区'}并发送 6 位安全验证码，请输入验证码完成绑定。",
+                                "email": clean_email,
+                                "domain": resolved_alt_dom,
+                            }
+                    if not ok:
+                        raise HTTPException(status_code=400, detail=err_msg or f"绑定失败，请检查佳明账号、密码及选择的区域（{domain}）。")
 
     # 2. Encrypt password
     encrypted_pwd = encrypt_string(request.password)
@@ -1311,7 +1414,7 @@ def bind_garmin(request: GarminBindRequest, background_tasks: BackgroundTasks, h
         apl_id = curr_p.get("apple_user_id") if curr_p else None
         update_data = {
             "garmin_connected": 1,
-            "garmin_email": request.email,
+            "garmin_email": clean_email,
             "garmin_encrypted_password": encrypted_pwd,
             "garmin_domain": domain,
             "coros_connected": 0,
@@ -1341,7 +1444,7 @@ def bind_garmin(request: GarminBindRequest, background_tasks: BackgroundTasks, h
             "apple_watch_connected": 0,
             "huawei_connected": 0,
         })
-    LocalStore.bind_user_identity(effective_uid, "garmin", request.email.strip().lower())
+    LocalStore.bind_user_identity(effective_uid, "garmin", email_key)
 
     if request.inviter_uid:
         LocalStore.record_referral(request.inviter_uid, effective_uid)
@@ -1350,7 +1453,7 @@ def bind_garmin(request: GarminBindRequest, background_tasks: BackgroundTasks, h
         try:
             supabase_admin.table("profiles").update({
                 "garmin_connected": True,
-                "garmin_email": request.email,
+                "garmin_email": clean_email,
                 "garmin_encrypted_password": encrypted_pwd,
                 "garmin_domain": domain,
             }).eq("id", effective_uid).execute()
@@ -1378,10 +1481,10 @@ def bind_garmin(request: GarminBindRequest, background_tasks: BackgroundTasks, h
         "connected": True,
         "uid": effective_uid,
         "token": token,
-        "display_name": final_p.get("display_name") or request.email.split("@")[0],
+        "display_name": final_p.get("display_name") or clean_email.split("@")[0],
         "avatar_url": final_p.get("avatar_url") or "",
         "garmin_connected": True,
-        "garmin_email": request.email,
+        "garmin_email": clean_email,
         "garmin_domain": domain,
         "coros_connected": bool(final_p.get("coros_connected")),
         "coros_account": final_p.get("coros_account") or "",
@@ -1390,7 +1493,7 @@ def bind_garmin(request: GarminBindRequest, background_tasks: BackgroundTasks, h
         "huawei_connected": bool(final_p.get("huawei_connected")),
         "huawei_account": final_p.get("huawei_account") or "",
         "message": f"佳明 ({domain}) 账号绑定成功！已开始自动同步最近运动数据。",
-        "email": request.email,
+        "email": clean_email,
         "domain": domain
     }
 
@@ -1484,6 +1587,10 @@ def bind_coros(request: CorosBindRequest, background_tasks: BackgroundTasks, htt
         domain = "teamapi.coros.com"
 
     clean_account = (request.account or "").strip()
+    if "@" not in clean_account:
+        clean_account = clean_account.replace(" ", "").replace("-", "")
+    else:
+        clean_account = "".join(clean_account.split())
     if clean_account.startswith("+86"):
         clean_account = clean_account[3:].lstrip("- ").strip()
 
@@ -1650,19 +1757,19 @@ def bind_coros(request: CorosBindRequest, background_tasks: BackgroundTasks, htt
         "connected": True,
         "uid": effective_uid,
         "token": token,
-        "display_name": final_p.get("display_name") or request.account,
+        "display_name": final_p.get("display_name") or clean_account,
         "avatar_url": final_p.get("avatar_url") or "",
         "garmin_connected": bool(final_p.get("garmin_connected")),
         "garmin_email": final_p.get("garmin_email") or "",
         "garmin_domain": final_p.get("garmin_domain") or "garmin.cn",
         "coros_connected": True,
-        "coros_account": request.account,
+        "coros_account": clean_account,
         "coros_domain": domain,
         "apple_watch_connected": bool(final_p.get("apple_watch_connected")),
         "huawei_connected": bool(final_p.get("huawei_connected")),
         "huawei_account": final_p.get("huawei_account") or "",
         "message": f"高驰 ({domain}) 账号绑定成功！已开始自动同步最近运动数据。",
-        "account": request.account,
+        "account": clean_account,
         "domain": domain
     }
 
@@ -1674,9 +1781,17 @@ def resend_coros_code(request: CorosBindRequest, http_req: Request = None):
     """
     if request.uid:
         _verify_watch_bind_caller(http_req, request.uid)
+    clean_account = (request.account or "").strip()
+    if "@" not in clean_account:
+        clean_account = clean_account.replace(" ", "").replace("-", "")
+    else:
+        clean_account = "".join(clean_account.split())
+    if clean_account.startswith("+86"):
+        clean_account = clean_account[3:].lstrip("- ").strip()
+
     enforce_rate_limit(
         "coros_resend",
-        f"{request.account.strip().lower()}:{get_client_ip(http_req)}",
+        f"{clean_account.lower()}:{get_client_ip(http_req)}",
         max_calls=5,
         window_seconds=300,
         detail="重发验证码过于频繁，请稍后再试",
@@ -1684,20 +1799,31 @@ def resend_coros_code(request: CorosBindRequest, http_req: Request = None):
     domain = request.domain.lower().strip()
     if "teamapi" not in domain and "teamcnapi" not in domain and domain not in ["cn", "global"]:
         domain = "teamcnapi.coros.com"
-    account_key = f"{request.account.strip().lower()}::{domain}"
+    elif domain == "cn":
+        domain = "teamcnapi.coros.com"
+    elif domain == "global":
+        domain = "teamapi.coros.com"
+    account_key = f"{clean_account.lower()}::{domain}"
+    alt_domain = "teamapi.coros.com" if "teamcnapi" in domain else "teamcnapi.coros.com"
+    alt_account_key = f"{clean_account.lower()}::{alt_domain}"
     adapter = _get_pending_adapter(PENDING_COROS_2FA_ADAPTERS, account_key)
-    if not adapter or not adapter.two_fa_account:
-        adapter = CorosAdapter(account=request.account, password=request.password, domain=domain)
+    if not adapter:
+        adapter = _get_pending_adapter(PENDING_COROS_2FA_ADAPTERS, alt_account_key)
+        if adapter:
+            account_key = alt_account_key
+            domain = getattr(adapter, "domain", None) or alt_domain
+    if not adapter or not getattr(adapter, "two_fa_account", None):
+        adapter = CorosAdapter(account=clean_account, password=request.password, domain=domain)
         adapter.login(force=True, trigger_2fa_sms=True)
         if adapter.needs_2fa:
             _set_pending_adapter(PENDING_COROS_2FA_ADAPTERS, account_key, adapter)
-            return {"success": True, "message": "已重新发送高驰安全验证码"}
+            return {"success": True, "message": "已重新发送高驰安全验证码", "domain": domain}
         raise HTTPException(status_code=400, detail=adapter.last_error or "重新发送验证码失败")
 
     ok = adapter.send_2fa_code()
     if not ok:
         raise HTTPException(status_code=400, detail=adapter.last_error or "重发验证码失败，请稍后重试")
-    return {"success": True, "message": "已重新向您的手机发送 6 位验证码"}
+    return {"success": True, "message": "已重新向您的手机发送 6 位验证码", "domain": domain}
 
 
 @router.post("/coros/unbind")

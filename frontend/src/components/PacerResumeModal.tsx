@@ -456,7 +456,7 @@ export default function PacerResumeModal({ open, onClose, evalData }: PacerResum
       // Footer Branding
       ctx.fillStyle = textSub;
       ctx.font = "600 19px -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif";
-      ctx.fillText("万跑跑团助手 · 官兔胜任度量化评估系统", 56, H - 46);
+      ctx.fillText("万跑团 · 官兔胜任度量化评估系统", 56, H - 46);
       ctx.textAlign = "right";
       ctx.fillText(new Date().toISOString().slice(0, 10), W - 56, H - 46);
       ctx.textAlign = "left";
@@ -513,7 +513,7 @@ export default function PacerResumeModal({ open, onClose, evalData }: PacerResum
       ctx.fill();
       ctx.fillStyle = "#FFFFFF";
       ctx.font = "bold 22px -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif";
-      ctx.fillText("🐰 万跑跑团助手 · 官兔胜任度报告", 80, 88);
+      ctx.fillText("🐰 万跑团 · 官兔胜任度报告", 80, 88);
 
       // Floating Hero Title over bottom of photo
       ctx.fillStyle = accent;
@@ -564,7 +564,7 @@ export default function PacerResumeModal({ open, onClose, evalData }: PacerResum
       );
       ctx.textAlign = "right";
       ctx.fillStyle = accent;
-      ctx.fillText("万跑跑团助手", W - 64, H - 64);
+      ctx.fillText("万跑团", W - 64, H - 64);
       ctx.textAlign = "left";
     }
 

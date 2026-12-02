@@ -11,6 +11,18 @@ interface BuddyDiscoveryViewProps {
 }
 
 const AGE_BRACKETS = ["", "青年组", "中坚组", "壮年组", "大师组"];
+const DEFAULT_CITIES = [
+  "上海", "北京", "深圳", "广州", "杭州", "南京", "成都", "武汉",
+  "苏州", "西安", "厦门", "重庆", "天津", "长沙", "青岛", "宁波",
+];
+
+function normalizeCityLabel(raw: string): string {
+  let ct = String(raw || "").trim();
+  if (!ct || ["全部", "全部城市", "不限", "全国", "全局"].includes(ct)) return "";
+  if (ct.endsWith("特别行政区")) ct = ct.slice(0, -5);
+  else if (ct.length >= 3 && ct.endsWith("市")) ct = ct.slice(0, -1);
+  return ct;
+}
 
 export default function BuddyDiscoveryView({ uid }: BuddyDiscoveryViewProps) {
   const { showToast } = useUiFeedback();
@@ -20,6 +32,9 @@ export default function BuddyDiscoveryView({ uid }: BuddyDiscoveryViewProps) {
   const [matchMyVdot, setMatchMyVdot] = useState(true);
   const [monthlyKmMin, setMonthlyKmMin] = useState("");
   const [city, setCity] = useState("");
+  const [customCityInput, setCustomCityInput] = useState("");
+  const [viewerCity, setViewerCity] = useState("");
+  const [cityOptions, setCityOptions] = useState<string[]>(DEFAULT_CITIES);
   const [landmark, setLandmark] = useState("");
   const [tag, setTag] = useState("");
 
@@ -37,12 +52,23 @@ export default function BuddyDiscoveryView({ uid }: BuddyDiscoveryViewProps) {
       if (gender) q.set("gender", gender);
       if (matchMyVdot) q.set("match_my_vdot", "1");
       if (monthlyKmMin) q.set("monthly_km_min", monthlyKmMin);
-      if (city.trim()) q.set("city", city.trim());
+      if (scope === "public" && city.trim()) q.set("city", city.trim());
       if (landmark.trim()) q.set("landmark", landmark.trim());
       if (tag) q.set("tag", tag);
       const res = await apiClient.get(`/api/community/discover?${q.toString()}`);
       setCandidates(res.data?.candidates || []);
       setViewerVdot(res.data?.viewer_vdot ?? null);
+      if (typeof res.data?.viewer_city === "string") {
+        setViewerCity(normalizeCityLabel(res.data.viewer_city));
+      }
+      if (Array.isArray(res.data?.city_options) && res.data.city_options.length > 0) {
+        const merged: string[] = [];
+        for (const rawCt of res.data.city_options) {
+          const ct = normalizeCityLabel(String(rawCt || ""));
+          if (ct && !merged.includes(ct)) merged.push(ct);
+        }
+        if (merged.length > 0) setCityOptions(merged);
+      }
     } catch (e: any) {
       showToast("检索跑友失败：" + (e?.message || "网络异常"), "error");
     } finally {
@@ -127,6 +153,78 @@ export default function BuddyDiscoveryView({ uid }: BuddyDiscoveryViewProps) {
           ))}
         </div>
 
+        {/* City Selector for 同城公开 */}
+        {scope === "public" && (
+          <div className="p-3.5 rounded-2xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-bold text-[var(--rgm-text)]">
+                <MapPin className="w-3.5 h-3.5 text-[#FC4C02]" />
+                <span>城市选择</span>
+                <span className="px-2 py-0.5 rounded-full text-[11px] bg-[var(--rgm-brand-tint)] text-[#FC4C02]">
+                  {city || "全部城市"}
+                </span>
+              </div>
+              <form
+                className="flex items-center gap-1.5"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const norm = normalizeCityLabel(customCityInput);
+                  setCity(norm);
+                  setCustomCityInput("");
+                }}
+              >
+                <input
+                  type="text"
+                  value={customCityInput}
+                  onChange={(e) => setCustomCityInput(e.target.value)}
+                  placeholder="输入其他城市..."
+                  className="w-32 px-2.5 py-1 rounded-lg bg-[var(--rgm-card)] border border-[var(--rgm-border)] text-xs text-[var(--rgm-text)]"
+                />
+                <button
+                  type="submit"
+                  className="px-2.5 py-1 rounded-lg bg-[#FC4C02] text-white text-xs font-bold cursor-pointer"
+                >
+                  切换
+                </button>
+              </form>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => setCity("")}
+                className={`px-3 py-1 rounded-full text-xs font-bold border transition cursor-pointer ${
+                  !city
+                    ? "bg-[var(--rgm-brand-tint)] border-[#FC4C02] text-[#FC4C02]"
+                    : "bg-[var(--rgm-card)] border-[var(--rgm-border)] text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)]"
+                }`}
+              >
+                全部城市
+              </button>
+              {Array.from(
+                new Set([
+                  ...(city ? [city] : []),
+                  ...(viewerCity ? [viewerCity] : []),
+                  ...cityOptions,
+                ])
+              ).map((ct) => (
+                <button
+                  key={ct}
+                  type="button"
+                  onClick={() => setCity(city === ct ? "" : ct)}
+                  className={`px-3 py-1 rounded-full text-xs font-bold border transition cursor-pointer ${
+                    city === ct
+                      ? "bg-[var(--rgm-brand-tint)] border-[#FC4C02] text-[#FC4C02]"
+                      : "bg-[var(--rgm-card)] border-[var(--rgm-border)] text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)]"
+                  }`}
+                >
+                  {ct}
+                  {viewerCity && ct === viewerCity ? " · 我在" : ""}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* 6D Filters */}
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 pt-1">
           <div>
@@ -185,7 +283,7 @@ export default function BuddyDiscoveryView({ uid }: BuddyDiscoveryViewProps) {
             </select>
           </div>
           <div>
-            <label className="text-[11px] font-bold text-[var(--rgm-text-2)] block mb-1">5. 城市 / 常跑公园地标</label>
+            <label className="text-[11px] font-bold text-[var(--rgm-text-2)] block mb-1">5. 常跑公园地标</label>
             <input
               type="text"
               value={landmark}
@@ -217,8 +315,25 @@ export default function BuddyDiscoveryView({ uid }: BuddyDiscoveryViewProps) {
       ) : candidates.length === 0 ? (
         <div className="rgm-bento-card p-10 text-center space-y-2">
           <Search className="w-8 h-8 text-[var(--rgm-text-muted)] mx-auto" />
-          <div className="text-sm font-bold text-[var(--rgm-text)]">当前条件下暂无匹配的公开跑友</div>
-          <div className="text-xs text-[var(--rgm-text-2)]">可尝试放宽「与我 ±2 同频」或切换至「同大群跨团校友 / 同城公开」域</div>
+          <div className="text-sm font-bold text-[var(--rgm-text)]">
+            {scope === "public" && city ? `【${city}】当前条件下暂无匹配的公开跑友` : "当前条件下暂无匹配的公开跑友"}
+          </div>
+          <div className="text-xs text-[var(--rgm-text-2)]">
+            {scope === "public" && city
+              ? "可尝试切换其他城市、查看全部城市或放宽「与我 ±2 同频」"
+              : "可尝试放宽「与我 ±2 同频」或切换至「同大群跨团校友 / 同城公开」域"}
+          </div>
+          {scope === "public" && city && (
+            <div className="pt-2">
+              <button
+                type="button"
+                onClick={() => setCity("")}
+                className="px-4 py-1.5 rounded-xl bg-[var(--rgm-brand-tint)] border border-[#FC4C02] text-[#FC4C02] text-xs font-bold cursor-pointer"
+              >
+                查看全部城市跑友
+              </button>
+            </div>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">

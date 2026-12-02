@@ -117,6 +117,17 @@ def mask_id_card(id_card: Optional[str]) -> str:
         return "*" * n
     return val[:6] + "*" * (n - 10 if n >= 10 else n - 6) + val[-4:]
 
+
+def mask_passport(passport: Optional[str]) -> str:
+    """Masks passport number (e.g. E12345678 -> E1*****78)."""
+    if not passport:
+        return ""
+    val = decrypt_pii(str(passport).strip()) or ""
+    n = len(val)
+    if n <= 4:
+        return "*" * n
+    return val[:2] + "*" * (n - 4) + val[-2:]
+
 def mask_phone(phone: Optional[str]) -> str:
     """Masks mobile phone number (e.g. 13812345678 -> 138****5678)."""
     if not phone:

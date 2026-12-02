@@ -278,7 +278,13 @@ export default function CoachPlanReviewModal({
       targetPlan.schedule_data?.macro_roadmap ||
         "7-8月基础期：夯实有氧跑量 | 9-10月强化期：专项耐力与乳酸阈值 | 11月以赛代练 | 12月目标赛事冲刺"
     );
-    setSelectedWeekIdx(targetPlan.current_week_index || 1);
+    const focusWeekIdx =
+      targetPlan.status === "draft"
+        ? Number(targetPlan.schedule_data?.last_imported_week_index || targetPlan.draft_focus_week_index || 0) ||
+          targetPlan.current_week_index ||
+          1
+        : targetPlan.current_week_index || 1;
+    setSelectedWeekIdx(focusWeekIdx);
   }
 
   function handleSwitchInspectTarget(target: "draft" | "active") {
@@ -395,8 +401,20 @@ export default function CoachPlanReviewModal({
     }
   }
 
+  function getSinglePlanCost(w: number) {
+    if (w <= 4) return 100;
+    if (w <= 6) return 150;
+    if (w <= 8) return 200;
+    if (w <= 12) return 250;
+    return 300;
+  }
+
   async function handleGenerateDraft() {
     if (!student?.user_id) return;
+    const cost = getSinglePlanCost(weeksCount);
+    if (typeof window !== "undefined" && !window.confirm(`确认使用 AI 为【${student.display_name || "该队员"}】生成 ${weeksCount} 周训练计划吗？\n单人定制按 1× 消耗 ${cost} 万跑积分（批量生成 ≥2 名队员按 2× 封顶仅扣 1 次）。`)) {
+      return;
+    }
     setGenerating(true);
     try {
       const payload: any = {
@@ -782,7 +800,7 @@ export default function CoachPlanReviewModal({
                 <span>
                   目标跑量:{" "}
                   <strong className="text-white font-mono">
-                    {student?.weekly_target || 50} km/周 ({student?.target_km || 200} km/月)
+                    {student?.weekly_target ?? 0} km/周 ({student?.target_km ?? 0} km/月)
                   </strong>
                 </span>
                 {student?.goal_race && (
@@ -1286,7 +1304,7 @@ export default function CoachPlanReviewModal({
                             : "bg-[#18181c] text-zinc-400 border-white/5"
                         }`}
                       >
-                        {w}周
+                        {w}周({getSinglePlanCost(w)}分)
                       </button>
                     ))}
                   </div>
@@ -1800,6 +1818,13 @@ export default function CoachPlanReviewModal({
                     </div>
                   </div>
 
+                  {activeWeek.week_description && (
+                    <div className="px-5 py-3 bg-sky-500/10 border-b border-sky-500/20 text-xs text-sky-100 whitespace-pre-line leading-relaxed">
+                      <strong className="text-sky-300">📌 本周周描述：</strong>
+                      {activeWeek.week_description}
+                    </div>
+                  )}
+
                   <div className="overflow-x-auto">
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
@@ -1854,13 +1879,18 @@ export default function CoachPlanReviewModal({
                               {/* 2. Prescribed Workout */}
                               <td className="py-3 px-3.5 border-r border-white/10 align-top">
                                 <div className="flex items-start justify-between gap-2">
-                                  <div>
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    {day.intensity_code && (
+                                      <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                                        {day.intensity_code}
+                                      </span>
+                                    )}
                                     <span className="font-bold text-white text-xs">
-                                      {isRest ? "休息" : day.title}
+                                      {isRest ? (day.title || "休息") : day.title}
                                     </span>
                                     {!isRest && Number(day.distance_km) > 0 && (
-                                      <span className="ml-1.5 font-mono font-bold text-[#FC4C02]">
-                                        {day.distance_km}km
+                                      <span className="ml-0.5 font-mono font-bold text-[#FC4C02]">
+                                        {day.distance_display || `${day.distance_km}km`}
                                       </span>
                                     )}
                                   </div>
@@ -1885,8 +1915,8 @@ export default function CoachPlanReviewModal({
                                     )}
                                   </div>
                                 </div>
-                                {!isRest && day.description && (
-                                  <p className="text-[11px] text-zinc-300 mt-1 leading-relaxed">
+                                {day.description && (!isRest || day.description.includes("【本周周描述】")) && (
+                                  <p className="text-[11px] text-zinc-300 mt-1 leading-relaxed whitespace-pre-line">
                                     {day.description}
                                   </p>
                                 )}
@@ -2268,6 +2298,12 @@ export default function CoachPlanReviewModal({
                       <p className="text-xs text-zinc-400 mt-1">
                         本周核心重点：{activeWeek.key_focus || "按节奏完成有氧与专项训练"}
                       </p>
+                      {activeWeek.week_description && (
+                        <div className="mt-2 p-2.5 rounded-xl bg-sky-500/10 border border-sky-500/25 text-[11px] text-sky-100 whitespace-pre-line leading-relaxed">
+                          <strong className="text-sky-300">📌 本周周描述：</strong>
+                          {activeWeek.week_description}
+                        </div>
+                      )}
                     </div>
 
                     {/* 1-Click Coach Batch Adjust Buttons */}
@@ -2340,16 +2376,20 @@ export default function CoachPlanReviewModal({
                             </div>
 
                             {/* Title & Distance */}
-                            <div className="text-xs font-bold text-zinc-100 line-clamp-2 min-h-[2rem]">
-                              {day.title}
+                            <div className="text-xs font-bold text-zinc-100 line-clamp-2 min-h-[2rem] flex items-start gap-1">
+                              {day.intensity_code && (
+                                <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-amber-500/20 text-amber-300 border border-amber-500/30 shrink-0">
+                                  {day.intensity_code}
+                                </span>
+                              )}
+                              <span>{day.title}</span>
                             </div>
 
                             {!isRest ? (
                               <div className="space-y-1">
                                 <div className="flex items-baseline justify-between">
-                                  <span className="text-lg font-black text-[#FC4C02] font-mono">
-                                    {day.distance_km || 0}{" "}
-                                    <span className="text-[10px] font-normal text-zinc-400">km</span>
+                                  <span className="text-sm font-black text-[#FC4C02] font-mono">
+                                    {day.distance_display || `${day.distance_km || 0} km`}
                                   </span>
                                   {/* Quick +/- 1km stepper */}
                                   <div className="flex items-center gap-1">
@@ -2377,7 +2417,7 @@ export default function CoachPlanReviewModal({
                                 </div>
 
                                 {day.target_pace && day.target_pace !== "—" && (
-                                  <div className="text-[10px] text-zinc-400 truncate">
+                                  <div className="text-[10px] text-zinc-400">
                                     ⏱️ {day.target_pace}
                                   </div>
                                 )}
@@ -2391,7 +2431,7 @@ export default function CoachPlanReviewModal({
                               <div className="py-2 text-[11px] text-zinc-500">🛌 休息与筋膜放松</div>
                             )}
 
-                            <p className="text-[11px] text-zinc-400 line-clamp-3 leading-relaxed">
+                            <p className="text-[11px] text-zinc-400 whitespace-pre-line leading-relaxed">
                               {day.description}
                             </p>
 
@@ -2522,14 +2562,19 @@ export default function CoachPlanReviewModal({
                                 >
                                   {typeMeta.label}
                                 </span>
+                                {day.intensity_code && (
+                                  <span className="px-1.5 py-0.5 rounded text-[10px] font-black bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                                    {day.intensity_code}
+                                  </span>
+                                )}
                                 <span className="text-sm font-bold text-white">{day.title}</span>
                                 {!isRest && (
                                   <span className="text-xs font-mono font-bold text-[#FC4C02]">
-                                    计划 {day.distance_km} km
+                                    计划 {day.distance_display || `${day.distance_km} km`}
                                   </span>
                                 )}
                               </div>
-                              <p className="text-xs text-zinc-400">{day.description}</p>
+                              <p className="text-xs text-zinc-400 whitespace-pre-line">{day.description}</p>
                               {day.coach_notes && (
                                 <p className="text-xs text-purple-300">👨‍🏫 教练批注：{day.coach_notes}</p>
                               )}

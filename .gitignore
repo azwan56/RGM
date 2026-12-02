@@ -104,10 +104,3 @@ backend/data/backups/
 backend/data/garmin_tokens/
 backend/data/coros_tokens/
 *tokens*.json
-
-# Xcode / iOS build artifacts
-build/
-*.xcarchive/
-xcuserdata/
-*.xcuserstate
-DerivedData/

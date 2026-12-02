@@ -2,6 +2,22 @@
 @tailwind components;
 @tailwind utilities;
 
+@font-face {
+  font-family: "RGMHandwriting";
+  src: url("/fonts/LongCang-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "RGMHandwritingEn";
+  src: url("/fonts/PatrickHand-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root,
 html {
   color-scheme: dark;
@@ -27,6 +43,14 @@ html {
   --rgm-purple-tint: #1e142b;
   --rgm-amber-tint: #271d0d;
   --rgm-red-tint: #291316;
+  --rgm-brand-text: #fb923c;
+  --rgm-brand-border: rgba(252, 76, 2, 0.34);
+  --rgm-green-text: #34d399;
+  --rgm-green-border: rgba(52, 211, 153, 0.28);
+  --rgm-amber-text: #fbbf24;
+  --rgm-amber-border: rgba(251, 191, 36, 0.28);
+  --rgm-red-text: #fb7185;
+  --rgm-red-border: rgba(251, 113, 133, 0.28);
   background-color: var(--rgm-bg);
 }
 
@@ -54,6 +78,14 @@ html.theme-light {
   --rgm-purple-tint: #faf5ff;
   --rgm-amber-tint: #fffbeb;
   --rgm-red-tint: #fef2f2;
+  --rgm-brand-text: #c23800;
+  --rgm-brand-border: rgba(252, 76, 2, 0.28);
+  --rgm-green-text: #059669;
+  --rgm-green-border: rgba(5, 150, 105, 0.24);
+  --rgm-amber-text: #b45309;
+  --rgm-amber-border: rgba(217, 119, 6, 0.24);
+  --rgm-red-text: #dc2626;
+  --rgm-red-border: rgba(220, 38, 38, 0.24);
   background-color: var(--rgm-bg);
 }
 
@@ -238,6 +270,7 @@ html.theme-light [class*="bg-[#1a1a21]"],
 html.theme-light [class*="bg-[#1b1b22]"],
 html.theme-light [class*="bg-[#1b1e24]"],
 html.theme-light [class*="bg-[#1c1c20]"],
+html.theme-light [class*="bg-[#1c1c21]"],
 html.theme-light [class*="bg-[#1c1c22]"],
 html.theme-light [class*="bg-[#1c2026]"],
 html.theme-light [class*="bg-[#1e1e24]"],
@@ -460,8 +493,12 @@ html.theme-light .bg-amber-600.text-white,
 html.theme-light .bg-amber-600 .text-white,
 html.theme-light .bg-amber-700.text-white,
 html.theme-light .bg-amber-700 .text-white,
+html.theme-light .bg-emerald-500.text-white,
+html.theme-light .bg-emerald-500 .text-white,
 html.theme-light .bg-emerald-600.text-white,
 html.theme-light .bg-emerald-600 .text-white,
+html.theme-light .bg-sky-600.text-white,
+html.theme-light .bg-sky-600 .text-white,
 html.theme-light .bg-rose-500.text-white,
 html.theme-light .bg-rose-600.text-white,
 html.theme-light .bg-rose-600 .text-white,

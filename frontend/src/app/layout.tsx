@@ -11,13 +11,13 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  title: "万跑跑团助手｜跑团管理与 Canova 科学耐力训练平台",
+  title: "万跑团｜跑团管理与 Canova 科学耐力训练平台",
   description: "专为跑者与跑团打造的一站式管理与训练平台，支持佳明、高驰、苹果、华为、颂拓手表同步，配备 Renato Canova 马拉松专项教练与微信小程序实时互通。",
   referrer: "no-referrer",
   icons: {
-    icon: "/logo.png",
-    shortcut: "/logo.png",
-    apple: "/logo.png",
+    icon: "/logo.png?v=2",
+    shortcut: "/logo.png?v=2",
+    apple: "/logo.png?v=2",
   },
 };
 

@@ -76,17 +76,8 @@
 
         <!-- Coach Journal preview -->
         <view v-if="act.ai_journal?.evaluation || (typeof act.ai_journal === 'string' && act.ai_journal)" class="rgm-coach-box a3-coach-box">
-          <text class="a3-coach-lbl">教练点评 · AI生成（人工智能生成，仅供参考）</text>
+          <text class="a3-coach-lbl">Canova 训练复盘（仅供参考）</text>
           <text class="journal-text">{{ act.ai_journal?.evaluation || act.ai_journal }}</text>
-        </view>
-
-        <!-- Public Club Captain Cheer -->
-        <view v-if="act.captain_cheer" class="journal-preview captain-journal-preview">
-          <view class="journal-tag-box">
-            <text class="journal-tag captain-journal-tag">{{ act.captain_cheer_meta?.captain_title || "团长加油" }}</text>
-            <text class="journal-compliance">全员可见</text>
-          </view>
-          <text class="journal-text">{{ act.captain_cheer }}</text>
         </view>
       </view>
     </view>

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#111827"/><stop offset="100%" stop-color="#1e3a8a"/></linearGradient></defs>
+  <rect width="256" height="256" rx="44" fill="url(#g)"/>
+  <polygon points="128,46 146,96 200,96 156,128 172,178 128,148 84,178 100,128 56,96 110,96" fill="#f59e0b"/>
+  <text x="128" y="218" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-weight="800" font-size="20" fill="#fef3c7" letter-spacing="1.5">WORLD MAJOR</text>
+</svg>

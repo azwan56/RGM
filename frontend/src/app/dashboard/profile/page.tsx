@@ -307,16 +307,16 @@ const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
   const [fiveKPb, setFiveKPb] = useState("");
 
   // Goals
-  const [targetDistance, setTargetDistance] = useState<number>(200);
-  const [weeklyTarget, setWeeklyTarget] = useState<number>(50);
+  const [targetDistance, setTargetDistance] = useState<number>(0);
+  const [weeklyTarget, setWeeklyTarget] = useState<number>(0);
   const [savingWeekly, setSavingWeekly] = useState(false);
-  const [monthlyTargets, setMonthlyTargets] = useState<number[]>([
-    200, 200, 200, 200, 200, 200, 200, 250, 300, 350, 400, 400,
-  ]);
+  const [monthlyTargets, setMonthlyTargets] = useState<number[]>(Array(12).fill(0));
   const [goalMode, setGoalMode] = useState<"uniform" | "custom">("uniform");
+  const [goalDirty, setGoalDirty] = useState(false);
 
   function handleGoalModeChange(mode: "uniform" | "custom") {
     setGoalMode(mode);
+    setGoalDirty(true);
     if (mode === "uniform") {
       setMonthlyTargets(Array(12).fill(targetDistance));
     }
@@ -326,10 +326,12 @@ const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
     if (goalMode === "custom") return;
     setTargetDistance(val);
     setMonthlyTargets(Array(12).fill(val));
+    setGoalDirty(true);
   }
 
   function handleSyncUniformToAll() {
     setMonthlyTargets(Array(12).fill(targetDistance));
+    setGoalDirty(true);
   }
 
   // Race Plans — initialized empty so new users never inherit founder races
@@ -417,11 +419,12 @@ const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
         setFiveKPb(profile.five_k_pb ? secsToTime(profile.five_k_pb) : "");
       }
       if (goal) {
-        setTargetDistance(goal.target_distance || 200);
-        if (goal.weekly_target) {
+        const td = Number(goal.target_distance ?? 0);
+        setTargetDistance(td);
+        if (goal.weekly_target != null) {
           setWeeklyTarget(Number(goal.weekly_target));
         } else {
-          setWeeklyTarget(Math.max(10, Math.round((goal.target_distance || 200) / 4)));
+          setWeeklyTarget(td > 0 ? Math.max(10, Math.round(td / 4)) : 0);
         }
         if (goal.monthly_targets && Array.isArray(goal.monthly_targets)) {
           setMonthlyTargets(goal.monthly_targets);
@@ -429,9 +432,10 @@ const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
           const allEqual = goal.monthly_targets.every((v: number) => v === first);
           setGoalMode(allEqual ? "uniform" : "custom");
         } else {
-          setMonthlyTargets(Array(12).fill(goal.target_distance || 200));
+          setMonthlyTargets(Array(12).fill(td));
           setGoalMode("uniform");
         }
+        setGoalDirty(false);
       }
       setRaces(Array.isArray(userRaces) ? userRaces : []);
 
@@ -634,8 +638,12 @@ const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
             ...info,
           },
         };
-        // Auto-adapt race_type if detected as trail vs road
-        if (res.data.race_category === "trail" && !updated[index].race_type?.includes("越野")) {
+        // Auto-adapt race_type if detected as trail vs road (preserve explicit Gobi selections)
+        if (
+          res.data.race_category === "trail" &&
+          !updated[index].race_type?.includes("越野") &&
+          !updated[index].race_type?.includes("戈壁")
+        ) {
           const dist = info.race_distance_km ? `${info.race_distance_km}K` : "50K";
           updated[index].race_type = `越野跑 ${dist}`;
         }
@@ -904,6 +912,7 @@ const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
       await apiClient.put(`/api/profile/${encodeURIComponent(user.id)}/goal`, {
         weekly_target: weeklyTarget,
       });
+      setGoalDirty(false);
       showToast(`✅ 常规周跑量目标已单独保存为 ${weeklyTarget} km/周！`);
     } catch (e: any) {
       showToast("保存失败: " + (e?.message || e));
@@ -1102,12 +1111,15 @@ const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
         five_k_pb: timeToSecs(fiveKPb),
       });
 
-      // 2. Update Goal
-      await apiClient.put(`/api/profile/${user.id}/goal`, {
-        target_distance: targetDistance,
-        weekly_target: weeklyTarget,
-        monthly_targets: monthlyTargets,
-      });
+      // 2. Update Goal only when user modified goal settings
+      if (goalDirty) {
+        await apiClient.put(`/api/profile/${user.id}/goal`, {
+          target_distance: targetDistance,
+          weekly_target: weeklyTarget,
+          monthly_targets: monthlyTargets,
+        });
+        setGoalDirty(false);
+      }
 
       // 3. Save Races
       for (const r of races) {
@@ -3320,7 +3332,10 @@ const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
                   <button
                     key={km}
                     type="button"
-                    onClick={() => setWeeklyTarget(km)}
+                    onClick={() => {
+                      setWeeklyTarget(km);
+                      setGoalDirty(true);
+                    }}
                     className={`px-3 py-1 text-xs font-semibold rounded-lg border transition ${
                       weeklyTarget === km
                         ? "bg-emerald-500 text-white border-emerald-500 shadow-md shadow-emerald-500/20"
@@ -3336,15 +3351,18 @@ const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
               <div className="space-y-1.5 pt-1">
                 <div className="flex justify-between text-xs text-zinc-400">
                   <span>微调滑块: <strong className="text-emerald-400">{weeklyTarget} km</strong></span>
-                  <span>范围: 10 ~ 160 km</span>
+                  <span>范围: 0 ~ 160 km</span>
                 </div>
                 <input
                   type="range"
-                  min={10}
+                  min={0}
                   max={160}
                   step={5}
                   value={weeklyTarget}
-                  onChange={(e) => setWeeklyTarget(Number(e.target.value))}
+                  onChange={(e) => {
+                    setWeeklyTarget(Number(e.target.value));
+                    setGoalDirty(true);
+                  }}
                   className="w-full accent-emerald-500 bg-zinc-800 h-2 rounded-lg cursor-pointer"
                 />
                 <p className="text-[11px] text-zinc-500">
@@ -3388,11 +3406,11 @@ const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
             <div className={`space-y-2 transition-opacity ${goalMode === "custom" ? "opacity-40" : "opacity-100"}`}>
               <div className="flex justify-between text-xs text-zinc-400">
                 <span>月度通用基准: <strong className="text-white text-sm">{targetDistance} km</strong></span>
-                <span>范围: 50 ~ 600 km</span>
+                <span>范围: 0 ~ 600 km</span>
               </div>
               <input
                 type="range"
-                min={50}
+                min={0}
                 max={600}
                 step={10}
                 disabled={goalMode === "custom"}
@@ -3436,6 +3454,7 @@ const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
                           const newTargets = [...monthlyTargets];
                           newTargets[index] = Number(e.target.value);
                           setMonthlyTargets(newTargets);
+                          setGoalDirty(true);
                         }}
                         className="w-full bg-[#202026] text-center border border-white/10 rounded-lg py-1.5 text-sm font-bold text-white focus:outline-none focus:border-[#FC4C02]"
                       />
@@ -3553,6 +3572,9 @@ const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
                         <option value="越野跑 100英里">越野跑 100英里</option>
                         <option value="越野跑 100K">越野跑 100K</option>
                         <option value="越野跑 50K">越野跑 50K</option>
+                        <option value="戈壁挑战赛 (4天121K)">戈壁挑战赛 (4天121K)</option>
+                        <option value="戈壁友谊赛 (3天88K)">戈壁友谊赛 (3天88K)</option>
+                        <option value="人车接力赛 (团队接力)">人车接力赛 (团队接力)</option>
                         <option value="全马 (42.195K)">全马 (42.195K)</option>
                         <option value="半马 (21.0975K)">半马 (21.0975K)</option>
                         <option value="10公里">10公里</option>
@@ -3833,14 +3855,20 @@ const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
                       <div className="p-4 bg-white/[0.02] border border-white/5 rounded-xl space-y-4 text-xs">
                         <div className="flex items-center justify-between pb-2 border-b border-white/5">
                           <span className="font-bold text-zinc-300 flex items-center gap-1.5">
-                            {race.race_type?.includes("越野") ? "🏔️ 越野赛情报数据" : "🏅 公路赛事客观情报"}
+                            {race.race_type?.includes("戈壁")
+                              ? "🏜️ 戈壁多日赛情报数据"
+                              : race.race_type?.includes("越野")
+                              ? "🏔️ 越野赛情报数据"
+                              : race.race_type?.includes("接力")
+                              ? "🚐 人车接力赛情报数据"
+                              : "🏅 公路赛事客观情报"}
                           </span>
                           <span className="text-[11px] text-zinc-400">
                             💡 支持手动编辑任意字段，保存后自动同步
                           </span>
                         </div>
 
-                        {race.race_type?.includes("越野") ? (
+                        {(race.race_type?.includes("越野") || race.race_type?.includes("戈壁")) ? (
                           <>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                               <div>

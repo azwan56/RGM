@@ -107,7 +107,7 @@ export default function AuthCockpitPanel({
       {showHeader && (
         <div className="space-y-1">
           <h2 className="text-xl font-black text-[var(--rgm-text)]">
-            {tab === "email" && isSignUp ? "创建万跑跑团助手账号" : "登录万跑工作台"}
+            {tab === "email" && isSignUp ? "创建万跑团账号" : "登录万跑团工作台"}
           </h2>
           <p className="text-xs text-[var(--rgm-text-muted)]">
             免注册 · 使用微信扫码或运动手表账号直连即刻同步

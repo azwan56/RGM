@@ -42,6 +42,7 @@ def isolated_env(tmp_path, monkeypatch):
     db_file = str(tmp_path / "assistant_test.db")
     monkeypatch.setattr(ls_mod, "DB_PATH", db_file)
     LocalStore.invalidate_uid_cache()
+    assistant_mod.clear_nav_llm_cache()
     init_db()
     with TestClient(app) as client:
         yield client

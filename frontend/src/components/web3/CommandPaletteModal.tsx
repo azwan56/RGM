@@ -127,7 +127,7 @@ export default function CommandPaletteModal({
         id: "runner-team",
         group: "runner",
         label: "跑团社交主页与竞跑榜",
-        desc: "完成率/跑量双模榜 · 教练精评蓝框 · 团长加油 · 师徒结对",
+        desc: "完成率/跑量双模榜 · 教练精评蓝框 · 师徒结对",
         href: "/dashboard/team?tab=leaderboard",
         keywords: "跑团 社交 榜单 动态 师徒 邀请",
         badge: "W2.1",

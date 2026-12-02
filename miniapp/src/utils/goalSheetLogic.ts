@@ -21,34 +21,39 @@ export interface GoalSheetState {
 }
 
 export function calcSyncedMonthlyKm(weeklyKm: number): number {
+  if (!weeklyKm || weeklyKm <= 0) return 0;
   return Math.max(40, Math.round((weeklyKm * 4.3) / 10) * 10);
 }
 
 export function createGoalSheetState(rawGoal: any, currentCalMonth: number): GoalSheetState {
   const g = rawGoal || {};
-  const isDefaultGoal = Boolean(g.is_default || !g.user_id);
-  const baseDist = Number(g.target_distance) || 200;
+  const baseDist = Number(g.target_distance) || 0;
   const wk =
     Number(g.next_weekly_target) ||
     Number(g.weekly_target) ||
-    Math.round(baseDist / 4) ||
-    50;
+    (baseDist > 0 ? Math.round(baseDist / 4) : 0);
 
   let mArr: number[] = Array(12).fill(baseDist);
   if (Array.isArray(g.monthly_targets) && g.monthly_targets.length > 0) {
     mArr = Array.from({ length: 12 }, (_, i) =>
-      Number(g.monthly_targets[i] ?? baseDist) || baseDist
+      Number(g.monthly_targets[i] ?? baseDist) || 0
     );
   }
+
+  const isDefaultGoal =
+    Boolean(g.is_default || !g.user_id) ||
+    (baseDist <= 0 && wk <= 0 && mArr.every((v) => v <= 0));
 
   const futureSlice = currentCalMonth < 12 ? mArr.slice(currentCalMonth) : [baseDist];
   const firstFuture = futureSlice[0] ?? baseDist;
   const isUniformFuture = futureSlice.every((v) => Math.abs(v - firstFuture) < 1);
   const expectedSyncedMonth = calcSyncedMonthlyKm(wk);
   const matchesAutoFormula =
-    isUniformFuture && Math.abs(Math.round(firstFuture) - expectedSyncedMonth) < 5;
+    !isDefaultGoal &&
+    isUniformFuture &&
+    Math.abs(Math.round(firstFuture) - expectedSyncedMonth) < 5;
 
-  // Brand-new users haven't customized per-month targets even though default is 50k/wk & 200k/mo
+  // Brand-new users haven't customized per-month targets while default is 0
   const hasIndependentMonthly = !isDefaultGoal && !matchesAutoFormula;
 
   return {
@@ -71,7 +76,7 @@ export function createGoalSheetState(rawGoal: any, currentCalMonth: number): Goa
 }
 
 export function setWeeklyKmInState(st: GoalSheetState, km: number): void {
-  const clean = Number(km) || 50;
+  const clean = Math.max(0, Number(km) || 0);
   st.editWeeklyKm = clean;
   // Note: editMonthlyArray / editUniformMonthlyKm are NEVER mutated here,
   // so changing weekly 50 -> 65 -> 50 or unchecking sync never corrupts original monthly values!
@@ -87,7 +92,7 @@ export function toggleAutoSyncInState(st: GoalSheetState): void {
 }
 
 export function setUniformMonthlyKmInState(st: GoalSheetState, mkm: number): void {
-  const clean = Number(mkm) || 200;
+  const clean = Math.max(0, Number(mkm) || 0);
   st.customMonthMode = false;
   st.autoSyncMonthly = false;
   st.syncManuallyToggled = false;
@@ -122,17 +127,17 @@ export function getPreviewNextMonthKm(st: GoalSheetState): number {
   }
   if (st.isDefaultGoal) {
     const src = st.monthlyEditedByUser ? st.editMonthlyArray : st.initialMonthlyArray;
-    return src[st.currentCalMonth - 1] || st.editUniformMonthlyKm;
+    return src[st.currentCalMonth - 1] ?? st.editUniformMonthlyKm;
   }
   if (st.currentCalMonth < 12) {
     const src = st.monthlyEditedByUser ? st.editMonthlyArray : st.initialMonthlyArray;
-    return src[st.currentCalMonth] || st.editUniformMonthlyKm;
+    return src[st.currentCalMonth] ?? st.editUniformMonthlyKm;
   }
   return st.monthlyEditedByUser ? st.editUniformMonthlyKm : Math.round(st.initialTargetDistance);
 }
 
 export function buildGoalSavePayload(st: GoalSheetState) {
-  const wk = Number(st.editWeeklyKm) || 50;
+  const wk = Math.max(0, Number(st.editWeeklyKm) || 0);
   const shouldSyncMonthly = willStateRewriteFutureMonths(st);
   const lockBeforeMonth = st.isDefaultGoal ? st.currentCalMonth - 1 : st.currentCalMonth;
 
@@ -145,7 +150,7 @@ export function buildGoalSavePayload(st: GoalSheetState) {
       idx + 1 <= lockBeforeMonth ? Number(orig) || 0 : targetDist
     );
   } else if (st.monthlyEditedByUser) {
-    targetDist = Number(st.editUniformMonthlyKm) || 200;
+    targetDist = Math.max(0, Number(st.editUniformMonthlyKm) || 0);
     finalMonthly = st.editMonthlyArray.map((orig, idx) =>
       idx + 1 <= lockBeforeMonth
         ? Number(st.initialMonthlyArray[idx]) || 0
@@ -154,13 +159,13 @@ export function buildGoalSavePayload(st: GoalSheetState) {
         : targetDist
     );
   } else if (st.isDefaultGoal) {
-    targetDist = st.autoSyncMonthly ? calcSyncedMonthlyKm(wk) : (Number(st.initialTargetDistance) || 200);
+    targetDist = st.autoSyncMonthly ? calcSyncedMonthlyKm(wk) : Math.max(0, Number(st.initialTargetDistance) || 0);
     finalMonthly = st.initialMonthlyArray.map((orig, idx) =>
       idx + 1 <= lockBeforeMonth ? Number(orig) || 0 : targetDist
     );
   } else {
     // Neither synced nor manually edited on Month tab -> preserve original monthly targets verbatim!
-    targetDist = Number(st.initialTargetDistance) || 200;
+    targetDist = Math.max(0, Number(st.initialTargetDistance) || 0);
     finalMonthly = st.initialMonthlyArray.map((v) => Number(v) || 0);
   }
 

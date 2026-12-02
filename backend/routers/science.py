@@ -408,6 +408,6 @@ def create_pacer_ai_prescription(uid: str, req: PacerAiPrescriptionRequest):
         raise
     except Exception as e:
         logger.error(f"[science] Pacer AI prescription failed for {uid}: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"生成官兔AI处方与自荐语失败: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"计算配速官兔方案失败: {str(e)}")
 
 

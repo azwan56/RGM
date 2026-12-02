@@ -41,17 +41,21 @@ class Settings:
     SUPABASE_SERVICE_ROLE_KEY: str = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
     SUPABASE_JWT_SECRET: str = os.getenv("SUPABASE_JWT_SECRET", "super-secret-jwt-token-with-minimum-32-chars")
 
-    # LLM (DashScope Qwen / DeepSeek — 4-tier routing)
+    # LLM (DashScope Qwen — cost-optimized 4-tier routing)
     DASHSCOPE_API_KEY: str = os.getenv("DASHSCOPE_API_KEY", "")
     DASHSCOPE_WORKSPACE_ID: str = os.getenv("DASHSCOPE_WORKSPACE_ID", "")
     DASHSCOPE_BASE_URL: str = os.getenv("DASHSCOPE_BASE_URL", "https://dashscope.aliyuncs.com/api/v1")
-    LLM_MODEL: str = os.getenv("LLM_MODEL", "qwen-max")
-    LLM_MODEL_REASONING: str = os.getenv("LLM_MODEL_REASONING", os.getenv("LLM_MODEL", "qwen-max"))
+    LLM_MODEL: str = os.getenv("LLM_MODEL", "qwen-plus")
+    LLM_MODEL_REASONING: str = os.getenv("LLM_MODEL_REASONING", "qwen-plus")
     LLM_MODEL_WORKHORSE: str = os.getenv("LLM_MODEL_WORKHORSE", "qwen-plus")
     LLM_MODEL_FAST: str = os.getenv("LLM_MODEL_FAST", "qwen-flash")
     LLM_MODEL_OCR: str = os.getenv("LLM_MODEL_OCR", "qwen3.5-ocr")
     OPENAI_API_BASE: str = os.getenv("OPENAI_API_BASE", "https://dashscope.aliyuncs.com/compatible-mode/v1")
     OPENAI_API_KEY: str = os.getenv("OPENAI_API_KEY", "") or os.getenv("DASHSCOPE_API_KEY", "")
+
+    # Volcano Ark (Doubao Seedream — primary Photo-Revival watercolor engine)
+    VOLC_API_KEY: str = os.getenv("VOLC_API_KEY", "").strip()
+    VOLC_IMAGE_MODEL: str = os.getenv("VOLC_IMAGE_MODEL", "").strip()
 
     # WeChat Mini Program (secret must come from environment / .env, never hardcoded in git)
     WECHAT_APP_ID: str = os.getenv("WECHAT_APP_ID") or "wxdfff48d6d0506130"

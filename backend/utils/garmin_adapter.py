@@ -40,9 +40,32 @@ try:
         from urllib.parse import urlparse
 
         _sso_tls = threading.local()
+        _proxy_bad_until_box = [0.0]
+        _PROXY_COOLDOWN_SEC = 600
+        _PROXY_ERR_MARKERS = (
+            "reset by peer",
+            "curl: (35)",
+            "curl: (56)",
+            "curl: (7)",
+            "curl: (28)",
+            "proxy",
+            "connect",
+            "timed out",
+            "connection refused",
+        )
+
+        def _is_proxy_error(err: Any) -> bool:
+            low = str(err or "").lower()
+            return any(k in low for k in _PROXY_ERR_MARKERS)
+
+        def _mark_proxy_unhealthy(reason: Any) -> None:
+            _proxy_bad_until_box[0] = time.time() + _PROXY_COOLDOWN_SEC
+            logger.warning(f"[garmin] Global SSO proxy failed ({reason}); bypassing proxy for 10m")
 
         def _get_global_sso_proxies(domain: str) -> Optional[Dict[str, str]]:
             if "cn" in (domain or "").lower():
+                return None
+            if time.time() < _proxy_bad_until_box[0]:
                 return None
             proxy_url = os.getenv("GARMIN_GLOBAL_PROXY", "http://172.18.0.1:1082")
             try:
@@ -85,31 +108,43 @@ try:
             exchange_proxies = getattr(_sso_tls, "proxies", None) or _get_global_sso_proxies(self.domain)
 
             for client_id in client_ids:
+                post_kwargs: Dict[str, Any] = {
+                    "headers": gc_client._native_headers(
+                        {
+                            "Authorization": gc_client._build_basic_auth(client_id),
+                            "Accept": "application/json,text/html;q=0.9,*/*;q=0.8",
+                            "Content-Type": "application/x-www-form-urlencoded",
+                            "Cache-Control": "no-cache",
+                        }
+                    ),
+                    "data": {
+                        "client_id": client_id,
+                        "service_ticket": ticket,
+                        "grant_type": di_grant_type,
+                        "service_url": svc_url,
+                    },
+                    "timeout": 30,
+                }
+                if exchange_proxies:
+                    post_kwargs["proxies"] = exchange_proxies
                 try:
-                    post_kwargs: Dict[str, Any] = {
-                        "headers": gc_client._native_headers(
-                            {
-                                "Authorization": gc_client._build_basic_auth(client_id),
-                                "Accept": "application/json,text/html;q=0.9,*/*;q=0.8",
-                                "Content-Type": "application/x-www-form-urlencoded",
-                                "Cache-Control": "no-cache",
-                            }
-                        ),
-                        "data": {
-                            "client_id": client_id,
-                            "service_ticket": ticket,
-                            "grant_type": di_grant_type,
-                            "service_url": svc_url,
-                        },
-                        "timeout": 30,
-                    }
-                    if exchange_proxies:
-                        post_kwargs["proxies"] = exchange_proxies
                     r = self._http_post(di_token_url, **post_kwargs)
                 except Exception as post_err:
-                    logger.warning(f"[garmin] POST to {di_token_url} failed: {post_err}")
-                    last_err = post_err
-                    continue
+                    if exchange_proxies and _is_proxy_error(post_err):
+                        _mark_proxy_unhealthy(post_err)
+                        exchange_proxies = None
+                        _sso_tls.proxies = None
+                        post_kwargs.pop("proxies", None)
+                        try:
+                            r = self._http_post(di_token_url, **post_kwargs)
+                        except Exception as direct_err:
+                            logger.warning(f"[garmin] POST to {di_token_url} failed after direct fallback: {direct_err}")
+                            last_err = direct_err
+                            continue
+                    else:
+                        logger.warning(f"[garmin] POST to {di_token_url} failed: {post_err}")
+                        last_err = post_err
+                        continue
 
                 if r.status_code == 429:
                     raise gc_client.GarminConnectTooManyRequestsError("DI token exchange rate limited (429)")
@@ -333,17 +368,30 @@ try:
                     except Exception as e:
                         err_str = str(e)
                         logger.warning(f"[garmin] {name} failed: {err_str}")
-                        if getattr(_sso_tls, "proxies", None) and any(
-                            k in err_str.lower()
-                            for k in ("reset by peer", "curl: (56)", "curl: (7)", "proxy", "connect")
-                        ):
+                        if getattr(_sso_tls, "proxies", None) and _is_proxy_error(err_str):
+                            _mark_proxy_unhealthy(err_str)
                             logger.warning("[garmin] Proxy connection error detected; retrying strategy directly without proxy")
                             _sso_tls.proxies = None
                             try:
                                 run()
                                 return None, None
-                            except (gc_client.GarminConnectAuthenticationError, gc_client._MFARequired):
+                            except gc_client.GarminConnectAuthenticationError:
                                 raise
+                            except gc_client._MFARequired:
+                                if return_on_mfa:
+                                    return "needs_mfa", None
+                                if prompt_mfa:
+                                    mfa_code = prompt_mfa()
+                                    self._complete_mfa(mfa_code)
+                                    return None, None
+                                raise gc_client.GarminConnectAuthenticationError(
+                                    "MFA Required but no prompt_mfa mechanism supplied"
+                                )
+                            except gc_client.GarminConnectTooManyRequestsError as retry_429:
+                                logger.warning(f"[garmin] {name} direct retry returned 429: {retry_429}")
+                                rate_limited_count += 1
+                                last_err = retry_429
+                                continue
                             except Exception as retry_e:
                                 last_err = retry_e
                                 continue
@@ -398,12 +446,129 @@ try:
                 )
             self.jwt_web = jwt_web
 
+        def patched_complete_mfa(self, mfa_code: str) -> None:
+            """Complete MFA with domain-aware URLs and automatic direct fallback if proxy fails."""
+            flow = getattr(self, "_mfa_flow", "portal")
+            if flow == "widget":
+                self._complete_mfa_widget(mfa_code)
+                return
+
+            sess = self._mfa_session
+            if time.time() < _proxy_bad_until_box[0] and getattr(sess, "proxies", None):
+                sess.proxies = {}
+
+            mfa_json: Dict[str, Any] = {
+                "mfaMethod": getattr(self, "_mfa_method", "email"),
+                "mfaVerificationCode": mfa_code,
+                "rememberMyBrowser": True,
+                "reconsentList": [],
+                "mfaSetup": False,
+            }
+
+            ios_svc_url = getattr(self, "_mfa_service_url", None) or getattr(
+                self, "_ios_service_url", f"https://mobile.integration.{self.domain}/gcm/ios"
+            )
+            portal_svc_url = getattr(self, "_portal_service_url", f"https://connect.{self.domain}/app")
+            locale = "zh-CN" if "cn" in (self.domain or "") else "en-US"
+
+            flow_path = "mobile" if flow == "ios" else flow
+            mfa_endpoints: List[Tuple[str, Dict[str, str], Dict[str, str]]] = [
+                (
+                    f"{self._sso}/{flow_path}/api/mfa/verifyCode",
+                    self._mfa_login_params,
+                    self._mfa_post_headers,
+                ),
+            ]
+            if flow_path == "mobile":
+                alt_endpoint = f"{self._sso}/portal/api/mfa/verifyCode"
+                alt_params: Dict[str, str] = {
+                    "clientId": gc_client.PORTAL_SSO_CLIENT_ID,
+                    "locale": locale,
+                    "service": portal_svc_url,
+                }
+            else:
+                alt_endpoint = f"{self._sso}/mobile/api/mfa/verifyCode"
+                alt_params = {
+                    "clientId": gc_client.IOS_SSO_CLIENT_ID,
+                    "locale": locale,
+                    "service": ios_svc_url,
+                }
+            mfa_endpoints.append((alt_endpoint, alt_params, self._mfa_post_headers))
+
+            failures: List[str] = []
+            rate_limited_count = 0
+
+            for mfa_url, params, headers in mfa_endpoints:
+                try:
+                    r = sess.post(
+                        mfa_url,
+                        params=params,
+                        headers=headers,
+                        json=mfa_json,
+                        timeout=30,
+                    )
+                except Exception as e:
+                    if _is_proxy_error(e) and getattr(sess, "proxies", None):
+                        _mark_proxy_unhealthy(e)
+                        sess.proxies = {}
+                        try:
+                            r = sess.post(
+                                mfa_url,
+                                params=params,
+                                headers=headers,
+                                json=mfa_json,
+                                timeout=30,
+                            )
+                        except Exception as direct_e:
+                            failures.append(f"{mfa_url}: connection error after direct fallback {direct_e}")
+                            continue
+                    else:
+                        failures.append(f"{mfa_url}: connection error {e}")
+                        continue
+
+                if r.status_code == 429:
+                    failures.append(f"{mfa_url}: HTTP 429")
+                    rate_limited_count += 1
+                    continue
+
+                try:
+                    res = r.json()
+                except Exception:
+                    failures.append(f"{mfa_url}: HTTP {r.status_code} non-JSON")
+                    continue
+
+                if res.get("error", {}).get("status-code") == "429":
+                    failures.append(f"{mfa_url}: 429 in JSON body")
+                    rate_limited_count += 1
+                    continue
+
+                if res.get("responseStatus", {}).get("type") == "SUCCESSFUL":
+                    ticket = res["serviceTicketId"]
+                    svc_url = getattr(self, "_mfa_service_url", None) or (
+                        ios_svc_url if flow == "ios" else portal_svc_url
+                    )
+                    self._establish_session(ticket, sess=sess, service_url=svc_url)
+                    return
+
+                failures.append(f"{mfa_url}: {res}")
+
+            if rate_limited_count == len(mfa_endpoints):
+                raise gc_client.GarminConnectTooManyRequestsError(
+                    f"MFA verification rate limited on all endpoints: {failures}"
+                )
+            raise gc_client.GarminConnectAuthenticationError(f"MFA verification failed: {failures}")
+
         gc_client.Client._exchange_service_ticket = patched_exchange
         gc_client.Client._establish_session = patched_establish
         gc_client.Client._do_mobile_login = patched_mobile_login
         gc_client.Client._widget_web_login = patched_widget_login
         gc_client.Client._do_portal_web_login = patched_portal_login
+        gc_client.Client._complete_mfa = patched_complete_mfa
         gc_client.Client.login = patched_client_login
+        gc_client._rgm_is_proxy_error = _is_proxy_error
+        gc_client._rgm_mark_proxy_unhealthy = _mark_proxy_unhealthy
+        gc_client._rgm_get_global_sso_proxies = _get_global_sso_proxies
+        gc_client._rgm_proxy_bad_until_box = _proxy_bad_until_box
         gc_client._rgm_cn_patched = True
         logger.info("[garmin] Successfully patched garminconnect client for China & Global SSO support")
 
@@ -649,7 +814,7 @@ class GarminAdapter:
             err1 = str(e1)
             logger.warning(f"[garmin] Primary region (is_cn={self.is_cn}) failed for {self.email}: {err1}")
 
-            if "mfa" in err1.lower():
+            if isinstance(e1, gc_client._MFARequired) or "mfa" in err1.lower():
                 self.needs_mfa = True
                 self.auth_blocked = True
                 self._login_failed = True
@@ -761,8 +926,25 @@ class GarminAdapter:
             return True
         except Exception as e:
             err = str(e)
+            err_low = err.lower()
             logger.error(f"[garmin] MFA completion failed for {self.email}: {err}")
-            self.last_error = "验证码错误或已过期，请重新核对邮件/短信中的 6 位验证码"
+            if any(k in err_low for k in ("429", "rate limit", "too many")):
+                self.last_error = "佳明验证接口触发临时限流 (429)，请等待 2~3 分钟后重新获取验证码再试"
+            elif any(
+                k in err_low
+                for k in (
+                    "di token exchange",
+                    "jwt_web",
+                    "curl:",
+                    "reset by peer",
+                    "timed out",
+                    "connection error",
+                    "proxy",
+                )
+            ):
+                self.last_error = "验证码已提交但与佳明服务器通信异常，请点击「返回修改账号」重新获取新验证码再试"
+            else:
+                self.last_error = "验证码错误或已过期，请重新核对邮件/短信中的 6 位验证码"
             return False
 
     def fetch_user_profile_info(self) -> Dict[str, Any]:
@@ -1026,8 +1208,11 @@ class GarminAdapter:
         )
 
         distance_m = float(act.get("distance", 0.0))
-        duration_s = int(act.get("duration", 0))
-        moving_s = int(act.get("movingDuration") or duration_s)
+        duration_s = int(round(float(act.get("duration") or 0)))
+        moving_s = int(round(float(act.get("movingDuration") or duration_s)))
+        elapsed_s = int(round(float(act.get("elapsedDuration") or duration_s or moving_s)))
+        if elapsed_s < moving_s:
+            elapsed_s = max(duration_s, moving_s)
         
         # Start date
         start_time_str = act.get("startTimeLocal") or act.get("startTimeGMT")
@@ -1062,7 +1247,7 @@ class GarminAdapter:
             "start_time": start_iso,
             "distance_meters": distance_m,
             "moving_time_seconds": moving_s,
-            "elapsed_time_seconds": duration_s,
+            "elapsed_time_seconds": elapsed_s,
             "average_speed_mps": round(float(avg_speed), 3) if avg_speed else None,
             "max_speed_mps": round(float(max_speed), 3) if max_speed else None,
             "avg_pace_str": pace_str(distance_m, moving_s),
@@ -1222,10 +1407,15 @@ class GarminAdapter:
     def _normalize_garmin_lap_item(lap_dto: Dict[str, Any], default_idx: int) -> Optional[Dict[str, Any]]:
         if not isinstance(lap_dto, dict):
             return None
+        raw_type = str(lap_dto.get("type") or lap_dto.get("splitType") or lap_dto.get("intensityType") or "").upper()
+        if raw_type.startswith("RWD_"):
+            # Run/Walk Detection summary buckets overlap the full activity distance; never treat as sequential laps
+            return None
         dist_m = float(lap_dto.get("distance") or 0.0)
         mov_s = float(lap_dto.get("movingDuration") or lap_dto.get("duration") or 0.0)
         elap_s = float(lap_dto.get("elapsedDuration") or lap_dto.get("duration") or mov_s)
-        if dist_m <= 1.0 and mov_s <= 1.0:
+        is_rest_tag = "RECOVERY" in raw_type or "REST" in raw_type
+        if dist_m <= 1.0 and mov_s <= 1.0 and not (is_rest_tag and elap_s >= 10.0) and elap_s <= 5.0:
             return None
 
         avg_spd = float(lap_dto.get("averageMovingSpeed") or lap_dto.get("averageSpeed") or 0.0)
@@ -1243,15 +1433,11 @@ class GarminAdapter:
         if gap_sec is not None and not (110 <= gap_sec <= 1200):
             gap_sec = None
 
-        raw_type = str(lap_dto.get("type") or lap_dto.get("splitType") or lap_dto.get("intensityType") or "").upper()
-        if raw_type.startswith("RWD_"):
-            # Run/Walk Detection summary buckets overlap the full activity distance; never treat as sequential laps
-            return None
         if "WARMUP" in raw_type:
             itype = "WARMUP"
         elif "COOLDOWN" in raw_type:
             itype = "COOLDOWN"
-        elif "RECOVERY" in raw_type or "REST" in raw_type:
+        elif is_rest_tag:
             itype = "RECOVERY"
         elif "ACTIVE" in raw_type and raw_type != "INTERVAL":
             itype = "ACTIVE"
@@ -1262,12 +1448,15 @@ class GarminAdapter:
         max_hr = lap_dto.get("maxHR")
         cad = lap_dto.get("averageRunCadence")
         pwr = lap_dto.get("averagePower")
+        eff_dur_s = mov_s if mov_s > 0 else elap_s
+        pause_s = round(max(0.0, elap_s - eff_dur_s), 1)
 
         return {
             "lap_index": int(lap_dto.get("lapIndex") or default_idx),
             "distance_m": round(dist_m, 1),
-            "duration_s": round(mov_s if mov_s > 0 else elap_s, 1),
-            "elapsed_s": round(elap_s, 1),
+            "duration_s": round(eff_dur_s, 1),
+            "elapsed_s": round(max(elap_s, eff_dur_s), 1),
+            "pause_s": pause_s,
             "pace_sec": p_sec,
             "pace_str": f"{p_sec // 60}:{p_sec % 60:02d}/km" if p_sec else "—",
             "gap_sec": gap_sec,
@@ -1344,6 +1533,7 @@ class GarminAdapter:
                 except (ValueError, TypeError):
                     return None
 
+            pause_events: List[Dict[str, Any]] = []
             if dist_idx is not None and metrics_list:
                 for m_obj in metrics_list:
                     m_vals = m_obj.get("metrics") or []
@@ -1355,9 +1545,9 @@ class GarminAdapter:
                     spd_val = _metric_at(m_vals, spd_idx)
                     gap_val = _metric_at(m_vals, gap_idx)
                     cad_val = _metric_at(m_vals, cad_idx)
-                    t_sec = _metric_at(m_vals, mov_idx)
-                    if t_sec is None:
-                        t_sec = _metric_at(m_vals, elap_idx)
+                    mov_val = _metric_at(m_vals, mov_idx)
+                    elap_val = _metric_at(m_vals, elap_idx)
+                    eff_elap = elap_val if elap_val is not None else mov_val
 
                     p_sec = int(round(1000.0 / spd_val)) if (spd_val and spd_val > 0.35) else None
                     if p_sec is not None and not (110 <= p_sec <= 1200):
@@ -1378,13 +1568,40 @@ class GarminAdapter:
                         })
                     raw_telemetry.append({
                         "dist_km": dist_km_val,
-                        "elapsed_s": round(t_sec, 1) if t_sec is not None else None,
+                        "moving_s": round(mov_val, 1) if mov_val is not None else None,
+                        "elapsed_s": round(eff_elap, 1) if eff_elap is not None else None,
                         "pace_sec": p_sec,
                         "gap_sec": g_sec,
                         "hr": hr_int,
                         "cadence": cad_int,
                         "elevation_m": round(e, 1) if e is not None else None,
                     })
+
+                for p_idx in range(1, len(raw_telemetry)):
+                    prev_pt = raw_telemetry[p_idx - 1]
+                    curr_pt = raw_telemetry[p_idx]
+                    ep = prev_pt.get("elapsed_s")
+                    ec = curr_pt.get("elapsed_s")
+                    mp = prev_pt.get("moving_s")
+                    mc = curr_pt.get("moving_s")
+                    if ep is None or ec is None or ec <= ep:
+                        continue
+                    dp = float(prev_pt.get("dist_km") or 0.0)
+                    dc = float(curr_pt.get("dist_km") or 0.0)
+                    if mp is not None and mc is not None and elap_idx is not None and mov_idx is not None and elap_idx != mov_idx:
+                        extra_pause = (ec - ep) - max(0.0, mc - mp)
+                        if extra_pause >= 15.0:
+                            pause_events.append({
+                                "at_km": round(dp, 2),
+                                "pause_s": round(extra_pause, 1),
+                                "elapsed_s": round(ep, 1),
+                            })
+                    elif (ec - ep) >= 18.0 and (dc - dp) <= 0.025:
+                        pause_events.append({
+                            "at_km": round(dp, 2),
+                            "pause_s": round(ec - ep, 1),
+                            "elapsed_s": round(ep, 1),
+                        })
 
             sampled_elevation = downsample_points(raw_profile, max_points=120) if raw_profile else []
             sampled_telemetry = downsample_points(raw_telemetry, max_points=240) if raw_telemetry else []
@@ -1439,6 +1656,8 @@ class GarminAdapter:
                 "telemetry_series": sampled_telemetry,
                 "laps": normalized_laps,
                 "structured_splits": structured_phases,
+                "pause_events": pause_events,
+                "total_pause_s": round(sum(e["pause_s"] for e in pause_events), 1),
             }
             if sampled_points:
                 min_lat = min(p["latitude"] for p in sampled_points)

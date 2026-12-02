@@ -1,7 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Navbar from "@/components/Navbar";
+import ClubArchiveDuesModal from "@/components/ClubArchiveDuesModal";
+import AdminTokenDailyReport from "@/components/AdminTokenDailyReport";
 import axios from "axios";
 import { formatBeijingTime } from "@/lib/apiClient";
 import { showToast, askConfirm } from "@/components/ui/UiFeedbackProvider";
@@ -42,7 +44,12 @@ import {
   Eye,
   ArrowRight,
   Smartphone,
-  TrendingUp
+  TrendingUp,
+  Flag,
+  Calendar,
+  Globe,
+  Coins,
+  Cpu
 } from "lucide-react";
 
 export default function AdminPage() {
@@ -50,8 +57,89 @@ export default function AdminPage() {
   const [adminInfo, setAdminInfo] = useState<any>(null);
   const [pendingAdminOpen, setPendingAdminOpen] = useState<string | null>(null);
 
-  // Tab state: 'orgs' (大群体架构) | 'clubs' (分跑团) | 'unaffiliated' (未入团自由跑友) | 'support' (用户问题反馈工单) | 'analytics' (用户体验与行为分析)
-  const [activeTab, setActiveTab] = useState<"orgs" | "clubs" | "unaffiliated" | "support" | "analytics">("orgs");
+  // Tab state: 'orgs' | 'clubs' | 'grants' | 'unaffiliated' | 'support' | 'analytics' | 'races' | 'token_report'
+  const [activeTab, setActiveTab] = useState<"orgs" | "clubs" | "grants" | "unaffiliated" | "support" | "analytics" | "races" | "token_report">("orgs");
+
+  // Races Hub & Points Admin states
+  const [raceSubTab, setRaceSubTab] = useState<"squads" | "calendar" | "requests">("squads");
+  const [adminRaceSquads, setAdminRaceSquads] = useState<any[]>([]);
+  const [raceSquadFilter, setRaceSquadFilter] = useState<"all" | "pending_publish" | "active" | "closed">("all");
+  const [adminCalRaces, setAdminCalRaces] = useState<any[]>([]);
+  const [calFilterRegion, setCalFilterRegion] = useState<string>("");
+  const [calFilterCategory, setCalFilterCategory] = useState<string>("");
+  const [calFilterAlertOnly, setCalFilterAlertOnly] = useState<boolean>(false);
+  const [calFilterUpcoming90Only, setCalFilterUpcoming90Only] = useState<boolean>(false);
+  const [calSearchQuery, setCalSearchQuery] = useState<string>("");
+  const [syncRuns, setSyncRuns] = useState<any[]>([]);
+  const [raceRequests, setRaceRequests] = useState<any[]>([]);
+  const [raceRequestFilter, setRaceRequestFilter] = useState<"all" | "pending" | "approved" | "rejected">("all");
+  const [loadingRacesData, setLoadingRacesData] = useState(false);
+  const [crawlingCalendar, setCrawlingCalendar] = useState(false);
+  const [generatingDrafts, setGeneratingDrafts] = useState(false);
+  const [openingUpcomingSquads, setOpeningUpcomingSquads] = useState(false);
+  const [openingCalSquadId, setOpeningCalSquadId] = useState<string | null>(null);
+  const [runningLifecycle, setRunningLifecycle] = useState(false);
+  const [backfillingPoints, setBackfillingPoints] = useState(false);
+
+  // Race Squad Modals (Create / Edit / Clone)
+  const [showRaceSquadModal, setShowRaceSquadModal] = useState(false);
+  const [editingRaceSquad, setEditingRaceSquad] = useState<any | null>(null);
+  const [rsFormName, setRsFormName] = useState("");
+  const [rsFormDate, setRsFormDate] = useState("");
+  const [rsFormEndDate, setRsFormEndDate] = useState("");
+  const [rsFormTime, setRsFormTime] = useState("07:00");
+  const [rsFormCategory, setRsFormCategory] = useState("marathon");
+  const [rsFormDistance, setRsFormDistance] = useState("42.195");
+  const [rsFormCity, setRsFormCity] = useState("");
+  const [rsFormLocation, setRsFormLocation] = useState("");
+  const [rsFormAutoCloseAt, setRsFormAutoCloseAt] = useState("");
+  const [rsFormDesc, setRsFormDesc] = useState("");
+  const [rsFormLogo, setRsFormLogo] = useState("");
+  const [rsFormOfficialUrl, setRsFormOfficialUrl] = useState("");
+  const [fetchingRaceLogo, setFetchingRaceLogo] = useState(false);
+  const [rsFormStatus, setRsFormStatus] = useState("active");
+  const [savingRaceSquad, setSavingRaceSquad] = useState(false);
+
+  const [cloneTargetSquad, setCloneTargetSquad] = useState<any | null>(null);
+  const [cloneDate, setCloneDate] = useState("");
+  const [cloneName, setCloneName] = useState("");
+  const [cloneTime, setCloneTime] = useState("07:00");
+  const [cloningSquad, setCloningSquad] = useState(false);
+
+  // Calendar Race Modal (Add / Edit)
+  const [showCalRaceModal, setShowCalRaceModal] = useState(false);
+  const [editingCalRace, setEditingCalRace] = useState<any | null>(null);
+  const [calFormName, setCalFormName] = useState("");
+  const [calFormNameEn, setCalFormNameEn] = useState("");
+  const [calFormCategory, setCalFormCategory] = useState("marathon");
+  const [calFormRegion, setCalFormRegion] = useState("china");
+  const [calFormCountry, setCalFormCountry] = useState("中国");
+  const [calFormCity, setCalFormCity] = useState("");
+  const [calFormLocation, setCalFormLocation] = useState("");
+  const [calFormDate, setCalFormDate] = useState("");
+  const [calFormEndDate, setCalFormEndDate] = useState("");
+  const [calFormTime, setCalFormTime] = useState("07:00");
+  const [calFormDistance, setCalFormDistance] = useState("42.195");
+  const [calFormElev, setCalFormElev] = useState("");
+  const [calFormLevel, setCalFormLevel] = useState("");
+  const [calFormRegStatus, setCalFormRegStatus] = useState("");
+  const [calFormUrl, setCalFormUrl] = useState("");
+  const [calFormRegGuide, setCalFormRegGuide] = useState("");
+  const [calFormRegQrUrl, setCalFormRegQrUrl] = useState("");
+  const [calFormRegPayQrUrl, setCalFormRegPayQrUrl] = useState("");
+  const [calFormDesc, setCalFormDesc] = useState("");
+  const [calFormStatus, setCalFormStatus] = useState("active");
+  const [calFormClearAlert, setCalFormClearAlert] = useState(true);
+  const [savingCalRace, setSavingCalRace] = useState(false);
+
+  // Review User Request Modal
+  const [reviewingReq, setReviewingReq] = useState<any | null>(null);
+  const [reviewAction, setReviewAction] = useState<"approve" | "reject">("approve");
+  const [reviewAdminNote, setReviewAdminNote] = useState("");
+  const [reviewRaceName, setReviewRaceName] = useState("");
+  const [reviewRaceDate, setReviewRaceDate] = useState("");
+  const [reviewRaceCity, setReviewRaceCity] = useState("");
+  const [submittingReview, setSubmittingReview] = useState(false);
 
   // Unaffiliated users roster state
   const [unaffiliatedData, setUnaffiliatedData] = useState<any>(null);
@@ -114,6 +202,9 @@ export default function AdminPage() {
 
   // Club Lifecycle & Filter states
   const [clubStatusFilter, setClubStatusFilter] = useState<"all" | "active" | "paused" | "locked">("all");
+  const [grantSearch, setGrantSearch] = useState("");
+  const [grantingUid, setGrantingUid] = useState<string | null>(null);
+  const [grantReasonMap, setGrantReasonMap] = useState<Record<string, string>>({});
   const [showDeleteClubModal, setShowDeleteClubModal] = useState(false);
   const [clubToDelete, setClubToDelete] = useState<any>(null);
   const [deleteConfirmInput, setDeleteConfirmInput] = useState("");
@@ -130,6 +221,7 @@ export default function AdminPage() {
   const [loadingFieldRules, setLoadingFieldRules] = useState(false);
   const [savingFieldRules, setSavingFieldRules] = useState(false);
   const [activeOrg, setActiveOrg] = useState<any>(null);
+  const [orgArchiveDuesTarget, setOrgArchiveDuesTarget] = useState<any>(null);
 
   // Org Form states
   const [newOrgName, setNewOrgName] = useState("");
@@ -156,6 +248,7 @@ export default function AdminPage() {
   // Org Sub-Clubs binding states
   const [orgSubClubs, setOrgSubClubs] = useState<any[]>([]);
   const [bindingClubLoading, setBindingClubLoading] = useState<string | null>(null);
+  const [togglingOfficialClubId, setTogglingOfficialClubId] = useState<string | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
   const [actionSuccessMsg, setActionSuccessMsg] = useState("");
@@ -164,7 +257,7 @@ export default function AdminPage() {
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [uploadLogoError, setUploadLogoError] = useState("");
 
-  async function handleFileUpload(file: File, target: "newClub" | "editClub" | "newOrg" | "editOrg") {
+  async function handleFileUpload(file: File, target: "newClub" | "editClub" | "newOrg" | "editOrg" | "raceSquad") {
     if (!file) return;
     if (!file.type.startsWith("image/")) {
       showToast("请选择有效的图片文件（JPG, PNG, WebP 等）");
@@ -196,6 +289,7 @@ export default function AdminPage() {
         else if (target === "editClub") setEditClubLogo(uploadedUrl);
         else if (target === "newOrg") setNewOrgLogo(uploadedUrl);
         else if (target === "editOrg") setEditOrgLogo(uploadedUrl);
+        else if (target === "raceSquad") setRsFormLogo(uploadedUrl);
       }
     } catch (err: any) {
       console.error("Upload error:", err);
@@ -261,13 +355,17 @@ export default function AdminPage() {
     setLoadingData(true);
     try {
       const headers = { Authorization: `Bearer ${token}` };
-      const [clubsRes, usersRes, orgsRes, ticketsRes, unaffRes] = await Promise.all([
+      const [clubsRes, usersRes, orgsRes, ticketsRes, unaffRes, raceSquadsRes, raceReqsRes] = await Promise.all([
         axios.get("/api/admin/clubs", { headers }),
         axios.get("/api/admin/users", { headers }),
         axios.get("/api/org/admin/all-list", { headers }).catch(() => ({ data: { organizations: [] } })),
         axios.get("/api/admin/support-tickets", { headers }).catch(() => ({ data: { tickets: [] } })),
-        axios.get("/api/admin/unaffiliated-users", { headers }).catch(() => ({ data: null }))
+        axios.get("/api/admin/unaffiliated-users", { headers }).catch(() => ({ data: null })),
+        axios.get("/api/races/admin/squads?include_closed=true", { headers }).catch(() => ({ data: { squads: [] } })),
+        axios.get("/api/races/admin/requests", { headers }).catch(() => ({ data: { requests: [] } })),
       ]);
+      setAdminRaceSquads(raceSquadsRes.data?.squads || []);
+      setRaceRequests(raceReqsRes.data?.requests || []);
       setClubs(clubsRes.data?.clubs || []);
       const userList = usersRes.data?.users || [];
       setUsers(userList);
@@ -295,6 +393,32 @@ export default function AdminPage() {
       }
     } finally {
       setLoadingData(false);
+    }
+  }
+
+  async function handleToggleClubCreateGrant(targetUser: any, enabled: boolean) {
+    if (!adminToken || grantingUid) return;
+    const reason = (grantReasonMap[targetUser.id] ?? targetUser.club_create_bypass_reason ?? "").trim() || (enabled ? "平台扶持优质新团长开团" : "");
+    const ok = await askConfirm(
+      enabled
+        ? `确认为跑友「${targetUser.display_name || targetUser.id}」授权免邀3人开团资格？注：正式开团时仍会正常扣除 500 可用积分。`
+        : `确认撤销跑友「${targetUser.display_name || targetUser.id}」的特批开团资格？`,
+      { title: enabled ? "授予特批开团资格" : "撤销特批开团资格" }
+    );
+    if (!ok) return;
+    setGrantingUid(targetUser.id);
+    try {
+      await axios.post(
+        `/api/admin/users/${encodeURIComponent(targetUser.id)}/club-creation-grant`,
+        { enabled, reason },
+        { headers: { Authorization: `Bearer ${adminToken}` } }
+      );
+      showToast(enabled ? "已授予特批开团资格（开团仍需扣除500积分）" : "已撤销特批开团资格");
+      await loadAdminData(adminToken);
+    } catch (err: any) {
+      showToast(err.response?.data?.detail || "操作失败，请重试");
+    } finally {
+      setGrantingUid(null);
     }
   }
 
@@ -409,11 +533,552 @@ export default function AdminPage() {
     }
   }
 
+  async function loadRaceAdminData(tokenOverride?: string) {
+    const tk = tokenOverride || adminToken;
+    if (!tk) return;
+    setLoadingRacesData(true);
+    try {
+      const headers = { Authorization: `Bearer ${tk}` };
+      const calParams: Record<string, any> = { limit: 500 };
+      if (calFilterRegion) calParams.region = calFilterRegion;
+      if (calFilterCategory) calParams.category = calFilterCategory;
+      if (calFilterAlertOnly) calParams.date_changed_alert = true;
+      if (calSearchQuery.trim()) calParams.search = calSearchQuery.trim();
+
+      const [sqRes, calRes, syncRes, reqRes] = await Promise.all([
+        axios.get("/api/races/admin/squads?include_closed=true", { headers }),
+        axios.get("/api/races/admin/calendar", { headers, params: calParams }),
+        axios.get("/api/races/admin/calendar/sync-runs?limit=20", { headers }).catch(() => ({ data: { runs: [] } })),
+        axios.get("/api/races/admin/requests", { headers }).catch(() => ({ data: { requests: [] } })),
+      ]);
+      setAdminRaceSquads(sqRes.data?.squads || []);
+      setAdminCalRaces(calRes.data?.races || []);
+      setSyncRuns(syncRes.data?.runs || []);
+      setRaceRequests(reqRes.data?.requests || []);
+    } catch (err: any) {
+      setActionErrorMsg(err?.response?.data?.detail || "加载赛事日历与参赛团数据失败");
+    } finally {
+      setLoadingRacesData(false);
+    }
+  }
+
+  function openCreateRaceSquadModal() {
+    setEditingRaceSquad(null);
+    setRsFormName("");
+    setRsFormDate("");
+    setRsFormEndDate("");
+    setRsFormTime("07:00");
+    setRsFormCategory("marathon");
+    setRsFormDistance("42.195");
+    setRsFormCity("");
+    setRsFormLocation("");
+    setRsFormAutoCloseAt("");
+    setRsFormDesc("");
+    setRsFormLogo("");
+    setRsFormOfficialUrl("");
+    setRsFormStatus("active");
+    setShowRaceSquadModal(true);
+  }
+
+  function openEditRaceSquadModal(sq: any) {
+    setEditingRaceSquad(sq);
+    setRsFormName(sq.race_name || sq.name || "");
+    setRsFormDate((sq.race_date || "").slice(0, 10));
+    setRsFormEndDate((sq.race_end_date || "").slice(0, 10));
+    setRsFormTime(sq.race_start_time || "07:00");
+    setRsFormCategory(sq.race_category || "marathon");
+    setRsFormDistance(String(sq.race_distance_km || 42.195));
+    setRsFormCity(sq.city || "");
+    setRsFormLocation(sq.race_location || "");
+    setRsFormAutoCloseAt(sq.auto_close_at || "");
+    setRsFormDesc(sq.description || "");
+    setRsFormLogo(sq.logo_url || "");
+    setRsFormOfficialUrl(sq.official_url || "");
+    setRsFormStatus(sq.status || "active");
+    setShowRaceSquadModal(true);
+  }
+
+  async function handleAutoFetchRaceLogo() {
+    if (!adminToken || fetchingRaceLogo) return;
+    setFetchingRaceLogo(true);
+    try {
+      const headers = { Authorization: `Bearer ${adminToken}` };
+      const res = await axios.post(
+        "/api/races/admin/fetch-logo",
+        {
+          club_id: editingRaceSquad?.id || undefined,
+          calendar_race_id: editingRaceSquad?.calendar_race_id || undefined,
+          official_url: rsFormOfficialUrl.trim() || editingRaceSquad?.official_url || undefined,
+          race_name: rsFormName.trim() || undefined,
+          race_category: rsFormCategory || undefined,
+        },
+        { headers }
+      );
+      const url = res.data?.logo_url;
+      if (url) {
+        setRsFormLogo(url);
+      }
+      if (res.data?.message) {
+        showToast(res.data.message);
+      }
+    } catch (err: any) {
+      showToast(err?.response?.data?.detail || "抓取赛事 Logo 失败，可本地上传图片");
+    } finally {
+      setFetchingRaceLogo(false);
+    }
+  }
+
+  async function handleSaveRaceSquad(e: React.FormEvent) {
+    e.preventDefault();
+    if (!adminToken || savingRaceSquad) return;
+    setSavingRaceSquad(true);
+    try {
+      const headers = { Authorization: `Bearer ${adminToken}` };
+      if (editingRaceSquad) {
+        await axios.put(
+          `/api/races/admin/squads/${encodeURIComponent(editingRaceSquad.id)}`,
+          {
+            name: rsFormName.trim(),
+            race_name: rsFormName.trim(),
+            race_date: rsFormDate,
+            race_end_date: rsFormEndDate.trim() || undefined,
+            race_start_time: rsFormTime || "07:00",
+            race_category: rsFormCategory,
+            race_distance_km: Number(rsFormDistance) || undefined,
+            city: rsFormCity.trim() || "全国",
+            race_location: rsFormLocation.trim() || undefined,
+            auto_close_at: rsFormAutoCloseAt.trim() || undefined,
+            description: rsFormDesc.trim(),
+            logo_url: rsFormLogo.trim(),
+            status: rsFormStatus,
+          },
+          { headers }
+        );
+        setActionSuccessMsg(`赛事参加者团【${rsFormName.trim()}】已更新！`);
+      } else {
+        await axios.post(
+          "/api/races/admin/squads",
+          {
+            race_name: rsFormName.trim(),
+            race_date: rsFormDate,
+            race_end_date: rsFormEndDate.trim() || undefined,
+            race_start_time: rsFormTime || "07:00",
+            race_category: rsFormCategory,
+            race_distance_km: Number(rsFormDistance) || undefined,
+            race_city: rsFormCity.trim() || "全国",
+            race_location: rsFormLocation.trim() || undefined,
+            description: rsFormDesc.trim(),
+            logo_url: rsFormLogo.trim() || undefined,
+            status: rsFormStatus === "pending_publish" ? "pending_publish" : "active",
+          },
+          { headers }
+        );
+        setActionSuccessMsg(`已创建赛事参加者团【${rsFormName.trim()}】！`);
+      }
+      setShowRaceSquadModal(false);
+      await loadRaceAdminData();
+    } catch (err: any) {
+      showToast(err?.response?.data?.detail || "保存赛事团失败");
+    } finally {
+      setSavingRaceSquad(false);
+    }
+  }
+
+  async function handlePublishRaceSquad(clubId: string, name: string) {
+    if (!adminToken) return;
+    try {
+      await axios.post(`/api/races/admin/squads/${encodeURIComponent(clubId)}/publish`, {}, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      setActionSuccessMsg(`已确认发布赛事参加者团【${name}】！`);
+      await loadRaceAdminData();
+    } catch (err: any) {
+      showToast(err?.response?.data?.detail || "发布赛事团失败");
+    }
+  }
+
+  async function handleIgnoreRaceSquadDraft(clubId: string, name: string) {
+    if (!adminToken) return;
+    if (!(await askConfirm(`确定忽略并删除待发布草稿【${name}】吗？对应日历赛事将标记为暂不开团。`))) return;
+    try {
+      await axios.post(`/api/races/admin/squads/${encodeURIComponent(clubId)}/ignore`, {}, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      setActionSuccessMsg(`已忽略【${name}】草稿`);
+      await loadRaceAdminData();
+    } catch (err: any) {
+      showToast(err?.response?.data?.detail || "操作失败");
+    }
+  }
+
+  async function handleCloseRaceSquad(clubId: string, name: string) {
+    if (!adminToken) return;
+    if (!(await askConfirm(`确定提前关闭赛事参加者团【${name}】吗？团员个人运动记录与积分将100%保留。`))) return;
+    try {
+      await axios.post(`/api/races/admin/squads/${encodeURIComponent(clubId)}/close`, {}, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      setActionSuccessMsg(`已提前关闭【${name}】`);
+      await loadRaceAdminData();
+    } catch (err: any) {
+      showToast(err?.response?.data?.detail || "关闭失败");
+    }
+  }
+
+  function openCloneRaceSquadModal(sq: any) {
+    setCloneTargetSquad(sq);
+    const oldDate = String(sq.race_date || "").slice(0, 10);
+    let nextYearDate = "";
+    if (/^\d{4}-\d{2}-\d{2}$/.test(oldDate)) {
+      const y = Number(oldDate.slice(0, 4)) + 1;
+      nextYearDate = `${y}${oldDate.slice(4)}`;
+    }
+    setCloneDate(nextYearDate);
+    setCloneName("");
+    setCloneTime(sq.race_start_time || "07:00");
+  }
+
+  async function handleCloneRaceSquad(e: React.FormEvent) {
+    e.preventDefault();
+    if (!adminToken || !cloneTargetSquad || !cloneDate || cloningSquad) return;
+    setCloningSquad(true);
+    try {
+      const res = await axios.post(
+        `/api/races/admin/squads/${encodeURIComponent(cloneTargetSquad.id)}/clone`,
+        {
+          race_date: cloneDate,
+          race_name: cloneName.trim() || undefined,
+          race_start_time: cloneTime || undefined,
+          status: "active",
+        },
+        { headers: { Authorization: `Bearer ${adminToken}` } }
+      );
+      setActionSuccessMsg(`已复制为新届赛事团：【${res.data?.squad?.race_name || cloneName || "新届赛事"}】`);
+      setCloneTargetSquad(null);
+      await loadRaceAdminData();
+    } catch (err: any) {
+      showToast(err?.response?.data?.detail || "复制为下届失败");
+    } finally {
+      setCloningSquad(false);
+    }
+  }
+
+  async function handleRunLifecycle() {
+    if (!adminToken || runningLifecycle) return;
+    setRunningLifecycle(true);
+    try {
+      const res = await axios.post("/api/races/admin/lifecycle/run", {}, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      const ac = res.data?.auto_close || {};
+      const rem = res.data?.reminders || {};
+      setActionSuccessMsg(
+        `过期清理完成：关闭 ${ac.closed_squads || 0} 个赛事团、${ac.closed_open_events || 0} 个开放约跑，发送 ${rem.total_sent || 0} 条24h关闭预警。`
+      );
+      await loadRaceAdminData();
+    } catch (err: any) {
+      showToast(err?.response?.data?.detail || "执行过期清理失败");
+    } finally {
+      setRunningLifecycle(false);
+    }
+  }
+
+  async function handleCrawlGlobalCalendar() {
+    if (!adminToken || crawlingCalendar) return;
+    setCrawlingCalendar(true);
+    try {
+      const res = await axios.post(
+        "/api/races/admin/calendar/crawl",
+        { enable_live_search: true, trigger_source: "admin" },
+        { headers: { Authorization: `Bearer ${adminToken}` } }
+      );
+      const d = res.data || {};
+      setActionSuccessMsg(
+        `🌐 全球赛事抓取完成 (${d.status})：新增 ${d.added_count || 0} 场、更新 ${d.updated_count || 0} 场、新生成90天待审团 ${d.drafts_created || 0} 个`
+      );
+      await loadRaceAdminData();
+    } catch (err: any) {
+      showToast(err?.response?.data?.detail || "联网抓取全球赛事失败");
+    } finally {
+      setCrawlingCalendar(false);
+    }
+  }
+
+  async function handleGenerate90DayDrafts() {
+    if (!adminToken || generatingDrafts) return;
+    setGeneratingDrafts(true);
+    try {
+      const res = await axios.post("/api/races/admin/calendar/generate-90day-drafts", {}, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      const d = res.data || {};
+      setActionSuccessMsg(
+        `⏳ 90天待审团扫描完成：新生成 ${d.drafts_created || 0} 个待审团、关联已有 ${d.linked_existing || 0} 个`
+      );
+      await loadRaceAdminData();
+    } catch (err: any) {
+      showToast(err?.response?.data?.detail || "生成90天待审团失败");
+    } finally {
+      setGeneratingDrafts(false);
+    }
+  }
+
+  function openAddCalRaceModal() {
+    setEditingCalRace(null);
+    setCalFormName("");
+    setCalFormNameEn("");
+    setCalFormCategory("marathon");
+    setCalFormRegion("china");
+    setCalFormCountry("中国");
+    setCalFormCity("");
+    setCalFormLocation("");
+    setCalFormDate("");
+    setCalFormEndDate("");
+    setCalFormTime("07:00");
+    setCalFormDistance("42.195");
+    setCalFormElev("");
+    setCalFormLevel("");
+    setCalFormRegStatus("报名中");
+    setCalFormUrl("");
+    setCalFormRegGuide("");
+    setCalFormRegQrUrl("");
+    setCalFormRegPayQrUrl("");
+    setCalFormDesc("");
+    setCalFormStatus("active");
+    setCalFormClearAlert(true);
+    setShowCalRaceModal(true);
+  }
+
+  function openEditCalRaceModal(r: any) {
+    setEditingCalRace(r);
+    setCalFormName(r.race_name || "");
+    setCalFormNameEn(r.race_name_en || "");
+    setCalFormCategory(r.race_category || "marathon");
+    setCalFormRegion(r.region || "china");
+    setCalFormCountry(r.country || "");
+    setCalFormCity(r.city || "");
+    setCalFormLocation(r.location || "");
+    setCalFormDate((r.race_date || "").slice(0, 10));
+    setCalFormEndDate((r.race_end_date || "").slice(0, 10));
+    setCalFormTime(r.race_start_time || "07:00");
+    setCalFormDistance(r.distance_km != null ? String(r.distance_km) : "42.195");
+    setCalFormElev(r.elevation_gain_m != null ? String(r.elevation_gain_m) : "");
+    setCalFormLevel(r.race_level || "");
+    setCalFormRegStatus(r.registration_status || "");
+    setCalFormUrl(r.official_url || "");
+    setCalFormRegGuide(r.registration_guide || "");
+    setCalFormRegQrUrl(r.registration_qr_url || "");
+    setCalFormRegPayQrUrl(r.registration_pay_qr_url || "");
+    setCalFormDesc(r.description || "");
+    setCalFormStatus(r.status || "active");
+    setCalFormClearAlert(true);
+    setShowCalRaceModal(true);
+  }
+
+  async function handleSaveCalRace(e: React.FormEvent) {
+    e.preventDefault();
+    if (!adminToken || savingCalRace) return;
+    setSavingCalRace(true);
+    try {
+      const headers = { Authorization: `Bearer ${adminToken}` };
+      const body: Record<string, any> = {
+        race_name: calFormName.trim(),
+        race_name_en: calFormNameEn.trim() || undefined,
+        race_category: calFormCategory,
+        region: calFormRegion,
+        country: calFormCountry.trim() || undefined,
+        city: calFormCity.trim() || undefined,
+        location: calFormLocation.trim() || undefined,
+        race_date: calFormDate,
+        race_end_date: calFormEndDate.trim() || undefined,
+        race_start_time: calFormTime || "07:00",
+        distance_km: calFormDistance ? Number(calFormDistance) : undefined,
+        elevation_gain_m: calFormElev ? Number(calFormElev) : undefined,
+        race_level: calFormLevel.trim() || undefined,
+        registration_status: calFormRegStatus.trim() || undefined,
+        official_url: calFormUrl.trim() || undefined,
+        registration_guide: calFormRegGuide.trim() || undefined,
+        registration_qr_url: calFormRegQrUrl.trim() || undefined,
+        registration_pay_qr_url: calFormRegPayQrUrl.trim() || undefined,
+        description: calFormDesc.trim() || undefined,
+        status: calFormStatus,
+      };
+      if (editingCalRace) {
+        if (editingCalRace.date_changed_alert && calFormClearAlert) {
+          body.date_changed_alert = false;
+        }
+        await axios.put(`/api/races/admin/calendar/${encodeURIComponent(editingCalRace.id)}`, body, { headers });
+        setActionSuccessMsg(`日历赛事【${calFormName.trim()}】已更新`);
+      } else {
+        await axios.post("/api/races/admin/calendar", body, { headers });
+        setActionSuccessMsg(`已添加日历赛事【${calFormName.trim()}】`);
+      }
+      setShowCalRaceModal(false);
+      await loadRaceAdminData();
+    } catch (err: any) {
+      showToast(err?.response?.data?.detail || "保存日历赛事失败");
+    } finally {
+      setSavingCalRace(false);
+    }
+  }
+
+  function getRaceDaysUntil(dateStr?: string): number | null {
+    const clean = String(dateStr || "").slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return null;
+    const now = new Date();
+    const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    const diffMs = new Date(`${clean}T00:00:00+08:00`).getTime() - new Date(`${todayIso}T00:00:00+08:00`).getTime();
+    return Math.round(diffMs / 86400000);
+  }
+
+  const upcoming90DayCandidates = useMemo(() => {
+    return (adminCalRaces || [])
+      .map((r) => ({ ...r, _daysLeft: getRaceDaysUntil(r.race_date) }))
+      .filter(
+        (r) =>
+          r.status === "active" &&
+          r._daysLeft !== null &&
+          r._daysLeft >= 0 &&
+          r._daysLeft <= 90 &&
+          r.squad_auto_state !== "published"
+      )
+      .sort((a, b) => String(a.race_date || "").localeCompare(String(b.race_date || "")));
+  }, [adminCalRaces]);
+
+  async function handleOpenAllUpcoming90DaySquads() {
+    if (!adminToken || openingUpcomingSquads) return;
+    const actionableCount = upcoming90DayCandidates.filter((r) => r.squad_auto_state !== "ignored").length;
+    if (actionableCount === 0) {
+      showToast("近3个月内暂无待开启的赛事团");
+      return;
+    }
+    if (
+      !(await askConfirm(
+        `确定为未来 3 个月（90 天）内的 ${actionableCount} 场未开团/待审赛事一键开启并发布赛事参加者团吗？跑友将可立即加入并查看官方报名提醒。`
+      ))
+    ) {
+      return;
+    }
+    setOpeningUpcomingSquads(true);
+    try {
+      const res = await axios.post(
+        "/api/races/admin/calendar/open-upcoming-squads",
+        { days: 90, publish: true },
+        { headers: { Authorization: `Bearer ${adminToken}` } }
+      );
+      const d = res.data || {};
+      setActionSuccessMsg(
+        `🚀 已一键开启并发布 ${d.opened_count || 0} 个近3个月赛事参加者团（截止 ${d.horizon_end_date || "90天内"}）！`
+      );
+      await loadRaceAdminData();
+    } catch (err: any) {
+      showToast(err?.response?.data?.detail || "批量开启近3个月赛事团失败");
+    } finally {
+      setOpeningUpcomingSquads(false);
+    }
+  }
+
+  async function handleCreateSquadFromCal(calId: string, name: string) {
+    if (!adminToken || openingCalSquadId) return;
+    setOpeningCalSquadId(calId);
+    try {
+      await axios.post(
+        `/api/races/admin/calendar/${encodeURIComponent(calId)}/create-squad`,
+        { publish: true },
+        { headers: { Authorization: `Bearer ${adminToken}` } }
+      );
+      setActionSuccessMsg(`🚀 已为【${name}】一键开启并发布赛事参加者团！`);
+      await loadRaceAdminData();
+    } catch (err: any) {
+      showToast(err?.response?.data?.detail || "设为参赛团失败");
+    } finally {
+      setOpeningCalSquadId(null);
+    }
+  }
+
+  async function handleIgnoreCalRace(calId: string, name: string) {
+    if (!adminToken) return;
+    try {
+      await axios.post(
+        `/api/races/admin/calendar/${encodeURIComponent(calId)}/ignore`,
+        {},
+        { headers: { Authorization: `Bearer ${adminToken}` } }
+      );
+      setActionSuccessMsg(`已将【${name}】标记为暂不开团`);
+      await loadRaceAdminData();
+    } catch (err: any) {
+      showToast(err?.response?.data?.detail || "忽略失败");
+    }
+  }
+
+  function openReviewRequestModal(reqItem: any, action: "approve" | "reject") {
+    setReviewingReq(reqItem);
+    setReviewAction(action);
+    setReviewAdminNote("");
+    setReviewRaceName(reqItem.race_name || "");
+    setReviewRaceDate((reqItem.race_date || "").slice(0, 10));
+    setReviewRaceCity(reqItem.race_city || "");
+  }
+
+  async function handleSubmitReviewRequest(e: React.FormEvent) {
+    e.preventDefault();
+    if (!adminToken || !reviewingReq || submittingReview) return;
+    setSubmittingReview(true);
+    try {
+      await axios.post(
+        `/api/races/admin/requests/${encodeURIComponent(reviewingReq.id)}/review`,
+        {
+          action: reviewAction,
+          admin_note: reviewAdminNote.trim() || undefined,
+          race_name: reviewRaceName.trim() || undefined,
+          race_date: reviewRaceDate || undefined,
+          race_city: reviewRaceCity.trim() || undefined,
+        },
+        { headers: { Authorization: `Bearer ${adminToken}` } }
+      );
+      setActionSuccessMsg(
+        reviewAction === "approve"
+          ? `✅ 已审核通过【${reviewRaceName || reviewingReq.race_name}】并自动建立赛事参加者团！`
+          : `已拒绝该建团申请`
+      );
+      setReviewingReq(null);
+      await loadRaceAdminData();
+    } catch (err: any) {
+      showToast(err?.response?.data?.detail || "审核操作失败");
+    } finally {
+      setSubmittingReview(false);
+    }
+  }
+
+  async function handleBackfillAllPoints() {
+    if (!adminToken || backfillingPoints) return;
+    if (!(await askConfirm("确定立即回填并重算全站所有正式跑者的万跑积分吗？"))) return;
+    setBackfillingPoints(true);
+    try {
+      const res = await axios.post("/api/points/admin/backfill", {}, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      const d = res.data || {};
+      setActionSuccessMsg(
+        `✨ 全站积分回填完成：共处理 ${d.processed_users || 0} 位跑者，累计总积分 ${d.total_lifetime_points || 0} 分${
+          (d.errors || []).length > 0 ? `（异常 ${d.errors.length} 条）` : ""
+        }`
+      );
+    } catch (err: any) {
+      showToast(err?.response?.data?.detail || "回填全站积分失败");
+    } finally {
+      setBackfillingPoints(false);
+    }
+  }
+
   useEffect(() => {
     if (activeTab === "analytics" && adminToken && !analyticsData && !analyticsLoading) {
       loadAnalyticsOverview(analyticsDays, adminToken);
     }
-  }, [activeTab, adminToken]);
+    if (activeTab === "races" && adminToken) {
+      loadRaceAdminData(adminToken);
+    }
+  }, [activeTab, adminToken, calFilterRegion, calFilterCategory, calFilterAlertOnly]);
 
   useEffect(() => {
     const syncAdminTab = (hrefOverride?: string) => {
@@ -427,9 +1092,12 @@ export default function AdminPage() {
       if (
         qTab === "orgs" ||
         qTab === "clubs" ||
+        qTab === "grants" ||
         qTab === "unaffiliated" ||
         qTab === "support" ||
-        qTab === "analytics"
+        qTab === "analytics" ||
+        qTab === "races" ||
+        qTab === "token_report"
       ) {
         setActiveTab(qTab);
       }
@@ -535,10 +1203,13 @@ export default function AdminPage() {
     setShowOrgRosterModal(true);
     setRosterLoading(true);
     try {
-      const res = await axios.get(`/api/org/${org.id}/members?operator_uid=super_admin`);
+      const headers = adminToken ? { Authorization: `Bearer ${adminToken}` } : undefined;
+      const res = await axios.get(`/api/org/${org.id}/members?operator_uid=super_admin`, { headers });
       setOrgMembers(res.data?.members || []);
     } catch (err: any) {
-      setActionErrorMsg("加载花名册失败");
+      const msg = err.response?.data?.detail || "加载花名册失败";
+      setActionErrorMsg(msg);
+      showToast(msg);
     } finally {
       setRosterLoading(false);
     }
@@ -548,10 +1219,11 @@ export default function AdminPage() {
     setActiveOrg(org);
     setShowOrgClubsModal(true);
     try {
-      const res = await axios.get(`/api/org/${org.id}/sub-clubs`);
+      const headers = adminToken ? { Authorization: `Bearer ${adminToken}` } : undefined;
+      const res = await axios.get(`/api/org/${org.id}/sub-clubs`, { headers });
       setOrgSubClubs(res.data?.sub_clubs || []);
     } catch (err: any) {
-      setActionErrorMsg("加载下属分跑团失败");
+      setActionErrorMsg(err.response?.data?.detail || "加载下属分跑团失败");
     }
   }
 
@@ -560,10 +1232,11 @@ export default function AdminPage() {
     setShowOrgFieldRulesModal(true);
     setLoadingFieldRules(true);
     try {
-      const res = await axios.get(`/api/org/${org.id}/field-rules`);
+      const headers = adminToken ? { Authorization: `Bearer ${adminToken}` } : undefined;
+      const res = await axios.get(`/api/org/${org.id}/field-rules`, { headers });
       setOrgFieldRules(res.data?.field_rules || []);
     } catch (err: any) {
-      setActionErrorMsg("加载准入字段规则失败");
+      setActionErrorMsg(err.response?.data?.detail || "加载准入字段规则失败");
     } finally {
       setLoadingFieldRules(false);
     }
@@ -791,7 +1464,8 @@ export default function AdminPage() {
     if (!adminToken || !activeOrg) return;
     setConfirmingUid(targetUid);
     try {
-      await axios.post(`/api/org/${activeOrg.id}/members/${targetUid}/grace-period`);
+      const headers = { Authorization: `Bearer ${adminToken}` };
+      await axios.post(`/api/org/${activeOrg.id}/members/${targetUid}/grace-period`, {}, { headers });
       setOrgMembers((prev) =>
         prev.map((m) => (m.user_id === targetUid ? { ...m, status: "temporary", days_remaining: 14 } : m))
       );
@@ -807,9 +1481,12 @@ export default function AdminPage() {
     if (!adminToken || !activeOrg) return;
     setConfirmingUid(targetUid);
     try {
-      await axios.post(`/api/org/${activeOrg.id}/members/${targetUid}/confirm`, {
-        operator_uid: "super_admin"
-      });
+      const headers = { Authorization: `Bearer ${adminToken}` };
+      await axios.post(
+        `/api/org/${activeOrg.id}/members/${targetUid}/confirm`,
+        { operator_uid: "super_admin" },
+        { headers }
+      );
       // Update local state
       setOrgMembers((prev) =>
         prev.map((m) => (m.user_id === targetUid ? { ...m, status: "confirmed" } : m))
@@ -836,10 +1513,12 @@ export default function AdminPage() {
     if (!adminToken || !activeOrg) return;
     setUpdatingRoleUid(targetUid);
     try {
-      await axios.post(`/api/org/${activeOrg.id}/members/${targetUid}/role`, {
-        role: newRole,
-        operator_uid: "super_admin"
-      });
+      const headers = { Authorization: `Bearer ${adminToken}` };
+      await axios.post(
+        `/api/org/${activeOrg.id}/members/${targetUid}/role`,
+        { role: newRole, operator_uid: "super_admin" },
+        { headers }
+      );
       setOrgMembers((prev) =>
         prev.map((m) => (m.user_id === targetUid ? { ...m, role: newRole } : m))
       );
@@ -855,13 +1534,15 @@ export default function AdminPage() {
     if (!adminToken || !activeOrg) return;
     setBindingClubLoading(clubId);
     try {
-      const res = await axios.post(`/api/org/${activeOrg.id}/bind-club`, {
-        club_id: clubId,
-        action: action
-      });
+      const headers = { Authorization: `Bearer ${adminToken}` };
+      const res = await axios.post(
+        `/api/org/${activeOrg.id}/bind-club`,
+        { club_id: clubId, action: action },
+        { headers }
+      );
       setActionSuccessMsg(res.data.message || "跑团挂靠状态更新成功！");
       // Refresh sub clubs modal
-      const subRes = await axios.get(`/api/org/${activeOrg.id}/sub-clubs`);
+      const subRes = await axios.get(`/api/org/${activeOrg.id}/sub-clubs`, { headers });
       setOrgSubClubs(subRes.data?.sub_clubs || []);
       // Refresh global clubs list
       loadAdminData(adminToken);
@@ -869,6 +1550,27 @@ export default function AdminPage() {
       showToast(err.response?.data?.detail || "操作挂靠失败");
     } finally {
       setBindingClubLoading(null);
+    }
+  }
+
+  async function handleToggleOfficialSubClub(clubId: string, nextOfficial: boolean) {
+    if (!adminToken || !activeOrg) return;
+    setTogglingOfficialClubId(clubId);
+    try {
+      const headers = { Authorization: `Bearer ${adminToken}` };
+      const res = await axios.put(
+        `/api/org/${activeOrg.id}/sub-clubs/${encodeURIComponent(clubId)}/official`,
+        { is_official: nextOfficial },
+        { headers }
+      );
+      setActionSuccessMsg(res.data?.message || (nextOfficial ? "已设为大群官方跑团" : "已取消官方跑团标识"));
+      const subRes = await axios.get(`/api/org/${activeOrg.id}/sub-clubs`, { headers });
+      setOrgSubClubs(subRes.data?.sub_clubs || []);
+      loadAdminData(adminToken);
+    } catch (err: any) {
+      showToast(err.response?.data?.detail || "更新官方跑团失败");
+    } finally {
+      setTogglingOfficialClubId(null);
     }
   }
 
@@ -1145,6 +1847,21 @@ export default function AdminPage() {
               </button>
 
               <button
+                onClick={() => setActiveTab("grants")}
+                className={`flex items-center gap-2.5 px-5 py-3 rounded-2xl font-bold text-sm transition-all ${
+                  activeTab === "grants"
+                    ? "bg-gradient-to-r from-orange-600 to-red-600 text-white shadow-lg shadow-orange-600/25 border border-orange-400/30"
+                    : "bg-[#141416] text-zinc-400 hover:text-white hover:bg-white/5 border border-white/5"
+                }`}
+              >
+                <Sparkles className="w-4 h-4" />
+                <span>🎁 开团特批授权</span>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-black/40 text-emerald-300 font-normal">
+                  已特批 {users.filter((u: any) => Boolean(u.club_create_bypass_referral)).length} 人
+                </span>
+              </button>
+
+              <button
                 onClick={() => setActiveTab("unaffiliated")}
                 className={`flex items-center gap-2.5 px-5 py-3 rounded-2xl font-bold text-sm transition-all ${
                   activeTab === "unaffiliated"
@@ -1190,7 +1907,47 @@ export default function AdminPage() {
                   单人轨迹回放 · We分析
                 </span>
               </button>
+
+              <button
+                onClick={() => setActiveTab("races")}
+                className={`flex items-center gap-2.5 px-5 py-3 rounded-2xl font-bold text-sm transition-all ${
+                  activeTab === "races"
+                    ? "bg-gradient-to-r from-orange-600 to-red-600 text-white shadow-lg shadow-orange-600/25 border border-orange-400/30"
+                    : "bg-[#141416] text-zinc-400 hover:text-white hover:bg-white/5 border border-white/5"
+                }`}
+              >
+                <Flag className="w-4 h-4" />
+                <span>🏁 赛事日历与参赛团</span>
+                {(adminRaceSquads.filter((s) => s.status === "pending_publish").length +
+                  raceRequests.filter((r) => r.status === "pending").length) > 0 && (
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-red-500 text-white font-bold">
+                    {adminRaceSquads.filter((s) => s.status === "pending_publish").length +
+                      raceRequests.filter((r) => r.status === "pending").length}{" "}
+                    待审
+                  </span>
+                )}
+              </button>
+
+              <button
+                onClick={() => setActiveTab("token_report")}
+                className={`flex items-center gap-2.5 px-5 py-3 rounded-2xl font-bold text-sm transition-all ${
+                  activeTab === "token_report"
+                    ? "bg-gradient-to-r from-orange-600 to-red-600 text-white shadow-lg shadow-orange-600/25 border border-orange-400/30"
+                    : "bg-[#141416] text-zinc-400 hover:text-white hover:bg-white/5 border border-white/5"
+                }`}
+              >
+                <Cpu className="w-4 h-4" />
+                <span>⚡ Token 使用日报</span>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-black/40 text-amber-300 font-normal">
+                  仅管理员
+                </span>
+              </button>
             </div>
+
+            {/* TAB: Admin-only Token Daily Report */}
+            {activeTab === "token_report" && adminToken && (
+              <AdminTokenDailyReport adminToken={adminToken} />
+            )}
 
             {/* TAB 1: Organizations View */}
             {activeTab === "orgs" && (
@@ -1323,6 +2080,13 @@ export default function AdminPage() {
                         >
                           <ShieldCheck className="w-3.5 h-3.5" />
                           准入必填字段配置
+                        </button>
+                        <button
+                          onClick={() => setOrgArchiveDuesTarget(org)}
+                          className="w-full py-2 px-3 rounded-xl bg-orange-500/10 border border-orange-500/30 text-orange-300 hover:bg-orange-500/20 text-xs font-bold transition-all flex items-center justify-center gap-1.5"
+                        >
+                          <Coins className="w-3.5 h-3.5" />
+                          统一档案与会费管理
                         </button>
                         <button
                           onClick={() => openEditOrgModal(org)}
@@ -1606,6 +2370,121 @@ export default function AdminPage() {
               </div>
             )}
 
+            {/* TAB 2.2: Club Creation Referral Bypass Grant View */}
+            {activeTab === "grants" && (
+              <div className="space-y-6">
+                <div className="bg-[#141416] border border-white/10 rounded-2xl p-5 space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <h3 className="text-base font-black text-white flex items-center gap-2">
+                        <Sparkles className="w-4 h-4 text-[#FC4C02]" />
+                        开团门槛特批授权
+                      </h3>
+                      <p className="text-xs text-zinc-400 mt-0.5">
+                        授权指定跑友跳过「邀请3位已绑表新跑友」门槛；每次创建新跑团仍不可免除 <span className="text-amber-400 font-bold">500 积分</span> 扣除。
+                      </p>
+                    </div>
+                    <div className="relative w-full sm:w-72">
+                      <Search className="w-4 h-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={grantSearch}
+                        onChange={(e) => setGrantSearch(e.target.value)}
+                        placeholder="搜索昵称 / UID / 邮箱"
+                        className="w-full pl-9 pr-3 py-2 rounded-xl bg-black/40 border border-white/10 text-xs text-white focus:outline-none focus:border-[#FC4C02]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-white/10 text-[11px] font-bold text-zinc-400">
+                          <th className="py-2.5 px-3">跑友</th>
+                          <th className="py-2.5 px-3">可用 / 累计积分</th>
+                          <th className="py-2.5 px-3">已建团数</th>
+                          <th className="py-2.5 px-3">特批状态</th>
+                          <th className="py-2.5 px-3">备注说明</th>
+                          <th className="py-2.5 px-3 text-right">操作</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/5 text-xs">
+                        {[...users]
+                          .filter((u: any) => {
+                            const q = grantSearch.trim().toLowerCase();
+                            if (!q) return true;
+                            return (
+                              String(u.display_name || "").toLowerCase().includes(q) ||
+                              String(u.id || "").toLowerCase().includes(q) ||
+                              String(u.email || "").toLowerCase().includes(q)
+                            );
+                          })
+                          .sort((a: any, b: any) => {
+                            if (!grantSearch.trim()) {
+                              const ga = a.club_create_bypass_referral ? 1 : 0;
+                              const gb = b.club_create_bypass_referral ? 1 : 0;
+                              if (ga !== gb) return gb - ga;
+                            }
+                            return Number(b.available_points || 0) - Number(a.available_points || 0);
+                          })
+                          .slice(0, 80)
+                          .map((u: any) => {
+                            const granted = Boolean(u.club_create_bypass_referral);
+                            return (
+                              <tr key={u.id} className="hover:bg-white/[0.02]">
+                                <td className="py-2.5 px-3">
+                                  <div className="font-bold text-white">{u.display_name || u.id}</div>
+                                  <div className="text-[10px] text-zinc-500 font-mono">{u.id}</div>
+                                </td>
+                                <td className="py-2.5 px-3 font-mono">
+                                  <span className="text-amber-400 font-bold">{Number(u.available_points || 0)}</span>
+                                  <span className="text-zinc-500"> / {Number(u.lifetime_points || 0)}</span>
+                                </td>
+                                <td className="py-2.5 px-3 font-mono text-zinc-300">{Number(u.owned_clubs_count || 0)}</td>
+                                <td className="py-2.5 px-3">
+                                  {granted ? (
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                                      已特批免邀3人
+                                    </span>
+                                  ) : (
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-zinc-800 text-zinc-400">
+                                      未授权
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="py-2.5 px-3">
+                                  <input
+                                    type="text"
+                                    value={grantReasonMap[u.id] ?? u.club_create_bypass_reason ?? ""}
+                                    onChange={(e) => setGrantReasonMap((prev) => ({ ...prev, [u.id]: e.target.value }))}
+                                    placeholder="可选：特批原因"
+                                    className="w-40 px-2 py-1 rounded-lg bg-black/40 border border-white/10 text-[11px] text-zinc-200 focus:outline-none focus:border-[#FC4C02]"
+                                  />
+                                </td>
+                                <td className="py-2.5 px-3 text-right">
+                                  <button
+                                    type="button"
+                                    disabled={grantingUid === u.id}
+                                    onClick={() => handleToggleClubCreateGrant(u, !granted)}
+                                    className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition disabled:opacity-50 ${
+                                      granted
+                                        ? "bg-rose-500/15 text-rose-300 hover:bg-rose-500/25 border border-rose-500/30"
+                                        : "bg-[#FC4C02] text-white hover:bg-orange-600"
+                                    }`}
+                                  >
+                                    {grantingUid === u.id ? "处理中..." : granted ? "撤销特批" : "授予特批"}
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* TAB 2.5: Unaffiliated Users View */}
             {activeTab === "unaffiliated" && (
               <div className="space-y-6">
@@ -1830,7 +2709,7 @@ export default function AdminPage() {
                               </span>
                             </div>
                             <div className="text-[11px] text-zinc-400">
-                              周 {m.weekly_target_km || 50}km · 月 {m.monthly_target_km || 200}km
+                              周 {m.weekly_target_km ?? 0}km · 月 {m.monthly_target_km ?? 0}km
                               {m.has_training_plan ? " · 📋已排课" : ""}
                             </div>
                           </div>
@@ -2819,6 +3698,706 @@ export default function AdminPage() {
                       )}
                     </div>
                   </>
+                )}
+              </div>
+            )}
+
+            {/* TAB 5: Global Race Calendar, Race Squads & Points Admin */}
+            {activeTab === "races" && (
+              <div className="space-y-6">
+                {/* Top Operations Toolbar */}
+                <div className="bg-[#141416] p-4 sm:p-5 rounded-2xl border border-white/10 space-y-4">
+                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <Flag className="w-5 h-5 text-orange-400" />
+                        <h2 className="text-base font-bold text-white">
+                          🏁 全球赛事日历 · 参赛团审核 · 全站积分治理
+                        </h2>
+                      </div>
+                      <p className="text-xs text-zinc-400 mt-1">
+                        审核 90 天自动建团草稿、管理赛事生命周期与过期清理、触发全球赛历联网抓取与全站积分回填。
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleCrawlGlobalCalendar}
+                        disabled={crawlingCalendar}
+                        className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-sky-600 to-blue-600 text-white text-xs font-bold hover:opacity-90 disabled:opacity-50 transition flex items-center gap-1.5"
+                      >
+                        <Globe className={`w-3.5 h-3.5 ${crawlingCalendar ? "animate-spin" : ""}`} />
+                        {crawlingCalendar ? "抓取中..." : "🌐 立即联网抓取全球赛事"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleGenerate90DayDrafts}
+                        disabled={generatingDrafts}
+                        className="px-3.5 py-2 rounded-xl bg-amber-500/15 border border-amber-500/35 text-amber-300 text-xs font-bold hover:bg-amber-500/25 disabled:opacity-50 transition"
+                      >
+                        {generatingDrafts ? "扫描中..." : "⏳ 生成90天待审团"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleOpenAllUpcoming90DaySquads}
+                        disabled={openingUpcomingSquads}
+                        className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-orange-500 to-[#FC4C02] text-white text-xs font-bold hover:opacity-90 disabled:opacity-50 transition shadow-md shadow-orange-500/20"
+                      >
+                        {openingUpcomingSquads ? "开启中..." : "⚡ 一键开启近3个月赛事团"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleRunLifecycle}
+                        disabled={runningLifecycle}
+                        className="px-3.5 py-2 rounded-xl bg-white/5 border border-white/10 text-zinc-200 text-xs font-bold hover:bg-white/10 disabled:opacity-50 transition"
+                      >
+                        {runningLifecycle ? "执行中..." : "🧹 执行过期关闭清理"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleBackfillAllPoints}
+                        disabled={backfillingPoints}
+                        className="px-3.5 py-2 rounded-xl bg-emerald-600/20 border border-emerald-500/35 text-emerald-300 text-xs font-bold hover:bg-emerald-600/30 disabled:opacity-50 transition flex items-center gap-1.5"
+                      >
+                        <Coins className="w-3.5 h-3.5" />
+                        {backfillingPoints ? "回填中..." : "回填全站用户积分"}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Sub-tab Switcher */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/10">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setRaceSubTab("squads")}
+                        className={`px-4 py-2 rounded-xl text-xs font-bold transition ${
+                          raceSubTab === "squads"
+                            ? "bg-orange-600 text-white"
+                            : "bg-white/5 text-zinc-400 hover:text-white"
+                        }`}
+                      >
+                        🏁 赛事团审核与管理 ({adminRaceSquads.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRaceSubTab("calendar")}
+                        className={`px-4 py-2 rounded-xl text-xs font-bold transition ${
+                          raceSubTab === "calendar"
+                            ? "bg-orange-600 text-white"
+                            : "bg-white/5 text-zinc-400 hover:text-white"
+                        }`}
+                      >
+                        🗓️ 全球赛事日历 & 联网日志 ({adminCalRaces.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRaceSubTab("requests")}
+                        className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
+                          raceSubTab === "requests"
+                            ? "bg-orange-600 text-white"
+                            : "bg-white/5 text-zinc-400 hover:text-white"
+                        }`}
+                      >
+                        <span>🙋 跑友提报申请 ({raceRequests.length})</span>
+                        {raceRequests.filter((r) => r.status === "pending").length > 0 && (
+                          <span className="px-1.5 py-0.5 rounded-full bg-red-500 text-white text-[10px]">
+                            {raceRequests.filter((r) => r.status === "pending").length}
+                          </span>
+                        )}
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => loadRaceAdminData()}
+                      disabled={loadingRacesData}
+                      className="px-3 py-1.5 rounded-xl bg-white/5 border border-white/10 text-xs font-bold text-zinc-300 hover:text-white flex items-center gap-1.5"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${loadingRacesData ? "animate-spin text-orange-400" : ""}`} />
+                      刷新
+                    </button>
+                  </div>
+                </div>
+
+                {/* Quick Panel: Upcoming 3-Month (90d) Races One-Click Squad Launcher */}
+                {upcoming90DayCandidates.length > 0 && (
+                  <div className="bg-gradient-to-br from-orange-950/35 via-[#141416] to-amber-950/20 border border-orange-500/35 rounded-3xl p-5 space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <h3 className="text-sm font-black text-white flex items-center gap-2">
+                          <span>🔥 近 3 个月（90天内）即将开赛 · 一键开启赛事团</span>
+                          <span className="px-2 py-0.5 rounded-full text-[11px] bg-orange-500/20 text-orange-300 border border-orange-500/30">
+                            {upcoming90DayCandidates.length} 场待开启
+                          </span>
+                        </h3>
+                        <p className="text-xs text-zinc-400 mt-1">
+                          含清迈 by UTMB、最酷平台热门越野赛等未来 90 天内赛事，点击右侧按钮可直接开启并对外发布参赛团。
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleOpenAllUpcoming90DaySquads}
+                        disabled={openingUpcomingSquads}
+                        className="px-4 py-2 rounded-xl bg-gradient-to-r from-orange-500 to-[#FC4C02] text-white text-xs font-black hover:opacity-90 disabled:opacity-50 transition shrink-0"
+                      >
+                        {openingUpcomingSquads ? "批量开启中..." : "⚡ 一键开启全部近3个月赛事团"}
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                      {upcoming90DayCandidates.map((r) => (
+                        <div
+                          key={r.id}
+                          className="p-3.5 rounded-2xl bg-[#18181c] border border-white/10 flex flex-col justify-between gap-2.5"
+                        >
+                          <div className="space-y-1">
+                            <div className="flex items-start justify-between gap-2">
+                              <span className="text-xs font-bold text-white leading-snug">{r.race_name}</span>
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30 shrink-0">
+                                {r._daysLeft === 0 ? "今日开赛" : `距开赛 ${r._daysLeft} 天`}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-zinc-400 flex flex-wrap items-center gap-1.5">
+                              <span>{r.race_date}</span>
+                              <span>· {r.city || r.country || "待定"}</span>
+                              <span>· {r.distance_km ? `${r.distance_km}km` : r.race_category}</span>
+                              {(String(r.official_url || "").includes("zuicool") || String(r.source_summary || "").includes("最酷")) && (
+                                <span className="px-1.5 py-0.2 rounded bg-sky-500/15 text-sky-300 text-[10px] font-bold">
+                                  最酷报名
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-white/5">
+                            <span className="text-[10px] text-zinc-400">
+                              {r.squad_auto_state === "draft_created"
+                                ? "⏳ 已生成待审草稿"
+                                : r.squad_auto_state === "ignored"
+                                ? "已标记忽略"
+                                : "尚未建团"}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={openingCalSquadId === r.id}
+                                onClick={() => handleCreateSquadFromCal(r.id, r.race_name)}
+                                className="px-2.5 py-1.5 rounded-xl bg-orange-600 hover:bg-orange-500 disabled:opacity-50 text-white text-[11px] font-bold transition"
+                              >
+                                {openingCalSquadId === r.id ? "开启中..." : "🚀 一键开启赛事团"}
+                              </button>
+                              {r.squad_auto_state === "none" && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleIgnoreCalRace(r.id, r.race_name)}
+                                  className="px-2 py-1.5 rounded-xl bg-white/5 text-zinc-400 hover:text-white text-[11px]"
+                                >
+                                  忽略
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Sub-view 1: 赛事团审核与管理 */}
+                {raceSubTab === "squads" && (
+                  <div className="space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#141416] p-4 rounded-2xl border border-white/5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {(
+                          [
+                            { key: "all", label: `全部 (${adminRaceSquads.length})` },
+                            {
+                              key: "pending_publish",
+                              label: `待审草稿 (${adminRaceSquads.filter((s) => s.status === "pending_publish").length})`,
+                            },
+                            {
+                              key: "active",
+                              label: `进行中 (${adminRaceSquads.filter((s) => s.status === "active").length})`,
+                            },
+                            {
+                              key: "closed",
+                              label: `已关闭 (${adminRaceSquads.filter((s) => s.status === "closed").length})`,
+                            },
+                          ] as const
+                        ).map((f) => (
+                          <button
+                            key={f.key}
+                            type="button"
+                            onClick={() => setRaceSquadFilter(f.key)}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
+                              raceSquadFilter === f.key
+                                ? "bg-orange-600 text-white"
+                                : "bg-white/5 text-zinc-400 hover:text-white"
+                            }`}
+                          >
+                            {f.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={openCreateRaceSquadModal}
+                        className="px-4 py-2 rounded-xl bg-gradient-to-r from-orange-500 to-[#FC4C02] text-white text-xs font-bold flex items-center gap-1.5 self-start sm:self-auto"
+                      >
+                        <Plus className="w-4 h-4" />
+                        手动开设赛事团
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                      {adminRaceSquads
+                        .filter((sq) => raceSquadFilter === "all" || sq.status === raceSquadFilter)
+                        .map((sq) => (
+                          <div
+                            key={sq.id}
+                            className={`bg-[#141416] border rounded-3xl p-5 flex flex-col justify-between gap-4 ${
+                              sq.status === "pending_publish"
+                                ? "border-amber-500/40"
+                                : sq.status === "closed"
+                                ? "border-white/5 opacity-80"
+                                : "border-white/10"
+                            }`}
+                          >
+                            <div className="space-y-3">
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="flex items-center gap-3 min-w-0">
+                                  <img
+                                    src={sq.logo_url || "/logo.png"}
+                                    alt={sq.race_name || sq.name}
+                                    className="w-11 h-11 rounded-xl object-contain bg-[#0e1528] border border-white/10 p-0.5 shrink-0"
+                                  />
+                                  <div className="min-w-0">
+                                    <h3 className="text-base font-bold text-white truncate">
+                                      {sq.race_name || sq.name}
+                                    </h3>
+                                    <div className="text-xs text-zinc-400 mt-0.5">
+                                      {sq.race_date} {sq.race_start_time || "07:00"} · {sq.city || "全国"}
+                                    </div>
+                                  </div>
+                                </div>
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                                    sq.status === "pending_publish"
+                                      ? "bg-amber-500/20 text-amber-300 border border-amber-500/30"
+                                      : sq.status === "closed"
+                                      ? "bg-zinc-600/30 text-zinc-300 border border-zinc-500/30"
+                                      : "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
+                                  }`}
+                                >
+                                  {sq.status === "pending_publish"
+                                    ? "90天待审草稿"
+                                    : sq.status === "closed"
+                                    ? "已关闭"
+                                    : "已发布进行中"}
+                                </span>
+                              </div>
+
+                              {Boolean(sq.date_changed_alert) && (
+                                <div className="p-2 rounded-xl bg-amber-500/15 border border-amber-500/30 text-[11px] text-amber-300 flex items-center gap-1.5">
+                                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                                  <span>关联赛事日历检测到日期/状态变动，请核查！</span>
+                                </div>
+                              )}
+
+                              <div className="space-y-1 text-xs text-zinc-400 py-2 border-y border-white/5">
+                                <div className="flex justify-between">
+                                  <span>起点/地点:</span>
+                                  <span className="text-zinc-200 truncate max-w-[180px]">{sq.race_location || sq.city}</span>
+                                </div>
+                                <div className="flex justify-between">
+                                  <span>主距离 / 成员:</span>
+                                  <span className="text-zinc-200">
+                                    {sq.race_distance_km || "--"} km · {sq.member_count || 0} 人
+                                  </span>
+                                </div>
+                                <div className="flex justify-between">
+                                  <span>自动关闭时间:</span>
+                                  <span className="font-mono text-amber-300">{sq.auto_close_at || "--"}</span>
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap gap-2">
+                              {sq.status === "pending_publish" && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => handlePublishRaceSquad(sq.id, sq.race_name || sq.name)}
+                                    className="flex-1 py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
+                                  >
+                                    确认发布
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleIgnoreRaceSquadDraft(sq.id, sq.race_name || sq.name)}
+                                    className="py-2 px-3 rounded-xl bg-red-500/15 border border-red-500/30 text-red-300 text-xs font-bold hover:bg-red-500/25"
+                                  >
+                                    暂不开团/忽略
+                                  </button>
+                                </>
+                              )}
+                              {sq.status !== "closed" && (
+                                <button
+                                  type="button"
+                                  onClick={() => openEditRaceSquadModal(sq)}
+                                  className="py-2 px-3 rounded-xl bg-white/5 border border-white/10 text-zinc-200 hover:bg-white/10 text-xs font-bold"
+                                >
+                                  编辑 / 改Logo
+                                </button>
+                              )}
+                              {sq.status === "active" && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleCloseRaceSquad(sq.id, sq.race_name || sq.name)}
+                                  className="py-2 px-3 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-300 hover:bg-amber-500/25 text-xs font-bold"
+                                >
+                                  提前关闭
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => openCloneRaceSquadModal(sq)}
+                                className="py-2 px-3 rounded-xl bg-sky-500/15 border border-sky-500/30 text-sky-300 hover:bg-sky-500/25 text-xs font-bold"
+                              >
+                                复制为下届
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Sub-view 2: 全球赛事日历 & 每周联网检索 */}
+                {raceSubTab === "calendar" && (
+                  <div className="space-y-5">
+                    <div className="bg-[#141416] p-4 rounded-2xl border border-white/10 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          value={calFilterRegion}
+                          onChange={(e) => setCalFilterRegion(e.target.value)}
+                          className="px-3 py-2 rounded-xl bg-[#1f1f23] border border-white/10 text-xs text-white"
+                        >
+                          <option value="">全部地区</option>
+                          <option value="china">中国大陆</option>
+                          <option value="overseas">海外</option>
+                        </select>
+                        <select
+                          value={calFilterCategory}
+                          onChange={(e) => setCalFilterCategory(e.target.value)}
+                          className="px-3 py-2 rounded-xl bg-[#1f1f23] border border-white/10 text-xs text-white"
+                        >
+                          <option value="">全部类别</option>
+                          <option value="marathon">全马</option>
+                          <option value="half_marathon">半马</option>
+                          <option value="10k">10K</option>
+                          <option value="trail">越野赛</option>
+                          <option value="relay">接力赛</option>
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => setCalFilterUpcoming90Only((v) => !v)}
+                          className={`px-3 py-2 rounded-xl text-xs font-bold border transition ${
+                            calFilterUpcoming90Only
+                              ? "bg-orange-500/20 border-orange-500/40 text-orange-300"
+                              : "bg-white/5 border-white/10 text-zinc-400"
+                          }`}
+                        >
+                          🔥 仅看近3个月
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCalFilterAlertOnly((v) => !v)}
+                          className={`px-3 py-2 rounded-xl text-xs font-bold border transition ${
+                            calFilterAlertOnly
+                              ? "bg-amber-500/20 border-amber-500/40 text-amber-300"
+                              : "bg-white/5 border-white/10 text-zinc-400"
+                          }`}
+                        >
+                          ⚠️ 仅看改期告警
+                        </button>
+                        <div className="relative">
+                          <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-2.5" />
+                          <input
+                            type="text"
+                            value={calSearchQuery}
+                            onChange={(e) => setCalSearchQuery(e.target.value)}
+                            placeholder="搜索赛事/城市..."
+                            className="pl-8 pr-3 py-2 rounded-xl bg-white/5 border border-white/10 text-xs text-white w-44 sm:w-56"
+                          />
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={openAddCalRaceModal}
+                        className="px-4 py-2 rounded-xl bg-gradient-to-r from-orange-500 to-[#FC4C02] text-white text-xs font-bold flex items-center gap-1.5 self-start lg:self-auto"
+                      >
+                        <Plus className="w-4 h-4" />
+                        新增日历赛事
+                      </button>
+                    </div>
+
+                    {/* Calendar Table */}
+                    <div className="bg-[#141416] border border-white/10 rounded-3xl overflow-hidden">
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left border-collapse text-xs">
+                          <thead>
+                            <tr className="border-b border-white/10 bg-white/[0.02] text-zinc-400">
+                              <th className="p-3.5">赛事名称</th>
+                              <th className="p-3.5">类别 / 距离</th>
+                              <th className="p-3.5">地区 / 地点</th>
+                              <th className="p-3.5">日期与起跑</th>
+                              <th className="p-3.5">自动建团状态</th>
+                              <th className="p-3.5 text-right">操作</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-white/5">
+                            {adminCalRaces
+                              .filter((r) => {
+                                if (calFilterUpcoming90Only) {
+                                  const dLeft = getRaceDaysUntil(r.race_date);
+                                  if (dLeft === null || dLeft < 0 || dLeft > 90) return false;
+                                }
+                                if (!calSearchQuery.trim()) return true;
+                                const q = calSearchQuery.trim().toLowerCase();
+                                return (
+                                  (r.race_name || "").toLowerCase().includes(q) ||
+                                  (r.race_name_en || "").toLowerCase().includes(q) ||
+                                  (r.city || "").toLowerCase().includes(q) ||
+                                  (r.country || "").toLowerCase().includes(q)
+                                );
+                              })
+                              .map((r) => (
+                                <tr
+                                  key={r.id}
+                                  className={r.date_changed_alert ? "bg-amber-500/10" : "hover:bg-white/[0.02]"}
+                                >
+                                  <td className="p-3.5">
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <span className="font-bold text-white">{r.race_name}</span>
+                                      {Boolean(r.date_changed_alert) && (
+                                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                                          ⚠️ 日期变更告警
+                                        </span>
+                                      )}
+                                      {r.status !== "active" && (
+                                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-500/20 text-red-300">
+                                          {r.status}
+                                        </span>
+                                      )}
+                                    </div>
+                                    {r.race_level && (
+                                      <span className="text-[10px] text-zinc-400">{r.race_level}</span>
+                                    )}
+                                  </td>
+                                  <td className="p-3.5 text-zinc-300">
+                                    {r.race_category} · {r.distance_km || "--"}km
+                                  </td>
+                                  <td className="p-3.5 text-zinc-300">
+                                    {r.region === "china" ? "🇨🇳" : "🌍"} {r.country || ""} {r.city || ""}
+                                  </td>
+                                  <td className="p-3.5 font-mono text-zinc-200">
+                                    {r.race_date} {r.race_start_time || ""}
+                                  </td>
+                                  <td className="p-3.5">
+                                    <span
+                                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                        r.squad_auto_state === "published"
+                                          ? "bg-emerald-500/20 text-emerald-300"
+                                          : r.squad_auto_state === "draft_created"
+                                          ? "bg-amber-500/20 text-amber-300"
+                                          : r.squad_auto_state === "ignored"
+                                          ? "bg-zinc-600/30 text-zinc-400"
+                                          : "bg-white/10 text-zinc-300"
+                                      }`}
+                                    >
+                                      {r.squad_auto_state}
+                                    </span>
+                                  </td>
+                                  <td className="p-3.5 text-right space-x-1.5 whitespace-nowrap">
+                                    <button
+                                      type="button"
+                                      onClick={() => openEditCalRaceModal(r)}
+                                      className="px-2.5 py-1 rounded-lg bg-white/5 border border-white/10 text-zinc-200 hover:bg-white/10 text-[11px] font-bold"
+                                    >
+                                      编辑
+                                    </button>
+                                    {r.squad_auto_state !== "published" ? (
+                                      <button
+                                        type="button"
+                                        disabled={openingCalSquadId === r.id}
+                                        onClick={() => handleCreateSquadFromCal(r.id, r.race_name)}
+                                        className="px-2.5 py-1 rounded-lg bg-orange-600 hover:bg-orange-500 disabled:opacity-50 text-white text-[11px] font-bold"
+                                      >
+                                        {openingCalSquadId === r.id ? "开启中..." : "🚀 一键开启赛事团"}
+                                      </button>
+                                    ) : (
+                                      <span className="px-2 py-1 rounded-lg bg-emerald-500/15 text-emerald-300 text-[11px] font-bold">
+                                        ✅ 已开启
+                                      </span>
+                                    )}
+                                    {r.squad_auto_state === "none" && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleIgnoreCalRace(r.id, r.race_name)}
+                                        className="px-2.5 py-1 rounded-lg bg-zinc-700/40 text-zinc-300 hover:bg-zinc-700 text-[11px] font-bold"
+                                      >
+                                        忽略
+                                      </button>
+                                    )}
+                                  </td>
+                                </tr>
+                              ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+
+                    {/* Recent Sync Runs Audit Log */}
+                    <div className="bg-[#141416] border border-white/10 rounded-3xl p-5 space-y-3">
+                      <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                        <Calendar className="w-4 h-4 text-sky-400" />
+                        最近全球赛历联网抓取运行日志 ({syncRuns.length})
+                      </h3>
+                      {syncRuns.length === 0 ? (
+                        <p className="text-xs text-zinc-500">暂无联网抓取记录，点击上方「立即联网抓取全球赛事」即可运行。</p>
+                      ) : (
+                        <div className="space-y-2">
+                          {syncRuns.map((run) => (
+                            <div
+                              key={run.id}
+                              className="p-3 rounded-2xl bg-black/30 border border-white/5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                            >
+                              <div className="space-y-0.5">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                      run.status === "success"
+                                        ? "bg-emerald-500/20 text-emerald-300"
+                                        : run.status === "partial"
+                                        ? "bg-amber-500/20 text-amber-300"
+                                        : run.status === "running"
+                                        ? "bg-sky-500/20 text-sky-300"
+                                        : "bg-red-500/20 text-red-300"
+                                    }`}
+                                  >
+                                    {run.status}
+                                  </span>
+                                  <span className="font-mono text-zinc-300">{run.trigger_source || "scheduler"}</span>
+                                  <span className="text-zinc-500">{formatBeijingTime(run.started_at, true)}</span>
+                                </div>
+                                {run.error_message && (
+                                  <div className="text-[11px] text-red-300">{run.error_message}</div>
+                                )}
+                              </div>
+                              <div className="text-zinc-300 shrink-0">
+                                新增 <strong className="text-emerald-300">{run.added_count || 0}</strong> · 更新{" "}
+                                <strong className="text-sky-300">{run.updated_count || 0}</strong> · 90天待审团{" "}
+                                <strong className="text-amber-300">{run.drafts_created || 0}</strong>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Sub-view 3: 跑友提报申请 */}
+                {raceSubTab === "requests" && (
+                  <div className="space-y-4">
+                    <div className="flex flex-wrap items-center gap-2 bg-[#141416] p-4 rounded-2xl border border-white/5">
+                      {(
+                        [
+                          { key: "all", label: `全部 (${raceRequests.length})` },
+                          { key: "pending", label: `待审核 (${raceRequests.filter((r) => r.status === "pending").length})` },
+                          { key: "approved", label: `已通过 (${raceRequests.filter((r) => r.status === "approved").length})` },
+                          { key: "rejected", label: `已拒绝 (${raceRequests.filter((r) => r.status === "rejected").length})` },
+                        ] as const
+                      ).map((f) => (
+                        <button
+                          key={f.key}
+                          type="button"
+                          onClick={() => setRaceRequestFilter(f.key)}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
+                            raceRequestFilter === f.key
+                              ? "bg-orange-600 text-white"
+                              : "bg-white/5 text-zinc-400 hover:text-white"
+                          }`}
+                        >
+                          {f.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="space-y-3">
+                      {raceRequests
+                        .filter((r) => raceRequestFilter === "all" || r.status === raceRequestFilter)
+                        .map((r) => (
+                          <div
+                            key={r.id}
+                            className="bg-[#141416] border border-white/10 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                          >
+                            <div className="space-y-1 text-xs">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="text-sm font-bold text-white">{r.race_name}</span>
+                                <span className="px-2 py-0.5 rounded bg-white/10 text-zinc-300">
+                                  {r.race_date} {r.race_start_time || ""}
+                                </span>
+                                <span className="text-zinc-400">
+                                  {r.race_city || "城市待定"} · {r.race_category} · {r.race_distance_km || "--"}km
+                                </span>
+                              </div>
+                              <div className="text-zinc-400">
+                                提报跑友：{r.requester_name || r.requester_uid} · 提交于 {formatBeijingTime(r.created_at, true)}
+                              </div>
+                              {r.description && <p className="text-zinc-300">{r.description}</p>}
+                              {r.admin_note && <p className="text-amber-300">审核备注：{r.admin_note}</p>}
+                            </div>
+
+                            <div className="flex items-center gap-2 shrink-0">
+                              {r.status === "pending" ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => openReviewRequestModal(r, "approve")}
+                                    className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
+                                  >
+                                    通过并建团
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => openReviewRequestModal(r, "reject")}
+                                    className="px-3.5 py-2 rounded-xl bg-red-500/15 border border-red-500/30 text-red-300 hover:bg-red-500/25 text-xs font-bold"
+                                  >
+                                    拒绝
+                                  </button>
+                                </>
+                              ) : (
+                                <span
+                                  className={`px-3 py-1 rounded-full text-xs font-bold ${
+                                    r.status === "approved"
+                                      ? "bg-emerald-500/20 text-emerald-300"
+                                      : "bg-red-500/20 text-red-300"
+                                  }`}
+                                >
+                                  {r.status === "approved" ? "已通过建团" : "已拒绝"}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                    </div>
+                  </div>
                 )}
               </div>
             )}
@@ -3935,6 +5514,11 @@ export default function AdminPage() {
                                 <span className="text-[10px] px-2 py-0.5 rounded bg-blue-500/20 text-blue-300">
                                   {sc.city || "上海"}
                                 </span>
+                                {sc.is_org_official && (
+                                  <span className="text-[10px] px-2 py-0.5 rounded bg-[#FC4C02]/20 text-[#FF7843] border border-[#FC4C02]/40 font-bold">
+                                    🏅 官方跑团
+                                  </span>
+                                )}
                               </div>
                               <span className="text-xs text-zinc-400 mt-0.5 block">
                                 团长: {sc.owner_name || "未指定"} · {sc.member_count || 1} 位队员
@@ -3942,14 +5526,31 @@ export default function AdminPage() {
                             </div>
                           </div>
 
-                          <button
-                            onClick={() => handleBindClub(sc.id, "unbind")}
-                            disabled={bindingClubLoading === sc.id}
-                            className="px-3 py-1.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 hover:bg-red-500/20 text-xs font-bold transition flex items-center gap-1"
-                          >
-                            <Unlink className="w-3 h-3" />
-                            <span>{bindingClubLoading === sc.id ? "解绑中..." : "解除挂靠"}</span>
-                          </button>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              onClick={() => handleToggleOfficialSubClub(sc.id, !sc.is_org_official)}
+                              disabled={togglingOfficialClubId === sc.id}
+                              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition border ${
+                                sc.is_org_official
+                                  ? "bg-[#FC4C02]/20 border-[#FC4C02]/45 text-[#FF7843] hover:bg-[#FC4C02]/30"
+                                  : "bg-white/5 border-white/15 text-zinc-300 hover:bg-white/10"
+                              }`}
+                            >
+                              {togglingOfficialClubId === sc.id
+                                ? "保存中..."
+                                : sc.is_org_official
+                                ? "🏅 官方 (取消)"
+                                : "设为官方"}
+                            </button>
+                            <button
+                              onClick={() => handleBindClub(sc.id, "unbind")}
+                              disabled={bindingClubLoading === sc.id}
+                              className="px-3 py-1.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 hover:bg-red-500/20 text-xs font-bold transition flex items-center gap-1"
+                            >
+                              <Unlink className="w-3 h-3" />
+                              <span>{bindingClubLoading === sc.id ? "解绑中..." : "解除挂靠"}</span>
+                            </button>
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -4323,7 +5924,644 @@ export default function AdminPage() {
             </div>
           </div>
         )}
+        {/* ── Modal: Create / Edit Race Squad ── */}
+        {showRaceSquadModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+            <div className="relative w-full max-w-lg bg-[#141416] border border-white/10 rounded-3xl p-6 shadow-2xl max-h-[90vh] overflow-y-auto space-y-4">
+              <button
+                type="button"
+                onClick={() => setShowRaceSquadModal(false)}
+                className="absolute top-5 right-5 p-2 rounded-full text-zinc-400 hover:text-white hover:bg-white/5"
+              >
+                <X className="w-5 h-5" />
+              </button>
+              <h3 className="text-lg font-bold text-white">
+                {editingRaceSquad ? "编辑赛事参加者团" : "手动开设赛事参加者团"}
+              </h3>
+              <form onSubmit={handleSaveRaceSquad} className="space-y-3 text-xs">
+                <div>
+                  <label className="block text-zinc-400 mb-1">赛事名称 *</label>
+                  <input
+                    type="text"
+                    required
+                    value={rsFormName}
+                    onChange={(e) => setRsFormName(e.target.value)}
+                    placeholder="2026 上海西岸10K"
+                    className="w-full px-3.5 py-2 bg-white/5 border border-white/10 rounded-xl text-white"
+                  />
+                </div>
+                <div className="grid grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="block text-zinc-400 mb-1">开赛日期 *</label>
+                    <input
+                      type="date"
+                      required
+                      value={rsFormDate}
+                      onChange={(e) => setRsFormDate(e.target.value)}
+                      className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-white font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-zinc-400 mb-1">结束日期</label>
+                    <input
+                      type="date"
+                      value={rsFormEndDate}
+                      onChange={(e) => setRsFormEndDate(e.target.value)}
+                      className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-white font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-zinc-400 mb-1">起跑时间</label>
+                    <input
+                      type="time"
+                      value={rsFormTime}
+                      onChange={(e) => setRsFormTime(e.target.value)}
+                      className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-white font-mono"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="block text-zinc-400 mb-1">类别</label>
+                    <select
+                      value={rsFormCategory}
+                      onChange={(e) => setRsFormCategory(e.target.value)}
+                      className="w-full px-2.5 py-2 bg-[#1f1f23] border border-white/10 rounded-xl text-white"
+                    >
+                      <option value="marathon">全马</option>
+                      <option value="half_marathon">半马</option>
+                      <option value="10k">10K</option>
+                      <option value="trail">越野赛</option>
+                      <option value="relay">接力赛</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-zinc-400 mb-1">主距离(km)</label>
+                    <input
+                      type="number"
+                      step="0.001"
+                      value={rsFormDistance}
+                      onChange={(e) => setRsFormDistance(e.target.value)}
+                      className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-white font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-zinc-400 mb-1">举办城市</label>
+                    <input
+                      type="text"
+                      value={rsFormCity}
+                      onChange={(e) => setRsFormCity(e.target.value)}
+                      placeholder="上海"
+                      className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-white"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-zinc-400 mb-1">起点 / 举办地点</label>
+                  <input
+                    type="text"
+                    value={rsFormLocation}
+                    onChange={(e) => setRsFormLocation(e.target.value)}
+                    placeholder="外滩金牛广场 / 徐汇滨江"
+                    className="w-full px-3.5 py-2 bg-white/5 border border-white/10 rounded-xl text-white"
+                  />
+                </div>
+                {editingRaceSquad && (
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-zinc-400 mb-1">自动关闭时间 (BJ)</label>
+                      <input
+                        type="text"
+                        value={rsFormAutoCloseAt}
+                        onChange={(e) => setRsFormAutoCloseAt(e.target.value)}
+                        placeholder="YYYY-MM-DD HH:MM:SS"
+                        className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-white font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-zinc-400 mb-1">状态</label>
+                      <select
+                        value={rsFormStatus}
+                        onChange={(e) => setRsFormStatus(e.target.value)}
+                        className="w-full px-3 py-2 bg-[#1f1f23] border border-white/10 rounded-xl text-white"
+                      >
+                        <option value="active">active (进行中)</option>
+                        <option value="pending_publish">pending_publish (待审)</option>
+                        <option value="closed">closed (已关闭)</option>
+                      </select>
+                    </div>
+                  </div>
+                )}
+                <div>
+                  <label className="block text-zinc-400 mb-1">赛事跑团 Logo（留空自动匹配赛事徽章/官网Logo）</label>
+                  <div className="p-3 bg-white/5 border border-white/10 rounded-xl space-y-2.5">
+                    <div className="flex items-center gap-3">
+                      <div className="w-14 h-14 rounded-xl overflow-hidden bg-[#0e1528] border border-white/10 shrink-0 flex items-center justify-center p-0.5">
+                        {rsFormLogo ? (
+                          <img src={rsFormLogo} alt="Race Logo Preview" className="w-full h-full object-contain" />
+                        ) : (
+                          <span className="text-2xl">🏁</span>
+                        )}
+                      </div>
+                      <div className="flex-1 min-w-0 flex flex-wrap items-center gap-2">
+                        <label className="cursor-pointer px-3 py-1.5 bg-[#FC4C02] hover:bg-[#e04302] text-white rounded-lg text-xs font-bold transition flex items-center gap-1.5">
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>{uploadingLogo ? "上传中..." : "本地上传图片"}</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            disabled={uploadingLogo}
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              if (file) handleFileUpload(file, "raceSquad");
+                            }}
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          disabled={fetchingRaceLogo}
+                          onClick={handleAutoFetchRaceLogo}
+                          className="px-2.5 py-1.5 rounded-lg bg-sky-500/15 border border-sky-500/30 text-sky-300 hover:bg-sky-500/25 text-xs font-bold disabled:opacity-50"
+                        >
+                          {fetchingRaceLogo ? "抓取中..." : "自动抓取官网/徽章"}
+                        </button>
+                        {rsFormLogo && (
+                          <button
+                            type="button"
+                            onClick={() => setRsFormLogo("")}
+                            className="px-2 py-1.5 text-xs text-zinc-400 hover:text-amber-300 hover:bg-white/5 rounded-lg transition"
+                          >
+                            恢复默认徽章
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <input
+                      type="url"
+                      value={rsFormOfficialUrl}
+                      onChange={(e) => setRsFormOfficialUrl(e.target.value)}
+                      placeholder="官网网址（用于自动抓取官网Logo，如 https://www.shang-ma.com）"
+                      className="w-full px-3 py-1.5 bg-black/30 border border-white/10 rounded-lg text-white text-[11px]"
+                    />
+                    <input
+                      type="text"
+                      value={rsFormLogo}
+                      onChange={(e) => setRsFormLogo(e.target.value)}
+                      placeholder="/api/race-logos/chiang_mai_utmb.jpg 或粘贴图片 URL"
+                      className="w-full px-3 py-1.5 bg-black/30 border border-white/10 rounded-lg text-white font-mono text-[11px]"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-zinc-400 mb-1">赛事简介</label>
+                  <textarea
+                    rows={3}
+                    value={rsFormDesc}
+                    onChange={(e) => setRsFormDesc(e.target.value)}
+                    className="w-full px-3.5 py-2 bg-white/5 border border-white/10 rounded-xl text-white"
+                  />
+                </div>
+                <div className="flex gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowRaceSquadModal(false)}
+                    className="flex-1 py-2.5 rounded-xl bg-white/5 border border-white/10 text-zinc-300 font-bold"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingRaceSquad}
+                    className="flex-1 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white font-bold disabled:opacity-50"
+                  >
+                    {savingRaceSquad ? "保存中..." : "保存"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* ── Modal: Clone Race Squad to Next Edition ── */}
+        {cloneTargetSquad && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+            <div className="relative w-full max-w-md bg-[#141416] border border-white/10 rounded-3xl p-6 shadow-2xl space-y-4">
+              <button
+                type="button"
+                onClick={() => setCloneTargetSquad(null)}
+                className="absolute top-5 right-5 p-2 rounded-full text-zinc-400 hover:text-white hover:bg-white/5"
+              >
+                <X className="w-5 h-5" />
+              </button>
+              <h3 className="text-lg font-bold text-white">复制为下届赛事团</h3>
+              <p className="text-xs text-zinc-400">源赛事：{cloneTargetSquad.race_name || cloneTargetSquad.name}</p>
+              <form onSubmit={handleCloneRaceSquad} className="space-y-3 text-xs">
+                <div>
+                  <label className="block text-zinc-400 mb-1">新届开赛日期 *</label>
+                  <input
+                    type="date"
+                    required
+                    value={cloneDate}
+                    onChange={(e) => setCloneDate(e.target.value)}
+                    className="w-full px-3.5 py-2 bg-white/5 border border-white/10 rounded-xl text-white font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-zinc-400 mb-1">新届赛事名称（留空自动替换年份）</label>
+                  <input
+                    type="text"
+                    value={cloneName}
+                    onChange={(e) => setCloneName(e.target.value)}
+                    placeholder="如：2027 上海马拉松"
+                    className="w-full px-3.5 py-2 bg-white/5 border border-white/10 rounded-xl text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-zinc-400 mb-1">起跑时间</label>
+                  <input
+                    type="time"
+                    value={cloneTime}
+                    onChange={(e) => setCloneTime(e.target.value)}
+                    className="w-full px-3.5 py-2 bg-white/5 border border-white/10 rounded-xl text-white font-mono"
+                  />
+                </div>
+                <div className="flex gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setCloneTargetSquad(null)}
+                    className="flex-1 py-2.5 rounded-xl bg-white/5 border border-white/10 text-zinc-300 font-bold"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={cloningSquad}
+                    className="flex-1 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold disabled:opacity-50"
+                  >
+                    {cloningSquad ? "创建中..." : "确认复制新届"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* ── Modal: Add / Edit Calendar Race ── */}
+        {showCalRaceModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+            <div className="relative w-full max-w-lg bg-[#141416] border border-white/10 rounded-3xl p-6 shadow-2xl max-h-[90vh] overflow-y-auto space-y-4">
+              <button
+                type="button"
+                onClick={() => setShowCalRaceModal(false)}
+                className="absolute top-5 right-5 p-2 rounded-full text-zinc-400 hover:text-white hover:bg-white/5"
+              >
+                <X className="w-5 h-5" />
+              </button>
+              <h3 className="text-lg font-bold text-white">
+                {editingCalRace ? "编辑全球赛事日历" : "新增全球赛事日历条目"}
+              </h3>
+              <form onSubmit={handleSaveCalRace} className="space-y-3 text-xs">
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-zinc-400 mb-1">赛事名称 *</label>
+                    <input
+                      type="text"
+                      required
+                      value={calFormName}
+                      onChange={(e) => setCalFormName(e.target.value)}
+                      className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-zinc-400 mb-1">英文名称</label>
+                    <input
+                      type="text"
+                      value={calFormNameEn}
+                      onChange={(e) => setCalFormNameEn(e.target.value)}
+                      className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-white"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="block text-zinc-400 mb-1">类别</label>
+                    <select
+                      value={calFormCategory}
+                      onChange={(e) => setCalFormCategory(e.target.value)}
+                      className="w-full px-2.5 py-2 bg-[#1f1f23] border border-white/10 rounded-xl text-white"
+                    >
+                      <option value="marathon">全马</option>
+                      <option value="half_marathon">半马</option>
+                      <option value="10k">10K</option>
+                      <option value="trail">越野赛</option>
+                      <option value="relay">接力赛</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-zinc-400 mb-1">地区</label>
+                    <select
+                      value={calFormRegion}
+                      onChange={(e) => setCalFormRegion(e.target.value)}
+                      className="w-full px-2.5 py-2 bg-[#1f1f23] border border-white/10 rounded-xl text-white"
+                    >
+                      <option value="china">中国大陆</option>
+                      <option value="overseas">海外</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-zinc-400 mb-1">状态</label>
+                    <select
+                      value={calFormStatus}
+                      onChange={(e) => setCalFormStatus(e.target.value)}
+                      className="w-full px-2.5 py-2 bg-[#1f1f23] border border-white/10 rounded-xl text-white"
+                    >
+                      <option value="active">active</option>
+                      <option value="postponed">postponed</option>
+                      <option value="cancelled">cancelled</option>
+                      <option value="completed">completed</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="block text-zinc-400 mb-1">国家</label>
+                    <input
+                      type="text"
+                      value={calFormCountry}
+                      onChange={(e) => setCalFormCountry(e.target.value)}
+                      className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-zinc-400 mb-1">城市</label>
+                    <input
+                      type="text"
+                      value={calFormCity}
+                      onChange={(e) => setCalFormCity(e.target.value)}
+                      className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-zinc-400 mb-1">起跑时间</label>
+                    <input
+                      type="time"
+                      value={calFormTime}
+                      onChange={(e) => setCalFormTime(e.target.value)}
+                      className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-white font-mono"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-zinc-400 mb-1">开赛日期 *</label>
+                    <input
+                      type="date"
+                      required
+                      value={calFormDate}
+                      onChange={(e) => setCalFormDate(e.target.value)}
+                      className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-white font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-zinc-400 mb-1">结束日期</label>
+                    <input
+                      type="date"
+                      value={calFormEndDate}
+                      onChange={(e) => setCalFormEndDate(e.target.value)}
+                      className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-white font-mono"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="block text-zinc-400 mb-1">主距离(km)</label>
+                    <input
+                      type="number"
+                      step="0.001"
+                      value={calFormDistance}
+                      onChange={(e) => setCalFormDistance(e.target.value)}
+                      className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-white font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-zinc-400 mb-1">爬升(m)</label>
+                    <input
+                      type="number"
+                      value={calFormElev}
+                      onChange={(e) => setCalFormElev(e.target.value)}
+                      className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-white font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-zinc-400 mb-1">级别</label>
+                    <input
+                      type="text"
+                      value={calFormLevel}
+                      onChange={(e) => setCalFormLevel(e.target.value)}
+                      placeholder="世界白金标"
+                      className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-white"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-zinc-400 mb-1">起点/地点</label>
+                    <input
+                      type="text"
+                      value={calFormLocation}
+                      onChange={(e) => setCalFormLocation(e.target.value)}
+                      className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-zinc-400 mb-1">报名状态</label>
+                    <input
+                      type="text"
+                      value={calFormRegStatus}
+                      onChange={(e) => setCalFormRegStatus(e.target.value)}
+                      className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-white"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-zinc-400 mb-1">官方报名链接 / 流程PDF</label>
+                  <input
+                    type="url"
+                    value={calFormUrl}
+                    onChange={(e) => setCalFormUrl(e.target.value)}
+                    className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-white"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-zinc-400 mb-1">报名小程序码图片URL</label>
+                    <input
+                      type="text"
+                      value={calFormRegQrUrl}
+                      onChange={(e) => setCalFormRegQrUrl(e.target.value)}
+                      placeholder="/api/avatars/..."
+                      className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-zinc-400 mb-1">缴费收款码图片URL</label>
+                    <input
+                      type="text"
+                      value={calFormRegPayQrUrl}
+                      onChange={(e) => setCalFormRegPayQrUrl(e.target.value)}
+                      placeholder="/api/avatars/..."
+                      className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-white"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-zinc-400 mb-1">官方报名流程指引</label>
+                  <textarea
+                    rows={3}
+                    value={calFormRegGuide}
+                    onChange={(e) => setCalFormRegGuide(e.target.value)}
+                    placeholder="填写队长建队、队员输码报名、缴费备注及电子签名要求..."
+                    className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-zinc-400 mb-1">赛事简介</label>
+                  <textarea
+                    rows={2}
+                    value={calFormDesc}
+                    onChange={(e) => setCalFormDesc(e.target.value)}
+                    className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-white"
+                  />
+                </div>
+                {editingCalRace && Boolean(editingCalRace.date_changed_alert) && (
+                  <label className="flex items-center gap-2 p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300">
+                    <input
+                      type="checkbox"
+                      checked={calFormClearAlert}
+                      onChange={(e) => setCalFormClearAlert(e.target.checked)}
+                    />
+                    <span>保存后清除「日期变更告警」标记</span>
+                  </label>
+                )}
+                <div className="flex gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowCalRaceModal(false)}
+                    className="flex-1 py-2.5 rounded-xl bg-white/5 border border-white/10 text-zinc-300 font-bold"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingCalRace}
+                    className="flex-1 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white font-bold disabled:opacity-50"
+                  >
+                    {savingCalRace ? "保存中..." : "保存日历条目"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* ── Modal: Review User Race Squad Request ── */}
+        {reviewingReq && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+            <div className="relative w-full max-w-md bg-[#141416] border border-white/10 rounded-3xl p-6 shadow-2xl space-y-4">
+              <button
+                type="button"
+                onClick={() => setReviewingReq(null)}
+                className="absolute top-5 right-5 p-2 rounded-full text-zinc-400 hover:text-white hover:bg-white/5"
+              >
+                <X className="w-5 h-5" />
+              </button>
+              <h3 className="text-lg font-bold text-white">
+                {reviewAction === "approve" ? "审核通过并自动建团" : "拒绝赛事建团申请"}
+              </h3>
+              <form onSubmit={handleSubmitReviewRequest} className="space-y-3 text-xs">
+                {reviewAction === "approve" && (
+                  <>
+                    <div>
+                      <label className="block text-zinc-400 mb-1">赛事名称</label>
+                      <input
+                        type="text"
+                        required
+                        value={reviewRaceName}
+                        onChange={(e) => setReviewRaceName(e.target.value)}
+                        className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-white"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-zinc-400 mb-1">比赛日期</label>
+                        <input
+                          type="date"
+                          required
+                          value={reviewRaceDate}
+                          onChange={(e) => setReviewRaceDate(e.target.value)}
+                          className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-white font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-zinc-400 mb-1">城市</label>
+                        <input
+                          type="text"
+                          value={reviewRaceCity}
+                          onChange={(e) => setReviewRaceCity(e.target.value)}
+                          className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-white"
+                        />
+                      </div>
+                    </div>
+                  </>
+                )}
+                <div>
+                  <label className="block text-zinc-400 mb-1">审核备注（选填）</label>
+                  <textarea
+                    rows={3}
+                    value={reviewAdminNote}
+                    onChange={(e) => setReviewAdminNote(e.target.value)}
+                    placeholder={reviewAction === "approve" ? "欢迎加入赛前集结..." : "拒绝原因说明..."}
+                    className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-white"
+                  />
+                </div>
+                <div className="flex gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setReviewingReq(null)}
+                    className="flex-1 py-2.5 rounded-xl bg-white/5 border border-white/10 text-zinc-300 font-bold"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submittingReview}
+                    className={`flex-1 py-2.5 rounded-xl text-white font-bold disabled:opacity-50 ${
+                      reviewAction === "approve" ? "bg-emerald-600 hover:bg-emerald-500" : "bg-red-600 hover:bg-red-500"
+                    }`}
+                  >
+                    {submittingReview ? "提交中..." : reviewAction === "approve" ? "确认通过并建团" : "确认拒绝"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
       </main>
+      {orgArchiveDuesTarget?.id && (
+        <ClubArchiveDuesModal
+          scope="org"
+          open={Boolean(orgArchiveDuesTarget)}
+          onClose={() => setOrgArchiveDuesTarget(null)}
+          clubId={orgArchiveDuesTarget.id}
+          orgId={orgArchiveDuesTarget.id}
+          clubName={orgArchiveDuesTarget.name || "大群"}
+          orgName={orgArchiveDuesTarget.name || "大群"}
+          userId={adminInfo?.user_id || adminInfo?.id || "admin"}
+          isOwnerOrAdmin={true}
+          isCoach={false}
+        />
+      )}
     </div>
   );
 

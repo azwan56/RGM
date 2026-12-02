@@ -1,10 +1,14 @@
-from fastapi import APIRouter, HTTPException, Depends, Request
+from fastapi import APIRouter, HTTPException, Depends, Request, File, Query, UploadFile
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
 from typing import Optional, List, Dict, Any
+import hashlib
 import logging
+import os
+import time
 from utils.local_store import LocalStore
-from utils.encryption import mask_name, mask_id_card, mask_phone, compute_age_group
-from utils.security import is_strict_auth_mode
+from utils.encryption import mask_name, mask_id_card, mask_phone, mask_passport, compute_age_group
+from utils.security import is_strict_auth_mode, validate_uploaded_image_bytes
 
 logger = logging.getLogger("router_org")
 router = APIRouter()
@@ -42,6 +46,7 @@ class JoinOrganizationRequest(BaseModel):
     gobi_experience: Optional[str] = None
     phone: Optional[str] = None
     id_card: Optional[str] = None
+    passport_number: Optional[str] = None
     emergency_contact: Optional[str] = None
     clothing_size: Optional[str] = None
     shoe_size: Optional[str] = None
@@ -70,6 +75,7 @@ class UpdateMemberProfileRequest(BaseModel):
     gobi_experience: Optional[str] = None
     phone: Optional[str] = None
     id_card: Optional[str] = None
+    passport_number: Optional[str] = None
     emergency_contact: Optional[str] = None
     clothing_size: Optional[str] = None
     shoe_size: Optional[str] = None
@@ -164,6 +170,8 @@ def join_organization_endpoint(req: JoinOrganizationRequest):
             skip_code_check = True
 
     extra = dict(req.extra_data or {})
+    if req.passport_number is not None:
+        extra["passport_number"] = req.passport_number.strip()
     if req.emergency_contact:
         extra["emergency_contact"] = req.emergency_contact.strip()
     clothing = (req.clothing_size or req.jersey_size or "").strip()
@@ -279,6 +287,8 @@ def update_org_member_profile_endpoint(org_id: str, req: UpdateMemberProfileRequ
     Allows temporary or active members to complete/update their profile fields.
     """
     extra = dict(req.extra_data or {})
+    if req.passport_number is not None:
+        extra["passport_number"] = req.passport_number.strip()
     if req.emergency_contact is not None:
         extra["emergency_contact"] = req.emergency_contact.strip()
     clothing = (req.clothing_size or req.jersey_size or "").strip()
@@ -502,18 +512,23 @@ def get_org_members_endpoint(org_id: str, search: Optional[str] = None, class_fi
         m["birth_year"] = dob[:4] if len(dob) >= 4 and dob[:4].isdigit() else ""
 
         if is_admin:
-            # Org admin/owner sees full real name, but masked phone & ID card
+            # Org admin/owner sees full real name, but masked phone, ID card, and passport
             m["phone"] = mask_phone(m.get("phone"))
             m["id_card"] = mask_id_card(m.get("id_card"))
+            m["passport_number"] = mask_passport(m.get("passport_number"))
+            if isinstance(m.get("extra_data"), dict) and "passport_number" in m["extra_data"]:
+                m["extra_data"]["passport_number"] = m["passport_number"]
         elif is_self:
-            # Self sees unmasked phone and masked ID card
+            # Self sees unmasked phone, ID card, and passport
             m["phone"] = m.get("phone") or ""
-            m["id_card"] = mask_id_card(m.get("id_card"))
+            m["id_card"] = m.get("id_card") or ""
+            m["passport_number"] = m.get("passport_number") or ""
         else:
             # Other members: masked name, remove sensitive fields
             m["real_name"] = mask_name(m.get("real_name"))
             m.pop("phone", None)
             m.pop("id_card", None)
+            m.pop("passport_number", None)
             m.pop("date_of_birth", None)
             m.pop("extra_data", None)
     return {"members": members}
@@ -701,9 +716,17 @@ def bind_club_to_org_endpoint(org_id: str, req: BindClubRequest, request: Reques
     club = LocalStore.get_club(req.club_id)
     if not club:
         raise HTTPException(status_code=404, detail="跑团不存在")
+    if req.action == "bind" and (club.get("club_type") or "regular") == "race_squad":
+        raise HTTPException(status_code=400, detail="赛事参加者团为全平台临时公共跑团，不支持绑定到任何大群或组织")
 
+    was_official = bool(club.get("is_org_official"))
     target_org = org_id if req.action == "bind" else None
-    updated = LocalStore.update_club(req.club_id, {"org_id": target_org})
+    update_fields: Dict[str, Any] = {"org_id": target_org}
+    if req.action != "bind":
+        update_fields["is_org_official"] = 0
+    updated = LocalStore.update_club(req.club_id, update_fields)
+    if req.action != "bind" and was_official:
+        LocalStore.reconcile_org_primary_clubs(org_id, extra_club_id=req.club_id)
     action_text = "挂靠至此大组织" if req.action == "bind" else "解除挂靠，设为独立自由跑团"
     return {
         "success": True,
@@ -858,5 +881,326 @@ def assign_org_member_to_sub_club_endpoint(org_id: str, target_uid: str, req: As
     except Exception as e:
         logger.error(f"[assign_org_member_to_sub_club] failed: {e}")
         raise HTTPException(status_code=500, detail="分配下属跑团失败")
+
+
+class SetOrgClubOfficialRequest(BaseModel):
+    operator_uid: Optional[str] = None
+    is_official: bool
+
+
+@router.put("/{org_id}/sub-clubs/{club_id}/official")
+def set_org_sub_club_official_endpoint(
+    org_id: str,
+    club_id: str,
+    req: SetOrgClubOfficialRequest,
+    request: Request = None,
+):
+    """Allows Org Owner, Org Admin, or Super Admin to mark or unmark an official sub-club of the organization."""
+    eff_op = _resolve_org_caller(request, req.operator_uid)
+    token_is_sa = bool(getattr(getattr(request, "state", None), "is_super_admin", False)) if request else False
+    if (eff_op or is_strict_auth_mode()) and not token_is_sa:
+        if not eff_op or not LocalStore.is_org_organizer(org_id, eff_op):
+            raise HTTPException(status_code=403, detail="无权限：仅大群主理人、大群管理员或超级管理员可设定大群官方跑团")
+    try:
+        return LocalStore.set_org_sub_club_official(
+            org_id=org_id,
+            club_id=club_id,
+            is_official=bool(req.is_official),
+            operator_uid=None if token_is_sa else eff_op,
+        )
+    except PermissionError as pe:
+        raise HTTPException(status_code=403, detail=str(pe))
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+
+
+# ── Organization Unified Archive & Dues + Coexisting Sub-Club Additional Fees ──
+
+class OrgArchiveConfigUpdateRequest(BaseModel):
+    operator_uid: Optional[str] = None
+    unified_archive_enabled: Optional[bool] = None
+    unified_dues_enabled: Optional[bool] = None
+    field_rules: Optional[List[Dict[str, Any]]] = None
+    dues_config: Optional[Dict[str, Any]] = None
+    health_declaration_doc: Optional[Dict[str, Any]] = None
+
+
+class OrgMemberArchiveSubmitRequest(BaseModel):
+    user_id: Optional[str] = None
+    real_name: Optional[str] = None
+    gender: Optional[str] = None
+    date_of_birth: Optional[str] = None
+    phone: Optional[str] = None
+    id_card: Optional[str] = None
+    passport_number: Optional[str] = None
+    emergency_contact: Optional[str] = None
+    emergency_contact_name: Optional[str] = None
+    emergency_contact_phone: Optional[str] = None
+    clothing_size: Optional[str] = None
+    shoe_size: Optional[str] = None
+    marathon_pb: Optional[str] = None
+    health_declaration: Optional[Any] = None
+    extra_data: Optional[Dict[str, Any]] = None
+
+
+class OrgDuesSubmitRequest(BaseModel):
+    user_id: Optional[str] = None
+    proof_image_url: str
+    amount_yuan: Optional[float] = None
+    period_label: Optional[str] = None
+    payer_note: Optional[str] = None
+
+
+class OrgDuesVerifyRequest(BaseModel):
+    operator_uid: Optional[str] = None
+    action: str  # 'approve' | 'reject'
+    verify_note: Optional[str] = None
+    valid_until: Optional[str] = None
+
+
+class OrgDuesManualMarkRequest(BaseModel):
+    operator_uid: Optional[str] = None
+    target_user_id: str
+    amount_yuan: Optional[float] = None
+    period_label: Optional[str] = None
+    valid_until: Optional[str] = None
+    note: Optional[str] = None
+
+
+class OrgDuesRemindRequest(BaseModel):
+    operator_uid: Optional[str] = None
+
+
+@router.get("/{org_id}/archive-dues/config")
+def get_org_archive_dues_config_endpoint(org_id: str):
+    from utils.club_dues_store import get_org_archive_config
+    try:
+        return get_org_archive_config(org_id)
+    except ValueError as ve:
+        raise HTTPException(status_code=404, detail=str(ve))
+
+
+@router.put("/{org_id}/archive-dues/config")
+def update_org_archive_dues_config_endpoint(
+    org_id: str,
+    req: OrgArchiveConfigUpdateRequest,
+    request: Request = None,
+):
+    from utils.club_dues_store import update_org_archive_config
+    eff_op = _resolve_org_caller(request, req.operator_uid)
+    if not eff_op:
+        raise HTTPException(status_code=400, detail="缺少操作人身份标识")
+    try:
+        cfg = update_org_archive_config(
+            org_id=org_id,
+            operator_uid=eff_op,
+            unified_archive_enabled=req.unified_archive_enabled,
+            unified_dues_enabled=req.unified_dues_enabled,
+            field_rules=req.field_rules,
+            dues_config=req.dues_config,
+            health_declaration_doc=req.health_declaration_doc,
+        )
+        return {"success": True, "message": "大群统一档案与会费配置已保存！", **cfg}
+    except PermissionError as pe:
+        raise HTTPException(status_code=403, detail=str(pe))
+    except ValueError as ve:
+        raise HTTPException(status_code=404, detail=str(ve))
+
+
+@router.post("/{org_id}/archive-dues/upload-qr")
+async def upload_org_dues_qr_endpoint(
+    org_id: str,
+    operator_uid: Optional[str] = Query(None),
+    file: UploadFile = File(...),
+    request: Request = None,
+):
+    from utils.club_dues_store import _is_org_manager
+    eff_op = _resolve_org_caller(request, operator_uid)
+    if not _is_org_manager(org_id, eff_op):
+        raise HTTPException(status_code=403, detail="只有大群主理人、大群管理员或平台超级管理员有权上传大群收款码")
+    orig_name = file.filename or "org_dues_qr.jpg"
+    contents = await file.read()
+    ext = validate_uploaded_image_bytes(contents, orig_name)
+    avatars_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "avatars")
+    os.makedirs(avatars_dir, exist_ok=True)
+    rand = hashlib.md5(f"{org_id}_{time.time()}_{orig_name}".encode()).hexdigest()[:8]
+    filename = f"org_dues_qr_{int(time.time())}_{rand}{ext}"
+    with open(os.path.join(avatars_dir, filename), "wb") as f:
+        f.write(contents)
+    url = f"https://rgm.vanpower.net/api/avatars/{filename}"
+    return {"success": True, "url": url, "qr_url": url}
+
+
+@router.post("/{org_id}/archive-dues/my-profile")
+def submit_org_member_archive_endpoint(
+    org_id: str,
+    req: OrgMemberArchiveSubmitRequest,
+    request: Request = None,
+):
+    from utils.club_dues_store import upsert_org_member_profile
+    data = req.model_dump(exclude_unset=True) if hasattr(req, "model_dump") else req.dict(exclude_unset=True)
+    raw_uid = data.pop("user_id", None)
+    eff_uid = _resolve_org_caller(request, raw_uid)
+    if not eff_uid:
+        raise HTTPException(status_code=400, detail="缺少用户标识")
+    try:
+        prof = upsert_org_member_profile(org_id=org_id, user_id=eff_uid, data=data)
+        return {"success": True, "message": "大群统一档案已保存！", "profile": prof}
+    except PermissionError as pe:
+        raise HTTPException(status_code=403, detail=str(pe))
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+
+
+@router.get("/{org_id}/archive-dues/roster")
+def get_org_archive_dues_roster_endpoint(
+    org_id: str,
+    operator_uid: Optional[str] = None,
+    user_id: Optional[str] = None,
+    status_filter: Optional[str] = None,
+    request: Request = None,
+):
+    from utils.club_dues_store import get_org_archive_roster
+    eff_uid = _resolve_org_caller(request, operator_uid or user_id or (request.headers.get("x-user-id") if request else None))
+    if not eff_uid:
+        raise HTTPException(status_code=400, detail="缺少用户标识")
+    try:
+        return get_org_archive_roster(org_id=org_id, viewer_uid=eff_uid, status_filter=status_filter)
+    except PermissionError as pe:
+        raise HTTPException(status_code=403, detail=str(pe))
+    except ValueError as ve:
+        raise HTTPException(status_code=404, detail=str(ve))
+
+
+@router.get("/{org_id}/archive-dues/export")
+def export_org_archive_dues_endpoint(
+    org_id: str,
+    operator_uid: Optional[str] = Query(None),
+    request: Request = None,
+):
+    from utils.club_dues_store import export_org_archive_csv
+    import urllib.parse
+    eff_op = _resolve_org_caller(request, operator_uid)
+    if not eff_op:
+        raise HTTPException(status_code=400, detail="缺少操作人身份标识")
+    try:
+        csv_text = export_org_archive_csv(org_id=org_id, operator_uid=eff_op)
+        filename = urllib.parse.quote(f"大群统一档案与会费台账_{org_id}.csv")
+        headers = {
+            "Content-Disposition": f"attachment; filename*=UTF-8''{filename}",
+            "Content-Type": "text/csv; charset=utf-8",
+        }
+        return PlainTextResponse(content=csv_text, headers=headers)
+    except PermissionError as pe:
+        raise HTTPException(status_code=403, detail=str(pe))
+    except ValueError as ve:
+        raise HTTPException(status_code=404, detail=str(ve))
+
+
+@router.post("/{org_id}/dues/upload-proof")
+async def upload_org_dues_proof_endpoint(
+    org_id: str,
+    user_id: Optional[str] = Query(None),
+    file: UploadFile = File(...),
+    request: Request = None,
+):
+    eff_uid = _resolve_org_caller(request, user_id)
+    if not eff_uid:
+        raise HTTPException(status_code=400, detail="缺少用户标识")
+    orig_name = file.filename or "org_dues_proof.jpg"
+    contents = await file.read()
+    ext = validate_uploaded_image_bytes(contents, orig_name)
+    avatars_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "avatars")
+    os.makedirs(avatars_dir, exist_ok=True)
+    rand = hashlib.md5(f"{org_id}_{eff_uid}_{time.time()}_{orig_name}".encode()).hexdigest()[:8]
+    filename = f"org_dues_proof_{int(time.time())}_{rand}{ext}"
+    with open(os.path.join(avatars_dir, filename), "wb") as f:
+        f.write(contents)
+    url = f"https://rgm.vanpower.net/api/avatars/{filename}"
+    return {"success": True, "url": url, "proof_image_url": url}
+
+
+@router.post("/{org_id}/dues/submit")
+def submit_org_dues_endpoint(org_id: str, req: OrgDuesSubmitRequest, request: Request = None):
+    from utils.club_dues_store import submit_org_dues_proof
+    eff_uid = _resolve_org_caller(request, req.user_id)
+    if not eff_uid:
+        raise HTTPException(status_code=400, detail="缺少用户标识")
+    try:
+        rec = submit_org_dues_proof(
+            org_id=org_id,
+            user_id=eff_uid,
+            proof_image_url=req.proof_image_url,
+            amount_yuan=req.amount_yuan,
+            period_label=req.period_label,
+            payer_note=req.payer_note,
+        )
+        return {"success": True, "message": "大群统一会费凭证已提交，请等待大群管理员核销确认！", "record": rec}
+    except PermissionError as pe:
+        raise HTTPException(status_code=403, detail=str(pe))
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+
+
+@router.post("/{org_id}/dues/{record_id}/verify")
+def verify_org_dues_endpoint(org_id: str, record_id: str, req: OrgDuesVerifyRequest, request: Request = None):
+    from utils.club_dues_store import verify_org_dues_record
+    eff_op = _resolve_org_caller(request, req.operator_uid)
+    if not eff_op:
+        raise HTTPException(status_code=400, detail="缺少操作人身份标识")
+    try:
+        rec = verify_org_dues_record(
+            org_id=org_id,
+            record_id=record_id,
+            operator_uid=eff_op,
+            action=req.action,
+            verify_note=req.verify_note,
+            valid_until=req.valid_until,
+        )
+        msg = "大群会费核销已通过！" if req.action.lower() == "approve" else "已驳回该大群会费凭证"
+        return {"success": True, "message": msg, "record": rec}
+    except PermissionError as pe:
+        raise HTTPException(status_code=403, detail=str(pe))
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+
+
+@router.post("/{org_id}/dues/manual-mark")
+def manual_mark_org_dues_endpoint(org_id: str, req: OrgDuesManualMarkRequest, request: Request = None):
+    from utils.club_dues_store import manual_mark_org_dues_paid
+    eff_op = _resolve_org_caller(request, req.operator_uid)
+    if not eff_op:
+        raise HTTPException(status_code=400, detail="缺少操作人身份标识")
+    try:
+        rec = manual_mark_org_dues_paid(
+            org_id=org_id,
+            target_user_id=req.target_user_id,
+            operator_uid=eff_op,
+            amount_yuan=req.amount_yuan,
+            period_label=req.period_label,
+            valid_until=req.valid_until,
+            note=req.note,
+        )
+        return {"success": True, "message": "已将该成员大群会费标记为「已缴费」！", "record": rec}
+    except PermissionError as pe:
+        raise HTTPException(status_code=403, detail=str(pe))
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+
+
+@router.post("/{org_id}/dues/remind-unpaid")
+def remind_unpaid_org_dues_endpoint(org_id: str, req: Optional[OrgDuesRemindRequest] = None, request: Request = None):
+    from utils.club_dues_store import remind_unpaid_org_dues
+    eff_op = _resolve_org_caller(request, req.operator_uid if req else None)
+    if not eff_op:
+        raise HTTPException(status_code=400, detail="缺少操作人身份标识")
+    try:
+        res = remind_unpaid_org_dues(org_id=org_id, operator_uid=eff_op)
+        return {"success": True, "message": f"已向 {res['reminded_count']} 位待缴费/即将到期跑友发送大群会费提醒！", **res}
+    except PermissionError as pe:
+        raise HTTPException(status_code=403, detail=str(pe))
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+
 
 

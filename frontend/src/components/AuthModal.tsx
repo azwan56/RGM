@@ -136,15 +136,15 @@ export default function AuthModal({ open, onClose, initialTab = "watch" }: AuthM
         {/* Title */}
         <div className="mb-5 text-center">
           <img
-            src="/logo.png"
-            alt="万跑跑团助手 Logo"
+            src="/logo-dark.png"
+            alt="万跑团 Logo"
             width={52}
             height={52}
             fetchPriority="low"
-            className="w-13 h-13 rounded-2xl object-contain bg-white mx-auto mb-3 shadow-lg shadow-[#FC4C02]/20"
+            className="w-13 h-13 rounded-2xl object-contain bg-[#001A33] mx-auto mb-3 shadow-lg shadow-[#FC4C02]/20"
           />
           <h2 className="text-2xl font-black text-white">
-            {tab === "email" && isSignUp ? "注册万跑跑团助手账号" : "登录万跑跑团助手"}
+            {tab === "email" && isSignUp ? "注册万跑团账号" : "登录万跑团"}
           </h2>
           <p className="text-xs text-zinc-400 mt-1">
             支持高驰手机号 / 佳明账号直接登录，与微信小程序数据实时互通

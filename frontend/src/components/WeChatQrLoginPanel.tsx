@@ -191,7 +191,7 @@ export default function WeChatQrLoginPanel({ onSuccess }: WeChatQrLoginPanelProp
       <div className="flex items-start gap-2 p-2.5 bg-white/[0.03] rounded-xl border border-white/5 text-[11px] text-zinc-400 leading-relaxed">
         <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
         <span>
-          扫码后在「万跑跑团助手」小程序内点击「确认授权」或「立即进入小程序」，即可自动登录网页端并同步跑团、课表与跑步记录。
+          扫码后在「万跑团」小程序内点击「确认授权」或「立即进入小程序」，即可自动登录网页端并同步跑团、课表与跑步记录。
         </span>
       </div>
     </div>

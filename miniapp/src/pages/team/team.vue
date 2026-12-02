@@ -14,61 +14,121 @@
       <view class="sbb-placeholder" />
     </view>
 
-    <!-- ── 3-in-1 跑团极简顶栏（已入团） ── -->
-    <view v-if="currentClub && !activeSection" class="t3-topbar">
-      <view class="t3-club-picker" @click="openAllClubsModal">
-        <image class="t3-club-logo" :src="currentClub.logo_url || '/static/logo-square.png'" mode="aspectFill" />
+    <!-- ── 三段式跑团身份卡（已入团） ── -->
+    <view v-if="currentClub && !activeSection" class="rgm-card t3-hero-card">
+      <!-- Tier 1: Logo + 完整团名/人数 + 切换跑团胶囊 -->
+      <view class="t3-hero-top" @click="openAllClubsModal">
+        <image
+          class="t3-club-logo"
+          :src="resolveAssetUrl(currentClub.logo_url) || '/static/logo-square.png'"
+          :mode="currentClub.club_type === 'race_squad' ? 'aspectFit' : 'aspectFill'"
+        />
         <view class="t3-club-meta">
-          <view class="t3-club-name-row">
-            <text class="t3-club-name">{{ currentClub.name }}</text>
-            <RgmIcon name="chevron-down" :size="24" color="muted" />
-            <text v-if="userClubs.length > 1" class="t3-club-count">{{ userClubs.length }}团</text>
-          </view>
-          <view class="t3-sub-pills">
-            <view
-              v-if="currentOrg && (!currentClub.org_id || currentClub.org_id === currentOrg.id)"
-              class="t3-sub-pill"
-              :class="{ 'is-warn': currentOrg.status !== 'confirmed' }"
-              @click.stop="openSection('org')"
-            >
-              <view v-if="currentOrg.status !== 'confirmed'" class="t3-warn-dot" />
-              <text class="t3-sub-pill-txt">{{ currentOrg.name }} · {{ orgStatusShort }}</text>
-            </view>
-            <text v-else class="t3-sub-tag">{{ currentClub.org_id ? (currentClub.org_name || '大群分队') : '独立公开跑团' }}</text>
-            <text v-if="mentorshipData.my_mentees?.length > 0" class="t3-sub-tag">· 师徒 {{ mentorshipData.my_mentees.length }}/3</text>
-          </view>
+          <text class="t3-club-name">{{ currentClub.name }}</text>
+          <text class="t3-club-subline">{{ currentClub.city || '上海' }} · {{ members.length || currentClub.member_count || 1 }} 位成员</text>
+        </view>
+        <view class="t3-switch-pill">
+          <text class="t3-switch-pill-txt">{{ userClubs.length > 1 ? `切换 (${userClubs.length}) ▾` : '切换 ▾' }}</text>
         </view>
       </view>
-      <view class="t3-top-actions">
+
+      <!-- Tier 2: 主跑团 / 大群归属徽章行 -->
+      <view class="t3-hero-badges">
+        <view
+          v-if="currentClub.club_type !== 'race_squad' && !currentClub.is_virtual_unaffiliated && primaryClubStatus?.primary_club_id === currentClub.id"
+          class="t3-badge-pill is-gold"
+        >
+          <text class="t3-badge-txt is-gold">⭐ 主跑团</text>
+        </view>
+        <view
+          v-else-if="currentClub.club_type !== 'race_squad' && !currentClub.is_virtual_unaffiliated && primaryClubStatus?.must_use_org_official_club && !currentClub.is_org_official"
+          class="t3-badge-pill"
+          @click.stop="handleSetPrimaryClub(currentClub.id)"
+        >
+          <text class="t3-badge-txt">🔒 非官方不可设主团</text>
+        </view>
+        <view
+          v-else-if="currentClub.club_type !== 'race_squad' && !currentClub.is_virtual_unaffiliated"
+          class="t3-badge-pill is-sky"
+          @click.stop="handleSetPrimaryClub(currentClub.id)"
+        >
+          <text class="t3-badge-txt is-sky">☆ 设为主跑团</text>
+        </view>
+
+        <view v-if="currentClub.is_org_official" class="t3-badge-pill is-gold">
+          <text class="t3-badge-txt is-gold">🏅 官方跑团</text>
+        </view>
+
+        <view
+          v-if="currentOrg && currentClub.club_type !== 'race_squad' && (!currentClub.org_id || currentClub.org_id === currentOrg.id)"
+          class="t3-badge-pill"
+          :class="{ 'is-warn': currentOrg.status !== 'confirmed' }"
+          @click.stop="openSection('org')"
+        >
+          <view v-if="currentOrg.status !== 'confirmed'" class="t3-warn-dot" />
+          <text class="t3-badge-txt">🏛️ {{ currentOrg.name }} · {{ orgStatusShort }}</text>
+        </view>
+        <view v-else class="t3-badge-pill">
+          <text class="t3-badge-txt">{{ currentClub.club_type === 'race_squad' ? '🏁 限时赛事团' : (currentClub.org_id ? (currentClub.org_name || '大群分队') : '🌐 独立公开跑团') }}</text>
+        </view>
+
+        <text
+          v-if="userClubs.length > 1"
+          class="t3-switch-primary-link"
+          @click.stop="openAllClubsModal"
+        >
+          切换主团 ›
+        </text>
+      </view>
+
+      <!-- Tier 3: 四等分高频快捷操作条 -->
+      <view class="t3-quick-bar">
         <!-- #ifdef MP-WEIXIN -->
         <button
-          class="rgm-icon-btn t3-icon-reset"
+          class="t3-qa-btn t3-qa-btn-reset"
           open-type="share"
           data-share-type="club"
           :data-club-id="currentClub?.id"
           :data-club-name="currentClub?.name"
           :data-invite-code="currentClub?.invite_code || ''"
         >
-          <RgmIcon name="share" :size="30" color="ink" />
+          <text class="t3-qa-ico">📤</text>
+          <text class="t3-qa-txt">邀请入团</text>
         </button>
         <!-- #endif -->
-        <view class="rgm-icon-btn" @click="openReportModal">
-          <RgmIcon name="trophy" :size="30" color="brand" />
+        <!-- #ifndef MP-WEIXIN -->
+        <view class="t3-qa-btn" @click="openAllClubsModal">
+          <text class="t3-qa-ico">🔄</text>
+          <text class="t3-qa-txt">切换跑团</text>
         </view>
-        <view
-          v-if="currentRole === 'owner' || currentRole === 'coach' || isOwnerOrDev"
-          class="t3-role-pill is-coach"
-          @click="goToCockpitPage"
-        >
-          <text class="t3-role-pill-txt">教练台</text>
+        <!-- #endif -->
+
+        <view class="t3-qa-btn" @click="openReportModal">
+          <text class="t3-qa-ico">🏆</text>
+          <text class="t3-qa-txt">跑团战报</text>
         </view>
-        <view
-          v-if="isClubManager"
-          class="t3-role-pill"
-          @click="openSection('manage')"
-        >
-          <view v-if="clubNewMembersSummary.pending_setup_count > 0" class="t3-warn-dot" />
-          <text class="t3-role-pill-txt">管理</text>
+
+        <view v-if="!currentClub.is_virtual_unaffiliated" class="t3-qa-btn" @click="showArchiveDuesModal = true">
+          <text class="t3-qa-ico">🪪</text>
+          <text class="t3-qa-txt">档案会费</text>
+        </view>
+        <view v-else class="t3-qa-btn" @click="showPersonalReportModal = true">
+          <text class="t3-qa-ico">📊</text>
+          <text class="t3-qa-txt">个人战报</text>
+        </view>
+
+        <view v-if="isClubManager" class="t3-qa-btn is-accent" @click="openSection('manage')">
+          <view v-if="clubNewMembersSummary.pending_setup_count > 0" class="t3-qa-dot" />
+          <text class="t3-qa-ico">⚙️</text>
+          <text class="t3-qa-txt is-accent">管理中心</text>
+        </view>
+        <view v-else-if="currentRole === 'coach' || isOwnerOrDev" class="t3-qa-btn is-accent" @click="goToCockpitPage">
+          <text class="t3-qa-ico">🎯</text>
+          <text class="t3-qa-txt is-accent">教练台</text>
+        </view>
+        <view v-else class="t3-qa-btn" @click="goToSubpage('/pages/showcase/showcase')">
+          <text class="t3-qa-ico">🏛️</text>
+          <text class="t3-qa-txt">选团展厅</text>
         </view>
       </view>
     </view>
@@ -104,6 +164,7 @@
             <view class="sc-content-box">
               <view class="sc-name-line">
                 <text class="sc-name-title">{{ sc.name }}</text>
+                <text v-if="sc.is_org_official" class="mode-badge-pill mode-invite">🏅 官方</text>
                 <text class="mode-badge-pill" :class="sc.join_mode === 'invite' ? 'mode-invite' : 'mode-free'">
                   {{ sc.join_mode === 'invite' ? '需邀请码' : '自由入团' }}
                 </text>
@@ -154,8 +215,41 @@
             </view>
           </view>
 
+          <!-- ── 限时赛事团顶部倒计时与7天自动关闭横幅 ── -->
+          <view v-if="currentClub.club_type === 'race_squad'" class="rgm-card squad-hero-banner">
+            <view class="shb-top-row">
+              <text class="shb-pill-race">🏁 限时赛事团 · 不限所在地 · 独立公开</text>
+              <text class="shb-countdown-pill" :class="{ 'is-post': activeRaceSquadMeta?.phase === 'post_race' }">
+                {{ raceSquadCountdownLabel }}
+              </text>
+            </view>
+            <text class="shb-title">{{ activeRaceSquadMeta?.race_name || currentClub.race_name || currentClub.name }}</text>
+            <text class="shb-sub">
+              开赛 {{ activeRaceSquadMeta?.race_date || currentClub.race_date || '待定' }} ·
+              {{ activeRaceSquadMeta?.phase === 'post_race' ? `赛后战报期，剩${activeRaceSquadMeta?.days_until_close ?? 7}天自动关闭（个人记录永久保留）` : `将于 ${String(activeRaceSquadMeta?.auto_close_at || currentClub.auto_close_at || '').slice(0, 10) || '赛后1周'} 自动关闭，个人记录完整留存` }}
+            </text>
+            <view class="shb-reg-warn">
+              <text class="shb-reg-warn-txt">⚠️ 提醒：加入本赛事约跑团并不等同于官方报名，请务必通过官方报名入口完成正式报名与缴费。</text>
+            </view>
+            <view class="shb-actions">
+              <button
+                v-if="activeRaceSquadMeta?.official_url || activeRaceSquadMeta?.registration_guide || activeRaceSquadMeta?.registration_qr_url || activeRaceSquadMeta?.registration_pay_qr_url"
+                class="shb-btn-warn"
+                @click="openTeamRegModal(activeRaceSquadMeta)"
+              >
+                📋 官方报名入口
+              </button>
+              <button class="shb-btn-primary" @click="openSquadPrimaryEvent">
+                {{ activeRaceSquadMeta?.phase === 'post_race' ? '🏆 进入完赛战报复盘 ›' : '📋 赛事主活动 / 集结卡 ›' }}
+              </button>
+              <button class="shb-btn-secondary" @click="handleOpenCreateGroupRun">
+                + 发起子约跑
+              </button>
+            </view>
+          </view>
+
           <!-- ── 即将参加的约跑 · 登机牌票券 (Boarding Pass) ── -->
-          <view v-if="nextUpcomingRun" class="rgm-ticket t3-ticket" @click="handleOpenGroupRunSpace(nextUpcomingRun)">
+          <view v-if="nextUpcomingRun" class="rgm-card t3-ticket" @click="handleOpenGroupRunSpace(nextUpcomingRun)">
             <view class="t3-ticket-top">
               <view class="t3-ticket-badge">
                 <view class="urb-badge-pulse" />
@@ -166,22 +260,22 @@
             <text class="t3-ticket-title">{{ nextUpcomingRun.title }}</text>
             <view class="t3-ticket-meta">
               <view class="t3-meta-item">
-                <RgmIcon name="calendar" :size="24" color="brand" />
+                <RgmIcon name="calendar" :size="28" color="brand" />
                 <text class="t3-meta-txt highlight">{{ formatMeetTime(nextUpcomingRun.meet_time || nextUpcomingRun.start_date) }}</text>
               </view>
               <view class="t3-meta-item">
-                <RgmIcon name="pin" :size="24" color="muted" />
+                <RgmIcon name="pin" :size="28" color="muted" />
                 <text class="t3-meta-txt">{{ nextUpcomingRun.location || '跑团集合点' }}</text>
               </view>
             </view>
-            <view class="rgm-ticket-perf" />
+            <view class="t3-ticket-divider" />
             <view class="t3-ticket-actions">
               <view class="t3-ticket-pill" @click.stop="handleAddToCalendar(nextUpcomingRun)">
-                <RgmIcon name="bell" :size="24" color="ink" />
+                <RgmIcon name="bell" :size="28" color="ink" />
                 <text class="t3-ticket-pill-txt">日历提醒</text>
               </view>
               <view class="t3-ticket-pill" @click.stop="handleOpenMap(nextUpcomingRun)">
-                <RgmIcon name="compass" :size="24" color="ink" />
+                <RgmIcon name="compass" :size="28" color="ink" />
                 <text class="t3-ticket-pill-txt">导航集合点</text>
               </view>
               <view class="t3-ticket-pill is-primary">
@@ -193,7 +287,7 @@
           <!-- 无近期已报名约跑时：单行约跑与活动入口条 -->
           <view v-else class="rgm-card t3-events-strip" @click="openSection('events')">
             <view class="t3-es-left">
-              <RgmIcon name="calendar" :size="30" color="brand" />
+              <RgmIcon name="calendar" :size="34" color="brand" />
               <text class="t3-es-title">跑团约跑与拉练活动</text>
               <text class="t3-es-count">{{ events.length }} 场</text>
             </view>
@@ -260,97 +354,101 @@
             <text v-else class="rt-empty">暂无最近打卡，去动态区晒出第一跑 ›</text>
           </view>
 
-          <!-- ── 师徒传帮带 · 单行头像状态环 ── -->
-          <view class="rgm-card t3-mentor-card">
+          <!-- ── 更多跑团服务 · 4列规整功能宫格卡 ── -->
+          <view class="rgm-card t3-services-card">
             <view class="t3-sec-head">
-              <view class="t3-head-left">
-                <text class="t3-sec-title">师徒传帮带</text>
-                <text class="term-info" @click.stop="explainTerm('mentorship')">ⓘ</text>
-                <text class="t3-count-chip">徒弟 {{ mentorshipData.my_mentees?.length || 0 }}/{{ mentorshipData.max_mentees || 3 }}</text>
-              </view>
-              <text class="t3-link" @click="openMentorshipModal">+ 结对 ›</text>
+              <text class="t3-sec-title">更多跑团服务</text>
             </view>
-
-            <view v-if="mentorshipData.my_mentor || (mentorshipData.my_mentees && mentorshipData.my_mentees.length > 0)" class="t3-mentor-strip">
+            <view class="t3-services-grid">
               <view
-                v-if="mentorshipData.my_mentor"
-                class="t3-mentor-chip is-mentor"
-                @click="handleUnbindMentorship(mentorshipData.my_mentor.mentor_uid, user?.id, mentorshipData.my_mentor.display_name)"
+                v-if="currentRole === 'owner' || currentRole === 'coach' || isOwnerOrDev"
+                class="t3-service-tile"
+                @click="goToCockpitPage"
               >
-                <view class="t3-ring is-blue">
-                  <image class="t3-ring-img" :src="mentorshipData.my_mentor.avatar_url || '/static/logo-square.png'" mode="aspectFill" />
+                <view class="t3-service-icon-box is-brand">
+                  <text class="t3-service-ico">🎯</text>
                 </view>
-                <view class="t3-mentor-meta">
-                  <text class="t3-mentor-name">{{ mentorshipData.my_mentor.display_name }}</text>
-                  <text class="t3-mentor-sub">师傅 · VDOT {{ mentorshipData.my_mentor.vdot || '—' }}</text>
-                </view>
+                <text class="t3-service-label">教练台</text>
               </view>
-              <view
-                v-for="m in mentorshipData.my_mentees"
-                :key="m.mentee_uid"
-                class="t3-mentor-chip"
-                @click="openMenteeDetailModal(m.mentee_uid)"
-              >
-                <view
-                  class="t3-ring"
-                  :class="m.rest_and_recovery?.status_code === 'danger' ? 'is-red' : m.rest_and_recovery?.status_code === 'tired' ? 'is-amber' : 'is-green'"
-                >
-                  <image class="t3-ring-img" :src="m.avatar_url || '/static/logo-square.png'" mode="aspectFill" />
-                </view>
-                <view class="t3-mentor-meta">
-                  <text class="t3-mentor-name">{{ m.display_name }}</text>
-                  <text class="t3-mentor-sub">
-                    {{ m.training?.today_workout?.completed ? '已打卡' : (m.training?.today_workout?.target_km ? m.training.today_workout.target_km + 'km' : '休息日') }} · TSB {{ m.rest_and_recovery?.tsb ?? 0 }}
-                  </text>
-                </view>
-              </view>
-            </view>
-            <view v-else class="t3-mentor-empty-row">
-              <view class="t3-ticket-pill" @click="openMentorshipModal">
-                <RgmIcon name="search" :size="24" color="ink" />
-                <text class="t3-ticket-pill-txt">团内结对</text>
-              </view>
-              <!-- #ifdef MP-WEIXIN -->
-              <button class="t3-ticket-pill is-primary t3-share-btn-reset" open-type="share" data-share-type="mentor">
-                <RgmIcon name="share" :size="24" color="brand" />
-                <text class="t3-ticket-pill-txt is-primary">微信邀请</text>
-              </button>
-              <!-- #endif -->
-            </view>
-          </view>
 
-          <!-- ── 次要功能精简捷径条（替代 8 行冗长菜单） ── -->
-          <view class="t3-utility-row">
-            <view class="t3-util-chip" @click="goToSubpage('/pages/showcase/showcase')">
-              <text class="t3-util-txt">🏛️ 选团展厅</text>
-            </view>
-            <view class="t3-util-chip" @click="goToSubpage('/pages/discover/discover')">
-              <text class="t3-util-txt">🤝 寻搭子</text>
-            </view>
-            <view v-if="currentClub && !currentClub.is_virtual_unaffiliated" class="t3-util-chip" @click="goToSubpage(`/pages/showcase/showcase?club_id=${encodeURIComponent(currentClub.id)}`)">
-              <text class="t3-util-txt">🖼️ 宣传页</text>
-            </view>
-            <view class="t3-util-chip" @click="showPersonalReportModal = true">
-              <text class="t3-util-txt">个人战报</text>
-            </view>
-            <view v-if="isClubManager" class="t3-util-chip" @click="openNewMembersScope('club')">
-              <text class="t3-util-txt">新队员({{ clubNewMembersSummary.pending_setup_count }})</text>
-            </view>
-            <view v-if="isSuperAdmin" class="t3-util-chip" @click="openNewMembersScope('unaffiliated')">
-              <text class="t3-util-txt">自由跑友</text>
-            </view>
-            <view class="t3-util-chip" @click="openSection('org')">
-              <text class="t3-util-txt">{{ currentOrg ? '大群管理' : '大群认证' }}</text>
-            </view>
-            <view class="t3-util-chip" @click="openCreateClubModal">
-              <text class="t3-util-txt">+ 自建跑团</text>
-            </view>
-            <view
-              v-if="currentClub && !currentClub.is_virtual_unaffiliated"
-              class="t3-util-chip is-danger"
-              @click="openLeaveClubConfirmModal"
-            >
-              <text class="t3-util-txt is-danger">退出</text>
+              <view class="t3-service-tile" @click="goToSubpage('/pages/showcase/showcase')">
+                <view class="t3-service-icon-box">
+                  <text class="t3-service-ico">🏛️</text>
+                </view>
+                <text class="t3-service-label">选团展厅</text>
+              </view>
+
+              <view class="t3-service-tile" @click="goToSubpage('/pages/discover/discover')">
+                <view class="t3-service-icon-box">
+                  <text class="t3-service-ico">🤝</text>
+                </view>
+                <text class="t3-service-label">寻搭子</text>
+              </view>
+
+              <view
+                v-if="currentClub && !currentClub.is_virtual_unaffiliated"
+                class="t3-service-tile"
+                @click="goToSubpage(`/pages/showcase/showcase?club_id=${encodeURIComponent(currentClub.id)}`)"
+              >
+                <view class="t3-service-icon-box">
+                  <text class="t3-service-ico">🖼️</text>
+                </view>
+                <text class="t3-service-label">本团宣传页</text>
+              </view>
+
+              <view class="t3-service-tile" @click="showPersonalReportModal = true">
+                <view class="t3-service-icon-box">
+                  <text class="t3-service-ico">📊</text>
+                </view>
+                <text class="t3-service-label">个人战报</text>
+              </view>
+
+              <view v-if="currentClub && !currentClub.is_virtual_unaffiliated" class="t3-service-tile" @click="showMileageRuleModal = true">
+                <view class="t3-service-icon-box">
+                  <text class="t3-service-ico">🎯</text>
+                </view>
+                <text class="t3-service-label">跑量规则</text>
+              </view>
+
+              <view v-if="isClubManager" class="t3-service-tile" @click="openNewMembersScope('club')">
+                <view class="t3-service-icon-box">
+                  <text class="t3-service-ico">👋</text>
+                  <text v-if="clubNewMembersSummary.pending_setup_count > 0" class="t3-service-badge">{{ clubNewMembersSummary.pending_setup_count }}</text>
+                </view>
+                <text class="t3-service-label">新队员</text>
+              </view>
+
+              <view v-if="isSuperAdmin" class="t3-service-tile" @click="openNewMembersScope('unaffiliated')">
+                <view class="t3-service-icon-box">
+                  <text class="t3-service-ico">🧭</text>
+                </view>
+                <text class="t3-service-label">自由跑友</text>
+              </view>
+
+              <view class="t3-service-tile" @click="openSection('org')">
+                <view class="t3-service-icon-box">
+                  <text class="t3-service-ico">🛡️</text>
+                </view>
+                <text class="t3-service-label">{{ currentOrg ? '大群管理' : '大群认证' }}</text>
+              </view>
+
+              <view class="t3-service-tile" @click="openCreateClubModal">
+                <view class="t3-service-icon-box">
+                  <text class="t3-service-ico">➕</text>
+                </view>
+                <text class="t3-service-label">自建跑团</text>
+              </view>
+
+              <view
+                v-if="currentClub && !currentClub.is_virtual_unaffiliated"
+                class="t3-service-tile"
+                @click="openLeaveClubConfirmModal"
+              >
+                <view class="t3-service-icon-box is-danger">
+                  <text class="t3-service-ico">🚪</text>
+                </view>
+                <text class="t3-service-label is-danger">退出本团</text>
+              </view>
             </view>
           </view>
         </template>
@@ -423,6 +521,32 @@
             <view class="tool-title-row">
               <text class="tool-main-title">跑团周报与月报</text>
               <text class="mode-badge-pill mode-report">高频分享</text>
+            </view>
+          </view>
+          <text class="arrow-right">›</text>
+        </view>
+
+        <view v-if="currentClub && !currentClub.is_virtual_unaffiliated" class="owner-tool-item" @click="showArchiveDuesModal = true">
+          <view class="tool-icon-box bg-green">
+            <text class="tool-icon">📋</text>
+          </view>
+          <view class="tool-content">
+            <view class="tool-title-row">
+              <text class="tool-main-title">团员档案与会费</text>
+              <text class="mode-badge-pill" style="background: rgba(16,185,129,0.18); color: #34d399;">直收零抽成</text>
+            </view>
+          </view>
+          <text class="arrow-right">›</text>
+        </view>
+
+        <view v-if="currentRole === 'owner' && currentClub && !currentClub.is_virtual_unaffiliated" class="owner-tool-item" @click="showMileageRuleModal = true">
+          <view class="tool-icon-box bg-orange">
+            <text class="tool-icon">🎯</text>
+          </view>
+          <view class="tool-content">
+            <view class="tool-title-row">
+              <text class="tool-main-title">跑团跑量目标与奖惩规则</text>
+              <text class="mode-badge-pill mode-report">仅团长设定/执行</text>
             </view>
           </view>
           <text class="arrow-right">›</text>
@@ -548,6 +672,19 @@
           <text class="arrow-right">›</text>
         </view>
 
+        <view v-if="isOrgAdmin && currentOrg" class="owner-tool-item" @click="showOrgArchiveDuesModal = true">
+          <view class="tool-icon-box bg-orange">
+            <text class="tool-icon">💰</text>
+          </view>
+          <view class="tool-content">
+            <view class="tool-title-row">
+              <text class="tool-main-title">【{{ currentOrg.name }}】大群统一档案与会费管理</text>
+              <text class="mode-badge-pill mode-free">统一治理 / 分团另收</text>
+            </view>
+          </view>
+          <text class="arrow-right">›</text>
+        </view>
+
         <view v-if="isOrgAdmin && currentOrg" class="owner-tool-item" @click="openOrgMembersModal">
           <view class="tool-icon-box bg-orange">
             <text class="tool-icon">🏛️</text>
@@ -656,15 +793,19 @@
       <view v-if="events.length" class="events-list">
         <view v-for="evt in events" :key="evt.id" class="group-run-card">
           <!-- 题头图 Cover Banner -->
-          <view class="gr-cover-wrap">
+          <view
+            class="gr-cover-wrap"
+            :class="{ 'is-race-logo': currentClub?.club_type === 'race_squad' || Number(evt.is_race_primary) === 1 }"
+          >
             <image
               class="gr-cover-img"
-              :src="evt.cover_image || '/static/defaults/default-run.svg'"
-              mode="aspectFill"
+              :src="resolveAssetUrl(evt.cover_image || currentClub?.logo_url) || '/static/defaults/default-run.svg'"
+              :mode="(currentClub?.club_type === 'race_squad' || Number(evt.is_race_primary) === 1) ? 'aspectFit' : 'aspectFill'"
             />
             <view class="gr-cover-gradient" />
             <view class="gr-cover-top-badges">
               <text v-if="evt.is_org_event" class="gr-tag" style="background: rgba(245, 158, 11, 0.9); color: #000000; font-weight: 900;">🏛️ 大群联合</text>
+              <text v-if="evt.open_scope === 'open_public'" class="gr-tag" style="background: rgba(56, 189, 248, 0.92); color: #0f172a; font-weight: 800;">🌐 开放约跑</text>
               <text class="gr-tag">{{ evt.event_type === 'distance_challenge' ? '🏆 跑量挑战' : '🏃 线下约跑' }}</text>
               <text v-if="evt.is_joined" class="gr-joined-badge">✓ 我已报名</text>
               <text v-else-if="evt.lifecycle_status === 'ongoing'" class="gr-status-badge">🔥 进行中</text>
@@ -679,6 +820,12 @@
           <!-- 约跑详情主体 -->
           <view class="gr-content-box">
             <view class="gr-title-row">
+              <image
+                v-if="(currentClub?.club_type === 'race_squad' || Number(evt.is_race_primary) === 1) && (evt.club_logo || currentClub?.logo_url)"
+                class="gr-race-inline-logo"
+                :src="resolveAssetUrl(evt.club_logo || currentClub?.logo_url)"
+                mode="aspectFit"
+              />
               <text class="gr-title">{{ evt.title }}</text>
               <view v-if="canManageEvent(evt)" class="evt-manage-actions">
                 <text class="evt-btn edit" @click.stop="handleOpenEditEvent(evt)">编辑</text>
@@ -795,6 +942,7 @@
                   :data-event-title="evt.title"
                   :data-meet-time="evt.meet_time || evt.start_date || ''"
                   :data-cover-image="evt.cover_image || currentClub?.logo_url || ''"
+                  :data-open-scope="evt.open_scope || 'club_only'"
                   @click.stop
                 >
                   💬 转发
@@ -812,6 +960,7 @@
                   :data-event-title="evt.title"
                   :data-meet-time="evt.meet_time || evt.start_date || ''"
                   :data-cover-image="evt.cover_image || currentClub?.logo_url || ''"
+                  :data-open-scope="evt.open_scope || 'club_only'"
                   @click.stop
                 >
                   💬 转发
@@ -853,11 +1002,17 @@
           <view class="rgm-seg-item" :class="{ active: d1Mode === 'solo' }" @click="d1Mode = 'solo'">自由独跑</view>
         </view>
         <view class="t3-utility-row" style="margin-top: 14rpx;">
+          <view class="t3-util-chip" @click="goToRaceCalendar">
+            <text class="t3-util-txt">🏁 全球赛事日历 ›</text>
+          </view>
+          <view class="t3-util-chip" @click="openStandaloneOpenRunModal">
+            <text class="t3-util-txt">🌐 + 发起自由开放约跑</text>
+          </view>
           <view class="t3-util-chip" @click="goToSubpage('/pages/showcase/showcase')">
-            <text class="t3-util-txt">🏛️ 选团与名帅展厅 ›</text>
+            <text class="t3-util-txt">🏛️ 选团展厅 ›</text>
           </view>
           <view class="t3-util-chip" @click="goToSubpage('/pages/discover/discover')">
-            <text class="t3-util-txt">🤝 同城六维寻搭子 ›</text>
+            <text class="t3-util-txt">🤝 寻搭子 ›</text>
           </view>
         </view>
       </view>
@@ -866,7 +1021,7 @@
       <view v-if="d1Mode === 'discover'" class="rgm-card all-clubs-sec">
         <view class="t3-sec-head">
           <text class="t3-sec-title">平台跑团列表</text>
-          <text class="t3-count-chip">{{ filteredClubs.length }}/{{ allClubs.length }} 团</text>
+          <text class="t3-count-chip">{{ filteredRaceSquads.length + filteredClubs.length }} 团</text>
         </view>
 
         <view class="club-search-filter-box">
@@ -895,11 +1050,42 @@
           </scroll-view>
         </view>
 
-        <view v-if="filteredClubs.length === 0" class="empty-clubs-text">
+        <view v-if="filteredRaceSquads.length === 0 && filteredClubs.length === 0" class="empty-clubs-text">
           {{ clubSearchText || selectedCityFilter !== '全部' ? `未找到【${selectedCityFilter !== '全部' ? selectedCityFilter + ' ' : ''}${clubSearchText}】的相关跑团` : '暂无跑团' }}
         </view>
 
         <view v-else class="clubs-list-wrap">
+          <!-- 置顶分组：🏁 热门赛事参加者团（不限所在地 · 无大群 · 赛后1周关闭） -->
+          <view v-if="filteredRaceSquads.length > 0" class="club-group-block race-squad-group-block">
+            <view class="cgb-header race-squad-header" style="display:flex; justify-content:space-between; align-items:center;">
+              <text class="cgb-title">🏁 热门赛事参加者团 ({{ filteredRaceSquads.length }})</text>
+              <text class="squad-more-link" @click="goToRaceCalendar">全球赛事日历 ›</text>
+            </view>
+            <view v-for="sq in filteredRaceSquads" :key="sq.id" class="club-select-card is-race-squad-card">
+              <image class="csc-logo" :src="resolveAssetUrl(sq.logo_url) || '/static/logo-square.png'" mode="aspectFit" />
+              <view class="csc-body">
+                <view class="csc-title-row">
+                  <text class="csc-name">{{ sq.race_name || sq.name }}</text>
+                </view>
+                <view class="csc-badges-row">
+                  <text class="org-tag-pill race-squad-tag">不限所在地 · 无大群</text>
+                  <text class="mode-badge-pill mode-free">赛后1周关闭</text>
+                  <text class="csc-city">{{ sq.city || '全国/海外' }}</text>
+                </view>
+                <view class="csc-meta-row">
+                  <text class="csc-meta">{{ sq.race_date || '即将开赛' }}</text>
+                  <text class="csc-dot">·</text>
+                  <text class="csc-meta highlight">{{ sq.participant_count || sq.member_count || 0 }} 人参团</text>
+                </view>
+              </view>
+              <button
+                class="csc-join-btn"
+                @click="sq.is_member ? handleSwitchClub(sq) : openJoinSquadDrawer(sq)"
+              >
+                {{ sq.is_member ? '进入' : '一键加入' }}
+              </button>
+            </view>
+          </view>
           <view v-if="filteredOrgClubs.length > 0" class="club-group-block org-group-block">
             <view class="cgb-header org-header">
               <text class="cgb-title">{{ currentOrg?.name || filteredOrgClubs[0]?.org_name || '大群' }} · 下属分队 ({{ filteredOrgClubs.length }})</text>
@@ -1042,14 +1228,14 @@
                 <text class="nm-status-tag" :class="m.watch_bound ? 'ok' : 'warn'">{{ m.watch_bound ? (m.watch_status_label || '已绑表') : '未绑表' }}</text>
                 <text class="nm-status-tag" :class="m.goal_set ? 'ok' : 'warn'">{{ m.goal_set ? '已设目标' : '未设目标' }}</text>
               </view>
-              <text class="d1-peer-sub">本月 {{ m.month_km || 0 }}/{{ m.monthly_target_km || 200 }} km · 周目标 {{ m.weekly_target_km || 50 }} km</text>
+              <text class="d1-peer-sub">本月 {{ m.month_km || 0 }}/{{ m.monthly_target_km ?? 0 }} km · 周目标 {{ m.weekly_target_km ?? 0 }} km</text>
             </view>
             <text class="t3-link">档案 ›</text>
           </view>
         </view>
         <view class="d1-solo-actions">
           <button class="src-btn outline" @click="goToIndexPage">首页打卡同步</button>
-          <button class="src-btn primary" @click="goToCoachPage">AI 教练排课</button>
+          <button class="src-btn primary" @click="goToCoachPage">Canova 训练排课</button>
         </view>
       </view>
     </view>
@@ -1238,7 +1424,7 @@
                   </text>
                 </view>
                 <text class="nm-status-desc">
-                  周 {{ m.weekly_target_km || 50 }}km · 月 {{ m.monthly_target_km || m.target_km || 200 }}km{{ m.has_training_plan ? ' · 📋已排课' : '' }}
+                  周 {{ m.weekly_target_km ?? 0 }}km · 月 {{ m.monthly_target_km ?? m.target_km ?? 0 }}km{{ m.has_training_plan ? ' · 📋已排课' : '' }}
                 </text>
               </view>
             </view>
@@ -1323,20 +1509,29 @@
           <text class="oap-label">🛡️ 准入字段(必/选/隐)</text>
           <text class="oap-arrow">›</text>
         </view>
+        <view class="org-admin-pill-item" @click="showOrgArchiveDuesModal = true">
+          <text class="oap-label">💰 统一档案与会费</text>
+          <text class="oap-arrow">›</text>
+        </view>
         <view class="org-admin-pill-item span-2" @click="openOrgMembersModal">
           <text class="oap-label">👥 戈友花名册与审核管理 ({{ orgMembers.length }}人)</text>
           <text class="oap-arrow">查看 ›</text>
         </view>
       </view>
 
-      <view class="org-meta-pill-row">
-        <text class="org-meta-pill">👤 {{ currentOrg.real_name || '未填实名' }}</text>
-        <text class="org-meta-pill highlight">🎓 {{ currentOrg.class_name || '商学院班级' }}</text>
-        <text v-if="currentOrg.gobi_experience" class="org-meta-pill gobi-pill" :class="{ veteran: currentOrg.gobi_experience !== '新戈' }">
-          {{ currentOrg.gobi_experience === '新戈' ? '🌱 新戈' : '🏅 ' + currentOrg.gobi_experience }}
-        </text>
-        <text class="org-meta-pill">🏅 {{ currentOrg.age_group || getAgeGroup(currentOrg.date_of_birth) }}</text>
-        <text class="org-meta-pill">🚻 {{ currentOrg.gender === 'female' ? '女' : '男' }}</text>
+      <view class="org-meta-pill-row" style="align-items: center; justify-content: space-between;">
+        <view style="display: flex; flex-wrap: wrap; gap: 10rpx;">
+          <text class="org-meta-pill">👤 {{ currentOrg.real_name || '未填实名' }}</text>
+          <text class="org-meta-pill highlight">🎓 {{ currentOrg.class_name || '商学院班级' }}</text>
+          <text v-if="currentOrg.gobi_experience" class="org-meta-pill gobi-pill" :class="{ veteran: currentOrg.gobi_experience !== '新戈' }">
+            {{ currentOrg.gobi_experience === '新戈' ? '🌱 新戈' : '🏅 ' + currentOrg.gobi_experience }}
+          </text>
+          <text class="org-meta-pill">🏅 {{ currentOrg.age_group || getAgeGroup(currentOrg.date_of_birth) }}</text>
+          <text class="org-meta-pill">🚻 {{ currentOrg.gender === 'female' ? '女' : '男' }}</text>
+        </view>
+        <view v-if="!isOrgAdmin" class="subclubs-tag-btn" @click="showOrgArchiveDuesModal = true">
+          <text class="subclubs-tag-text">💰 我的大群档案/会费 ›</text>
+        </view>
       </view>
 
       <!-- 临时人员 / 待审核 / 过期 醒目标识栏 -->
@@ -1437,6 +1632,13 @@
                   <text class="m-name">{{ m.display_name || '跑友' }}</text>
                   <text class="m-role-tag" :class="'tag-' + m.role">
                     {{ m.role === 'owner' ? '👑 团长' : m.role === 'coach' ? '🧢 教练' : '🏃 团员' }}
+                  </text>
+                  <text
+                    v-if="currentClub?.club_type !== 'race_squad'"
+                    class="m-role-tag"
+                    :style="m.is_primary_member ? 'background: rgba(251,191,36,0.18); color: #fbbf24;' : 'background: rgba(255,255,255,0.06); color: #a1a1aa;'"
+                  >
+                    {{ m.is_primary_member ? '⭐ 主团' : '副团' }}
                   </text>
                 </view>
                 <text class="m-sub-text">当月跑量: {{ m.month_km || 0 }} km · 加入时间: {{ (m.joined_at || '').substring(0, 10) }}</text>
@@ -1552,8 +1754,8 @@
         <view class="danger-modal-body">
           <view class="danger-target-card">
             <image
-              :src="currentClub.logo_url || '/static/logo-square.png'"
-              mode="aspectFill"
+              :src="resolveAssetUrl(currentClub.logo_url) || '/static/logo-square.png'"
+              :mode="currentClub.club_type === 'race_squad' ? 'aspectFit' : 'aspectFill'"
               class="danger-target-avatar is-square"
             />
             <view class="danger-target-info">
@@ -1602,15 +1804,17 @@
 
     <!-- ── 🏃 Create / Edit Group Run & Event Modal (发起/编辑约跑活动弹窗) ── -->
     <!-- 长表单：点遮罩不关闭，防止误触丢失已填内容 -->
-    <view v-if="showGroupRunModal || showEventModal" class="modal-mask" @touchmove.stop.prevent>
+        <view v-if="showGroupRunModal || showEventModal" class="modal-mask" @touchmove.stop.prevent>
       <view class="modal-content group-run-modal-content" @click.stop>
         <view class="modal-header">
-          <text class="modal-title">{{ editingEventId ? '编辑跑团活动' : '发起跑团约跑' }}</text>
-          <text class="close-btn" @click="showGroupRunModal = false; showEventModal = false;">✕</text>
+          <text class="modal-title">
+            {{ isStandaloneOpenRunMode ? '🌐 发起自由开放约跑' : (editingEventId ? '编辑跑团活动' : '发起跑团约跑') }}
+          </text>
+          <text class="close-btn" @click="showGroupRunModal = false; showEventModal = false; isStandaloneOpenRunMode = false;">✕</text>
         </view>
 
-        <!-- 活动类型选择 -->
-        <view class="evt-type-tabs">
+        <!-- 活动类型选择（独立开放约跑仅线下约跑） -->
+        <view v-if="!isStandaloneOpenRunMode" class="evt-type-tabs">
           <view
             class="evt-type-tab"
             :class="{ active: eventType === 'group_run' }"
@@ -1729,13 +1933,16 @@
                       <text class="sts-arrow">▼</text>
                     </view>
                   </picker>
-                  <picker mode="date" :value="eventMeetDate" @change="onDateChange" class="sts-more-picker">
+                  <picker mode="date" :value="eventMeetDate" :end="maxSquadEventDate || undefined" @change="onDateChange" class="sts-more-picker">
                     <view class="sts-more-btn">
                       <text>更多日期</text>
                     </view>
                   </picker>
                 </view>
               </view>
+              <text v-if="maxSquadEventDate" style="display:block; font-size:21rpx; color: var(--rgm-amber); margin: -8rpx 0 14rpx;">
+                ⏳ 赛事团子约跑日期不可晚于关闭日 ({{ maxSquadEventDate }})
+              </text>
 
               <!-- 🔄 重复约跑设置 -->
               <view class="repeat-group-section">
@@ -1937,8 +2144,49 @@
               @blur="onRulesBlur"
             />
 
+            <!-- 约跑开放范围：仅限本团 vs 不限跑团（开放约跑） -->
+            <view v-if="eventType === 'group_run'" style="margin-top: 20rpx; margin-bottom: 12rpx;">
+              <text class="input-label">🌐 约跑开放范围</text>
+              <view v-if="!isStandaloneOpenRunMode" style="display: flex; flex-direction: column; gap: 10rpx; margin-top: 10rpx;">
+                <view
+                  class="open-scope-opt"
+                  :class="{ active: eventOpenScope === 'club_only' }"
+                  @click="eventOpenScope = 'club_only'; eventPublishToPlaza = false;"
+                >
+                  <text class="oso-title">🔒 仅限本团成员</text>
+                  <text class="oso-desc">仅面向本跑团内部集结；外部跑友扫码将引导先加入本团</text>
+                </view>
+                <view
+                  class="open-scope-opt"
+                  :class="{ active: eventOpenScope === 'open_public' }"
+                  @click="eventOpenScope = 'open_public'"
+                >
+                  <text class="oso-title">🌐 不限跑团（开放约跑）</text>
+                  <text class="oso-desc">非团员扫码直接报名不入团，活动结束1周后自动解散</text>
+                </view>
+              </view>
+              <view v-else class="open-scope-opt active" style="margin-top: 10rpx;">
+                <text class="oso-title">🌐 自由开放约跑（无需所属跑团）</text>
+                <text class="oso-desc">不限跑团 · 任何人可直接报名参与，跑后1周自动解散</text>
+              </view>
+
+              <view
+                v-if="eventOpenScope === 'open_public' || isStandaloneOpenRunMode"
+                class="plaza-toggle-row"
+                @click="eventPublishToPlaza = !eventPublishToPlaza"
+              >
+                <view class="plaza-checkbox" :class="{ checked: eventPublishToPlaza }">
+                  <text v-if="eventPublishToPlaza">✓</text>
+                </view>
+                <view class="plaza-text-col">
+                  <text class="plaza-title">同时公开到同城约跑广场</text>
+                  <text class="plaza-sub">开启后其他跑友可在「开放约跑广场」直接发现并报名</text>
+                </view>
+              </view>
+            </view>
+
             <!-- 约跑最终参与名单与完赛数据页开放权限设定 -->
-            <view style="margin-top: 24rpx; margin-bottom: 16rpx;">
+            <view v-if="!isStandaloneOpenRunMode" style="margin-top: 24rpx; margin-bottom: 16rpx;">
               <text class="input-label">🛡️ 名单与数据可见范围</text>
               <view style="display: flex; gap: 12rpx; margin-top: 10rpx;">
                 <view
@@ -2271,6 +2519,18 @@
           </view>
         </view>
 
+        <!-- 主跑团状态横幅 -->
+        <view v-if="clubModalTab === 'joined' && userClubs.length > 0" class="modal-primary-banner">
+          <view class="mpb-top">
+            <text class="mpb-title">⭐ 当前唯一主跑团：{{ primaryClubName }}</text>
+          </view>
+          <text class="mpb-sub">
+            {{ primaryClubStatus && !primaryClubStatus.can_switch
+              ? `切换冷却中，还需等待 ${primaryClubStatus.cooldown_days_remaining} 天 · 大群PK与默认战报仅计入主跑团`
+              : '大群PK与默认战报仅计入主跑团 · 可在下方一键改设主团（首次后冷却7天/之后30天）' }}
+          </text>
+        </view>
+
         <!-- Search & City Filter (when viewing All clubs in modal) -->
         <view v-if="clubModalTab === 'all'" class="modal-search-filter-box">
           <view class="club-search-bar modal-search-bar">
@@ -2298,11 +2558,78 @@
           </scroll-view>
         </view>
 
+        <!-- 赛事日历与自由开放约跑快捷入口 -->
+        <view style="display: flex; gap: 12rpx; padding: 0 28rpx 14rpx;">
+          <view
+            style="flex: 1; text-align: center; padding: 12rpx 14rpx; border-radius: 14rpx; background: var(--rgm-tint); color: var(--rgm-brand); font-size: 22rpx; font-weight: 700;"
+            @click="showAllClubsModal = false; goToRaceCalendar();"
+          >
+            🏁 全球赛事日历 ›
+          </view>
+          <view
+            style="flex: 1; text-align: center; padding: 12rpx 14rpx; border-radius: 14rpx; background: var(--rgm-card-2); color: var(--rgm-text); border: 1rpx solid var(--rgm-line); font-size: 22rpx; font-weight: 700;"
+            @click="showAllClubsModal = false; openStandaloneOpenRunModal();"
+          >
+            🌐 + 发起自由开放约跑
+          </view>
+        </view>
+
         <scroll-view scroll-y class="modal-body modal-scroll">
-          <view v-if="displayedClubs.length === 0" class="empty-clubs-text">
+          <view v-if="displayedRaceSquads.length === 0 && displayedClubs.length === 0" class="empty-clubs-text">
             {{ clubModalTab === 'joined' ? '尚未加入跑团' : (clubSearchText || selectedCityFilter !== '全部' ? `未找到【${selectedCityFilter !== '全部' ? selectedCityFilter + ' ' : ''}${clubSearchText}】的相关跑团` : '暂无其他跑团') }}
           </view>
           <view v-else class="modal-clubs-list">
+            <!-- 置顶分组 0：🏁 热门赛事参加者团 -->
+            <view v-if="displayedRaceSquads.length > 0" class="modal-club-group-sec race-squad-group-sec">
+              <view class="mcgs-header is-race-squad" style="display:flex; justify-content:space-between; align-items:center;">
+                <view class="mcgs-title-line">
+                  <text class="mcgs-title">🏁 热门赛事参加者团 ({{ displayedRaceSquads.length }})</text>
+                </view>
+                <text class="squad-more-link" @click="showAllClubsModal = false; goToRaceCalendar();">日历 ›</text>
+              </view>
+              <view
+                v-for="sq in displayedRaceSquads"
+                :key="sq.id"
+                class="modal-club-card is-race-squad-card"
+                :class="{ 'is-current': currentClub?.id === sq.id }"
+                @click="sq.is_member ? handleSwitchClub(sq) : null"
+              >
+                <image class="mcc-logo" :src="resolveAssetUrl(sq.logo_url) || '/static/logo-square.png'" mode="aspectFit" />
+                <view class="mcc-info">
+                  <view class="mcc-name-row">
+                    <text class="mcc-name">{{ sq.race_name || sq.name }}</text>
+                  </view>
+                  <view class="mcc-badges-row">
+                    <text class="mcc-aff-badge race-squad-aff">🏁 赛事团</text>
+                    <text class="mode-badge-pill mode-free">不限所在地 · 无大群</text>
+                    <text class="mcc-city">⏳ 赛后1周关闭</text>
+                  </view>
+                  <view class="mcc-meta">
+                    <text>{{ sq.race_date || '待定' }}</text>
+                    <text class="mcc-dot">·</text>
+                    <text class="highlight">{{ sq.participant_count || sq.member_count || 0 }} 人参团</text>
+                  </view>
+                </view>
+                <view class="mcc-action" @click.stop>
+                  <text v-if="currentClub?.id === sq.id" class="mcc-current-tag">当前使用中 ✓</text>
+                  <button
+                    v-else-if="sq.is_member"
+                    class="mcc-switch-btn"
+                    @click="handleSwitchClub(sq)"
+                  >
+                    ⇄ 切换
+                  </button>
+                  <button
+                    v-else
+                    class="mcc-join-btn"
+                    @click="openJoinSquadDrawer(sq)"
+                  >
+                    ⚡ 一键加入
+                  </button>
+                </view>
+              </view>
+            </view>
+
             <!-- 分组 1：大群下属分队（仅已加入大群的用户可见） -->
             <view v-if="displayedOrgClubs.length > 0" class="modal-club-group-sec org-group-sec">
               <view class="mcgs-header is-org">
@@ -2321,6 +2648,9 @@
                 <view class="mcc-info">
                   <view class="mcc-name-row">
                     <text class="mcc-name">{{ c.name }}</text>
+                    <text v-if="c.is_org_official" class="mcc-primary-badge">🏅 官方</text>
+                    <text v-if="c.is_member && primaryClubStatus?.primary_club_id === c.id" class="mcc-primary-badge">⭐ 主跑团</text>
+                    <text v-else-if="c.is_member" class="mcc-secondary-badge">副跑团</text>
                   </view>
                   <view class="mcc-badges-row">
                     <text class="mcc-aff-badge org-aff">🏛️ {{ c.org_name || currentOrg?.name || '大群' }}分队</text>
@@ -2357,6 +2687,19 @@
                   >
                     {{ c.join_mode === 'invite' ? '🔑 凭码加入' : '+ 自由加入' }}
                   </button>
+                  <button
+                    v-if="c.is_member && c.club_type !== 'race_squad' && primaryClubStatus?.primary_club_id !== c.id && !(primaryClubStatus?.must_use_org_official_club && !c.is_org_official)"
+                    class="mcc-set-primary-btn"
+                    @click="handleSetPrimaryClub(c.id)"
+                  >
+                    ☆ 设为主团
+                  </button>
+                  <text
+                    v-else-if="c.is_member && c.club_type !== 'race_squad' && primaryClubStatus?.must_use_org_official_club && !c.is_org_official && primaryClubStatus?.primary_club_id !== c.id"
+                    style="font-size: 20rpx; color: var(--rgm-text-3, #71717a); margin-top: 6rpx; display: block;"
+                  >
+                    非官方不可设主
+                  </text>
                 </view>
               </view>
             </view>
@@ -2379,6 +2722,9 @@
                 <view class="mcc-info">
                   <view class="mcc-name-row">
                     <text class="mcc-name">{{ c.name }}</text>
+                    <text v-if="c.is_org_official" class="mcc-primary-badge">🏅 官方</text>
+                    <text v-if="c.is_member && primaryClubStatus?.primary_club_id === c.id" class="mcc-primary-badge">⭐ 主跑团</text>
+                    <text v-else-if="c.is_member" class="mcc-secondary-badge">副跑团</text>
                   </view>
                   <view class="mcc-badges-row">
                     <text class="mcc-aff-badge indep-aff">🌐 独立跑团</text>
@@ -2415,6 +2761,19 @@
                   >
                     {{ c.join_mode === 'invite' ? '🔑 凭码加入' : '+ 自由加入' }}
                   </button>
+                  <button
+                    v-if="c.is_member && c.club_type !== 'race_squad' && primaryClubStatus?.primary_club_id !== c.id && !primaryClubStatus?.must_use_org_official_club"
+                    class="mcc-set-primary-btn"
+                    @click="handleSetPrimaryClub(c.id)"
+                  >
+                    ☆ 设为主团
+                  </button>
+                  <text
+                    v-else-if="c.is_member && c.club_type !== 'race_squad' && primaryClubStatus?.must_use_org_official_club && primaryClubStatus?.primary_club_id !== c.id"
+                    style="font-size: 20rpx; color: var(--rgm-text-3, #71717a); margin-top: 6rpx; display: block;"
+                  >
+                    大群内须设官方主团
+                  </text>
                 </view>
               </view>
             </view>
@@ -2441,6 +2800,67 @@
             @click="showAllClubsModal = false; openLeaveClubConfirmModal();"
           >
             退团
+          </button>
+        </view>
+      </view>
+    </view>
+
+    <!-- ── 🏁 Join Race Squad Bottom Drawer (一键加入赛事团 + 目标配速组 + 同步参赛日历) ── -->
+    <view v-if="showJoinSquadDrawer" class="modal-mask" style="align-items: flex-end;" @click="showJoinSquadDrawer = false" @touchmove.stop.prevent>
+      <view class="squad-join-drawer" @click.stop>
+        <view class="sjd-handle"></view>
+        <view class="modal-header" style="margin-bottom: 12rpx;">
+          <view>
+            <text class="modal-title">🏁 加入赛事参加者团</text>
+            <text style="display:block; font-size:23rpx; color: var(--rgm-text-3); margin-top:4rpx;">
+              {{ joiningSquadTarget?.race_name || joiningSquadTarget?.name }}
+            </text>
+          </view>
+          <text class="close-btn" @click="showJoinSquadDrawer = false">✕</text>
+        </view>
+        <view class="sjd-rule-bar">
+          <text>不限所在地 · 无大群 · 赛后1周关闭（个人运动记录永久保留）</text>
+        </view>
+        <view class="trm-warn-box" style="margin-top: 12rpx; margin-bottom: 4rpx;">
+          <text class="trm-warn-title">⚠️ 重要报名提醒：加入约跑团 ≠ 官方报名</text>
+          <text class="trm-warn-desc">
+            加入本赛事参加者团仅用于跑友集结与配速交流，并不等同于正式完成官方报名！请务必前往官方报名链接/小程序完成正式报名。
+          </text>
+          <text
+            v-if="joiningSquadTarget?.official_url || joiningSquadTarget?.registration_guide || joiningSquadTarget?.registration_qr_url"
+            style="font-size: 23rpx; font-weight: 700; color: #fc4c02; margin-top: 4rpx;"
+            @click="openTeamRegModal(joiningSquadTarget)"
+          >
+            📋 先查看官方报名入口 / 链接 ›
+          </text>
+        </view>
+        <text class="input-label" style="margin-top: 14rpx;">选择目标配速组别</text>
+        <view class="sjd-pace-chips">
+          <view
+            v-for="pg in ['破3 (3:00内)', '3:00-3:30', '3:30-4:00', '4:00-4:30', '4:30-5:30', '安全完赛']"
+            :key="pg"
+            class="sjd-pace-chip"
+            :class="{ active: squadPaceGroup === pg }"
+            @click="squadPaceGroup = pg"
+          >
+            <text>{{ pg }}</text>
+          </view>
+        </view>
+        <text class="input-label">目标完赛成绩（可选）</text>
+        <input class="text-input" type="text" placeholder="如 3:29:00 或 安全完赛" v-model="squadTargetTime" />
+        <view class="plaza-toggle-row" @click="squadSyncRacePlan = !squadSyncRacePlan">
+          <view class="plaza-checkbox" :class="{ checked: squadSyncRacePlan }">
+            <text v-if="squadSyncRacePlan">✓</text>
+          </view>
+          <view class="plaza-text-col">
+            <text class="plaza-title">☑️ 同步到「我的参赛日历」</text>
+            <text class="plaza-sub">自动关联赛前倒计时与周期训练计划安排</text>
+          </view>
+        </view>
+        <view style="display:flex; gap:14rpx; margin-top: 20rpx;">
+          <button class="danger-cancel-btn" @click="showJoinSquadDrawer = false">取消</button>
+          <button class="submit-btn" style="flex:1.4; margin:0;" :loading="submittingJoinSquad" @click="confirmJoinSquad">
+            确认加入赛事团
           </button>
         </view>
       </view>
@@ -2620,10 +3040,18 @@
 
               <view v-if="isOrgFieldVisible('id_card')" class="form-group">
                 <view class="label-with-icon-row">
-                  <text class="input-label">身份证号码 / 证件号 <text v-if="isOrgFieldRequired('id_card')" class="req-star">*</text><text v-else style="font-size:22rpx;color:#71717a;">(选填)</text></text>
+                  <text class="input-label">身份证号码 <text v-if="isOrgFieldRequired('id_card')" class="req-star">*</text><text v-else style="font-size:22rpx;color:#71717a;">(选填)</text></text>
                   <text class="field-security-pill">🔒 密文存储</text>
                 </view>
                 <input class="text-input" type="text" maxlength="18" :adjust-position="true" :cursor-spacing="50" placeholder="用于赛事保险投保与参赛资格核验" v-model="orgJoinForm.id_card" />
+              </view>
+
+              <view v-if="isOrgFieldVisible('passport_number')" class="form-group">
+                <view class="label-with-icon-row">
+                  <text class="input-label">护照号码 <text v-if="isOrgFieldRequired('passport_number')" class="req-star">*</text><text v-else style="font-size:22rpx;color:#71717a;">(选填)</text></text>
+                  <text class="field-security-pill">🔒 密文存储</text>
+                </view>
+                <input class="text-input" type="text" maxlength="20" :adjust-position="true" :cursor-spacing="50" placeholder="海外赛事或外籍跑友填报（如 E12345678）" v-model="orgJoinForm.passport_number" />
               </view>
 
               <view v-if="isOrgFieldVisible('emergency_contact')" class="form-group">
@@ -2759,6 +3187,7 @@
               <view class="mcc-info">
                 <view class="mcc-name-row">
                   <text class="mcc-name">{{ c.name }}</text>
+                  <text v-if="c.is_org_official" class="mcc-primary-badge">🏅 官方跑团</text>
                 </view>
                 <view class="mcc-badges-row">
                   <text class="mcc-aff-badge org-aff">🏛️ {{ currentOrg?.name || '大群' }}分队</text>
@@ -2787,6 +3216,15 @@
                   @click="handleJoinClubWithCheck(c)"
                 >
                   {{ c.join_mode === 'invite' ? '🔑 凭码加入' : '+ 加入' }}
+                </button>
+                <button
+                  v-if="isOrgAdmin"
+                  style="margin: 8rpx 0 0; padding: 0 16rpx; height: 54rpx; line-height: 54rpx; font-size: 21rpx; font-weight: 700; border-radius: 12rpx;"
+                  :style="c.is_org_official ? 'background: var(--rgm-brand-tint, rgba(252,76,2,0.18)); color: var(--rgm-brand-text, #fc4c02); border: 1rpx solid var(--rgm-brand-line, rgba(252,76,2,0.4));' : 'background: var(--rgm-card-2, #18181f); color: var(--rgm-ink-2, #a1a1aa); border: 1rpx solid var(--rgm-line, rgba(255,255,255,0.12));'"
+                  :disabled="togglingOfficialClubId === c.id"
+                  @click="handleToggleOrgOfficialClub(c)"
+                >
+                  {{ togglingOfficialClubId === c.id ? '保存中...' : (c.is_org_official ? '取消官方' : '🏅 设为官方') }}
                 </button>
               </view>
             </view>
@@ -3242,6 +3680,35 @@
           <!-- Tab 1: 分跑团横向 PK 榜 -->
           <template v-else-if="orgReportTab === 'clubs_pk'">
             <view
+              v-if="isOrgAdmin && orgReportData?.all_sub_clubs?.length"
+              style="padding: 16rpx 18rpx; margin-bottom: 14rpx; border-radius: 16rpx; background: var(--rgm-card-2, #18181f); border: 1rpx solid var(--rgm-line-solid, rgba(255,255,255,0.08));"
+            >
+              <text style="display: block; font-size: 22rpx; font-weight: 800; color: var(--rgm-brand-text, #fc4c02); margin-bottom: 10rpx;">
+                🏅 设定大群官方跑团（点击切换，仅官方跑团参与 PK）
+              </text>
+              <view style="display: flex; flex-wrap: wrap; gap: 10rpx;">
+                <view
+                  v-for="sc in orgReportData.all_sub_clubs"
+                  :key="sc.club_id"
+                  style="padding: 10rpx 18rpx; border-radius: 999rpx; font-size: 22rpx; font-weight: 700;"
+                  :style="sc.is_org_official ? 'background: var(--rgm-brand-tint, rgba(252,76,2,0.18)); color: var(--rgm-brand-text, #fc4c02); border: 1rpx solid var(--rgm-brand-line, rgba(252,76,2,0.45));' : 'background: var(--rgm-card, #141418); color: var(--rgm-text-2, #a1a1aa); border: 1rpx solid var(--rgm-line, rgba(255,255,255,0.1));'"
+                  @click="handleToggleOrgOfficialClub(sc)"
+                >
+                  {{ sc.is_org_official ? `🏅 ${sc.club_name}` : `+ ${sc.club_name}` }}
+                </view>
+              </view>
+            </view>
+
+            <text style="display: block; font-size: 20rpx; color: #fbbf24; margin-bottom: 12rpx;">
+              💡 仅大群设定的「官方跑团」参与 PK，且仅统计主跑团成员；大群内跑友须设官方跑团为主跑团
+            </text>
+            <view
+              v-if="!orgReportData?.sub_club_rankings || orgReportData.sub_club_rankings.length === 0"
+              style="padding: 36rpx 20rpx; text-align: center; font-size: 24rpx; color: var(--rgm-text-2, #a1a1aa);"
+            >
+              暂未设定大群官方跑团参与 PK，请在上方点选需要参赛的分跑团设为官方跑团。
+            </view>
+            <view
               v-for="(sc, idx) in (orgReportData?.sub_club_rankings || [])"
               :key="sc.club_id"
               style="padding: 20rpx; margin-bottom: 12rpx; border-radius: 18rpx; background: var(--rgm-card-2, #18181f); border: 1rpx solid var(--rgm-line-solid, rgba(255,255,255,0.08));"
@@ -3253,7 +3720,7 @@
                     :style="idx < 3 ? 'background: var(--rgm-brand, #fc4c02); color: #ffffff;' : 'background: var(--rgm-card-3, rgba(255,255,255,0.1)); color: var(--rgm-text-2, #a1a1aa);'"
                   >#{{ idx + 1 }}</text>
                   <text style="font-size: 26rpx; font-weight: 800; color: var(--rgm-text, #ffffff); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">{{ sc.club_name }}</text>
-                  <text style="font-size: 20rpx; color: var(--rgm-text-2, #a1a1aa); flex-shrink: 0;">({{ sc.active_count }}/{{ sc.member_count }}人出勤)</text>
+                  <text style="font-size: 20rpx; color: var(--rgm-text-2, #a1a1aa); flex-shrink: 0;">(主团 {{ sc.primary_member_count ?? sc.member_count }}/{{ sc.total_club_member_count ?? sc.member_count }} · {{ sc.active_count }}人出勤)</text>
                 </view>
                 <text style="font-size: 26rpx; font-weight: 900; color: var(--rgm-brand-text, #fc4c02); flex-shrink: 0; white-space: nowrap;">人均 {{ sc.avg_distance_km }} km</text>
               </view>
@@ -3520,6 +3987,33 @@
           </view>
         </view>
 
+        <view v-if="showSlowPaceNoticeBanner" style="margin: 0 32rpx 12rpx; padding: 14rpx 18rpx; border-radius: 16rpx; background: rgba(245,158,11,0.16); border: 1rpx solid rgba(245,158,11,0.4); display: flex; align-items: center; justify-content: space-between; gap: 12rpx;">
+          <text style="font-size: 20rpx; color: #fde68a; line-height: 1.45; flex: 1;">
+            📢 统计升级：去除越野配速/跑量模式现已同步剔除慢于 9'00"/km 记录，确保团内配速榜公平（个人战报不受影响）。
+          </text>
+          <text style="font-size: 20rpx; font-weight: 800; color: #000; background: #fbbf24; padding: 6rpx 14rpx; border-radius: 10rpx; flex-shrink: 0;" @click="dismissSlowPaceNoticeBanner">
+            知道了
+          </text>
+        </view>
+
+        <!-- Member Scope Selector: 仅主跑团成员 (默认) vs 全员 -->
+        <view class="report-sub-tabs" style="margin-bottom: 10rpx;">
+          <view
+            class="report-sub-tab"
+            :class="{ active: reportMemberScope === 'primary_only' }"
+            @click="handleSwitchReportMemberScope('primary_only')"
+          >
+            ⭐ 仅主跑团成员(默认)
+          </view>
+          <view
+            class="report-sub-tab"
+            :class="{ active: reportMemberScope === 'all' }"
+            @click="handleSwitchReportMemberScope('all')"
+          >
+            👥 全员(含副团)
+          </view>
+        </view>
+
         <!-- Trail running filter selector: 包含越野(默认) / 仅去除越野配速 / 去除越野跑量与配速 -->
         <view v-if="Number(reportData?.trail_activities_count || 0) > 0" style="display: flex; align-items: center; justify-content: space-between; padding: 0 32rpx; margin-bottom: 6rpx;">
           <text style="font-size: 20rpx; color: var(--rgm-text-2, #a1a1aa); font-weight: 700;">🏔️ 越野跑统计口径</text>
@@ -3550,6 +4044,9 @@
             🛣️ 去越野跑量/配速
           </view>
         </view>
+        <text style="display: block; padding: 0 32rpx 8rpx; font-size: 19rpx; color: #fbbf24; opacity: 0.9;">
+          💡 后两项同步剔除配速慢于 9'00"/km 的打卡记录（个人战报不受影响）
+        </text>
 
         <!-- View mode tabs: 🎨 战报海报图片 vs 📋 全员目标列表 vs 💬 微信群文本 -->
         <view class="report-view-mode-tabs">
@@ -3744,17 +4241,17 @@
               <view class="poster-canova-quote">
                 <view class="pcq-header">
                   <text class="pcq-icon">💡</text>
-                  <text class="pcq-title">Renato Canova 科学耐力团队复盘 · AI生成</text>
+                  <text class="pcq-title">Renato Canova 科学耐力团队复盘</text>
                 </view>
                 <text class="pcq-text">“{{ reportData.canova_critique }}”</text>
-                <text style="display:block;margin-top:8rpx;font-size:19rpx;color:var(--rgm-text-3);">本复盘内容由人工智能（AI）生成，仅供参考</text>
+                <text style="display:block;margin-top:8rpx;font-size:19rpx;color:var(--rgm-text-3);">基于全团实跑数据汇总复盘，仅供参考</text>
               </view>
 
               <!-- Bottom Watermark & Stamp -->
               <view class="poster-footer-stamp">
                 <view class="pfs-left">
-                  <text class="pfs-brand">万跑跑团助手</text>
-                  <text class="pfs-slogan">微信扫码进入万跑跑团助手小程序 · 科学耐力训练与跑团系统</text>
+                  <text class="pfs-brand">万跑团</text>
+                  <text class="pfs-slogan">微信扫码进入万跑团小程序 · 科学耐力训练与跑团系统</text>
                 </view>
                 <view style="display: flex; align-items: center; gap: 16rpx;">
                   <view
@@ -3766,7 +4263,7 @@
                       style="width: 92rpx; height: 92rpx; border-radius: 8rpx;"
                       mode="aspectFit"
                     />
-                    <text style="font-size: 15rpx; font-weight: 700; color: #3f3f46; margin-top: 2rpx;">万跑小程序</text>
+                    <text style="font-size: 15rpx; font-weight: 700; color: #3f3f46; margin-top: 2rpx;">万跑团小程序</text>
                   </view>
                   <view class="pfs-stamp-badge">
                     <text class="pfs-stamp-txt">认证战报</text>
@@ -4029,9 +4526,11 @@
             </view>
 
             <text style="font-size: 24rpx; color: var(--rgm-text-2, #a1a1aa); display: block; line-height: 1.5; margin-bottom: 20rpx;">
-              {{ referralStatus.can_create_club
-                ? '已解锁独立跑团创建权益'
-                : `已达标 ${referralStatus.invited_count || 0}/3 位，还差 ${referralStatus.remaining_count} 位${referralStatus.pending_watch_count > 0 ? `（${referralStatus.pending_watch_count} 位待绑表）` : ''}` }}
+              {{ referralStatus.admin_bypass_referral
+                ? `🎁 管理员已授予免邀3人特批资格（每次开团仍需消费 ${referralStatus.required_points || 500} 可用积分，当前可用 ${referralStatus.available_points ?? 0} 分）`
+                : referralStatus.referral_unlocked
+                ? `✅ 已满足邀3人门槛（每次开团需消费 ${referralStatus.required_points || 500} 可用积分，当前可用 ${referralStatus.available_points ?? 0} 分）`
+                : `已达标 ${referralStatus.invited_count || 0}/3 位，还差 ${referralStatus.remaining_count} 位${referralStatus.pending_watch_count > 0 ? `（${referralStatus.pending_watch_count} 位待绑表）` : ''}；正式开团还需消费 ${referralStatus.required_points || 500} 可用积分（当前 ${referralStatus.available_points ?? 0} 分）` }}
             </text>
 
             <!-- 进度条 -->
@@ -4172,7 +4671,7 @@
               </view>
             </view>
 
-            <text class="input-label">自定义专属邀请码 (选填，留空自动生成)</text>
+            <text class="input-label">自定义专属邀请码 (选填，留空系统随机分配)</text>
             <input
               class="text-input"
               type="text"
@@ -4197,7 +4696,7 @@
               :loading="creatingClub"
               @click="handleSubmitCreateClub"
             >
-              🚀 立即创建跑团并成为团长
+              🚀 消耗 {{ referralStatus.required_points || 500 }} 积分并创建跑团
             </button>
             <button
               v-else
@@ -4205,7 +4704,7 @@
               style="opacity: 0.7; font-size: 25rpx;"
               @click="handleLockedCreateClubTip"
             >
-              🔒 邀满 3 位新用户绑表解锁 ({{ referralStatus.invited_count }}/3)
+              🔒 {{ !referralStatus.referral_unlocked ? `邀满 3 位新用户绑表解锁 (${referralStatus.invited_count}/3)` : `可用积分不足 ${referralStatus.required_points || 500} 分 (${referralStatus.available_points || 0}/${referralStatus.required_points || 500})` }}
             </button>
           </view>
         </scroll-view>
@@ -4592,6 +5091,7 @@
           <text class="qn-close" @click="closeTeamQuickNickModal">✕</text>
         </view>
         <text class="qn-desc">在跑团排行榜与打卡动态中展示你的专属昵称和头像</text>
+        <form @submit="saveTeamQuickProfile">
         <view class="qn-form-row">
           <button class="qn-avatar-btn" open-type="chooseAvatar" @chooseavatar="onJoinChooseAvatar">
             <image
@@ -4605,6 +5105,7 @@
             <text class="qn-label">微信昵称（点击自动带入）</text>
             <input
               type="nickname"
+              name="nickname"
               class="qn-input"
               v-model="joinRunnerNickname"
               placeholder="点击获取微信昵称或输入"
@@ -4615,12 +5116,158 @@
         </view>
         <view class="qn-footer">
           <button class="qn-btn cancel" @click="closeTeamQuickNickModal">暂不设置</button>
-          <button class="qn-btn save" :loading="savingTeamQuickNick" :disabled="savingTeamQuickNick" @click="saveTeamQuickProfile">
+          <button class="qn-btn save" form-type="submit" :loading="savingTeamQuickNick" :disabled="savingTeamQuickNick">
             ✓ 保存名片
+          </button>
+        </view>
+        </form>
+      </view>
+    </view>
+
+    <!-- 入团后未绑表三品牌直通引导弹窗（佳明 / 高驰 / Apple Watch） -->
+    <view v-if="showPostJoinWatchModal" class="modal-mask" @click="closePostJoinWatchModal" @touchmove.stop.prevent>
+      <view class="modal-content quick-nick-modal" @click.stop>
+        <view class="qn-header">
+          <text class="qn-title">🎉 已加入【{{ postJoinClubName || '跑团' }}】</text>
+          <text class="qn-close" @click="closePostJoinWatchModal">✕</text>
+        </view>
+        <text class="qn-desc">选择常用运动手表快速绑定，自动同步跑量进跑团排行榜与战报</text>
+        <view class="pjw-brand-list">
+          <view class="pjw-brand-item" @click="goBindWatchFromPostJoin('garmin')">
+            <view class="pjw-brand-left">
+              <text class="pjw-badge garmin">Garmin</text>
+              <view class="pjw-meta">
+                <text class="pjw-name">Garmin 佳明</text>
+                <text class="pjw-sub">自动识别中国区/国际区 · 历史数据直连</text>
+              </view>
+            </view>
+            <text class="pjw-arrow">去绑定 ›</text>
+          </view>
+          <view class="pjw-brand-item" @click="goBindWatchFromPostJoin('coros')">
+            <view class="pjw-brand-left">
+              <text class="pjw-badge coros">COROS</text>
+              <view class="pjw-meta">
+                <text class="pjw-name">COROS 高驰</text>
+                <text class="pjw-sub">支持手机号/邮箱及短信安全验证</text>
+              </view>
+            </view>
+            <text class="pjw-arrow">去绑定 ›</text>
+          </view>
+          <view class="pjw-brand-item" @click="goBindWatchFromPostJoin('apple_watch')">
+            <view class="pjw-brand-left">
+              <text class="pjw-badge apple"> Apple</text>
+              <view class="pjw-meta">
+                <text class="pjw-name">Apple Watch 苹果手表</text>
+                <text class="pjw-sub">苹果健康截图一键导入或 FIT/GPX 轨迹</text>
+              </view>
+            </view>
+            <text class="pjw-arrow">去导入 ›</text>
+          </view>
+        </view>
+        <view class="qn-footer">
+          <button class="qn-btn cancel" style="width: 100%;" @click="closePostJoinWatchModal">
+            稍后再绑，先逛跑团
           </button>
         </view>
       </view>
     </view>
+
+    <!-- 限时赛事团官方报名指南与提醒弹窗 -->
+    <view v-if="teamRegModalTarget" class="trm-mask" @click="teamRegModalTarget = null">
+      <view class="trm-card" @click.stop>
+        <view class="trm-head">
+          <view>
+            <text class="trm-title">官方报名入口与指引</text>
+            <text class="trm-sub">{{ teamRegModalTarget.race_name || currentClub?.name }}</text>
+          </view>
+          <text class="trm-close" @click="teamRegModalTarget = null">✕</text>
+        </view>
+
+        <scroll-view scroll-y class="trm-scroll">
+          <view class="trm-warn-box">
+            <text class="trm-warn-title">⚠️ 重要提醒：加入约跑团并不等同于官方报名！</text>
+            <text class="trm-warn-desc">
+              {{ teamRegModalTarget.registration_notice || '加入赛事参加者团仅用于跑友集结与交流，请务必前往官方报名通道完成正式报名与缴费。' }}
+            </text>
+          </view>
+
+          <view v-if="teamRegModalTarget.registration_guide" class="trm-guide-box">
+            <text class="trm-guide-label">官方报名流程</text>
+            <text class="trm-guide-txt" selectable>{{ teamRegModalTarget.registration_guide }}</text>
+          </view>
+
+          <view v-if="teamRegModalTarget.registration_qr_url" class="trm-qr-card">
+            <image
+              class="trm-qr-img"
+              :src="resolveTeamMediaUrl(teamRegModalTarget.registration_qr_url)"
+              mode="widthFix"
+              :show-menu-by-longpress="true"
+              @click="previewTeamRegImage(teamRegModalTarget.registration_qr_url)"
+            />
+            <text class="trm-qr-title">📱 微信长按识别进入官方报名小程序</text>
+            <text class="trm-qr-sub">若长按无响应可点击放大图片后再长按识别</text>
+          </view>
+
+          <view v-if="teamRegModalTarget.registration_pay_qr_url" class="trm-qr-card">
+            <image
+              class="trm-qr-img"
+              :src="resolveTeamMediaUrl(teamRegModalTarget.registration_pay_qr_url)"
+              mode="widthFix"
+              :show-menu-by-longpress="true"
+              @click="previewTeamRegImage(teamRegModalTarget.registration_pay_qr_url)"
+            />
+            <text class="trm-qr-title">💳 官方报名费收款码</text>
+            <text class="trm-qr-sub">支付时请备注：队伍名称 + 姓名 + 手机号</text>
+          </view>
+        </scroll-view>
+
+        <view class="trm-footer">
+          <button
+            v-if="teamRegModalTarget.official_url"
+            class="trm-btn-primary"
+            @click="copyTeamRegUrl(teamRegModalTarget.official_url)"
+          >
+            🔗 复制官方报名/PDF链接
+          </button>
+          <button class="trm-btn-secondary" @click="teamRegModalTarget = null">我已知晓</button>
+        </view>
+      </view>
+    </view>
+
+    <!-- 团员档案与会费弹窗 -->
+    <ClubArchiveDuesModal
+      :visible="showArchiveDuesModal"
+      :clubId="currentClub?.id || ''"
+      :clubName="currentClub?.name || '跑团'"
+      :userId="user?.id || ''"
+      :isOwnerOrAdmin="currentRole === 'owner' || isOwnerOrDev || isSuperAdmin"
+      :isCoach="currentRole === 'coach'"
+      @close="showArchiveDuesModal = false"
+    />
+
+    <!-- 跑团月度跑量目标与奖惩规则弹窗 -->
+    <ClubMileageRuleModal
+      :visible="showMileageRuleModal"
+      :clubId="currentClub?.id || ''"
+      :clubName="currentClub?.name || '跑团'"
+      :userId="user?.id || ''"
+      :isOwner="currentRole === 'owner'"
+      @close="showMileageRuleModal = false"
+    />
+
+    <!-- 大群统一档案与会费弹窗 -->
+    <ClubArchiveDuesModal
+      scope="org"
+      :visible="showOrgArchiveDuesModal"
+      :clubId="currentOrg?.id || ''"
+      :orgId="currentOrg?.id || ''"
+      :clubName="currentOrg?.name || '大群'"
+      :orgName="currentOrg?.name || '大群'"
+      :userId="user?.id || ''"
+      :isOwnerOrAdmin="isOrgAdmin || isSuperAdmin"
+      :isCoach="false"
+      @close="showOrgArchiveDuesModal = false"
+    />
 
     <!-- 微信隐私保护指引授权弹窗 -->
     <PrivacyPopup />
@@ -4633,6 +5280,8 @@ import { explainTerm } from "../../utils/glossary";
 import PrivacyPopup from "../../components/PrivacyPopup.vue";
 import MapPinPickerModal from "../../components/MapPinPickerModal.vue";
 import PersonalReportModal from "../../components/PersonalReportModal.vue";
+import ClubArchiveDuesModal from "../../components/ClubArchiveDuesModal.vue";
+import ClubMileageRuleModal from "../../components/ClubMileageRuleModal.vue";
 import PageSkeleton from "../../components/PageSkeleton.vue";
 import RgmIcon from "../../components/RgmIcon.vue";
 import { trackClick, trackModal, trackSubView, trackFunnelStep } from "../../utils/telemetry";
@@ -4644,6 +5293,7 @@ import {
   getUnifiedShareAppMessage,
   getUnifiedShareTimeline,
   getClubShareAppMessage,
+  getRaceSquadShareAppMessage,
   getOrgShareAppMessage,
   getClubShareTimeline,
   getOrgShareTimeline,
@@ -4662,6 +5312,7 @@ import {
   getActiveClubId,
   setActiveClubId,
   resolveActiveClub,
+  resolveAssetUrl,
   syncTabBarIndex,
   setTabBarHidden,
 } from "../../utils/api";
@@ -4783,6 +5434,41 @@ const needsWechatNickname = computed(() => isGenericRunnerName(user.value?.displ
 const teamNickBannerDismissed = ref(Boolean(uni.getStorageSync("rgm_team_nick_banner_dismissed")));
 const showTeamQuickNickModal = ref(false);
 const savingTeamQuickNick = ref(false);
+const showPostJoinWatchModal = ref(false);
+const postJoinClubName = ref("");
+
+function hasAnyBoundWatch(uObj?: any): boolean {
+  const u = uObj || user.value || getStoredUser() || {};
+  return Boolean(
+    u.garmin_connected ||
+      u.coros_connected ||
+      u.apple_watch_connected ||
+      u.huawei_connected ||
+      u.suunto_connected
+  );
+}
+
+function maybeOpenPostJoinWatchModal(clubName?: string) {
+  if (hasAnyBoundWatch()) return false;
+  postJoinClubName.value = (clubName || currentClub.value?.name || "跑团").trim();
+  showPostJoinWatchModal.value = true;
+  setTabBarHidden(true, "team_post_join_watch");
+  return true;
+}
+
+function closePostJoinWatchModal() {
+  showPostJoinWatchModal.value = false;
+  setTabBarHidden(false, "team_post_join_watch");
+}
+
+function goBindWatchFromPostJoin(brand: "garmin" | "coros" | "apple_watch") {
+  const cname = postJoinClubName.value || currentClub.value?.name || "跑团";
+  closePostJoinWatchModal();
+  trackClick("team_post_join_bind_watch", "入团后引导直接绑定手表", { brand, club_name: cname });
+  uni.navigateTo({
+    url: `/pages/onboarding/onboarding?step=3&brand=${encodeURIComponent(brand)}&from=club_join&club_name=${encodeURIComponent(cname)}`,
+  });
+}
 
 function dismissTeamNickBanner() {
   teamNickBannerDismissed.value = true;
@@ -4804,9 +5490,11 @@ function closeTeamQuickNickModal() {
   setTabBarHidden(false, "team_quick_nick");
 }
 
-async function saveTeamQuickProfile() {
+async function saveTeamQuickProfile(e?: any) {
   const uid = user.value?.id || getStoredUser()?.id;
   if (!uid) return;
+  const fromForm = String(e?.detail?.value?.nickname ?? "").trim();
+  if (fromForm) joinRunnerNickname.value = fromForm;
   const cleanName = joinRunnerNickname.value.trim();
   const cleanAvatar = joinRunnerAvatar.value.trim();
   if (!cleanName && !cleanAvatar) {
@@ -4963,8 +5651,76 @@ const eventRules = ref("");
 const eventRepeatType = ref<"none" | "weekly">("none");
 const eventRepeatWeeks = ref<number>(4);
 const eventVisibilityMode = ref<"registered_only" | "club_members" | "public">("registered_only");
+const eventOpenScope = ref<"club_only" | "open_public">("club_only");
+const eventPublishToPlaza = ref(false);
+const isStandaloneOpenRunMode = ref(false);
 const isRulesFocused = ref(false);
 const formScrollTop = ref(0);
+
+// ── 🏁 限时赛事参加者团状态 & 加入抽屉 ──
+const raceSquads = ref<any[]>([]);
+const showJoinSquadDrawer = ref(false);
+const joiningSquadTarget = ref<any>(null);
+const squadPaceGroup = ref("4:00-4:30");
+const squadTargetTime = ref("");
+const squadSyncRacePlan = ref(true);
+const submittingJoinSquad = ref(false);
+const teamRegModalTarget = ref<any>(null);
+
+function openTeamRegModal(sq: any) {
+  if (!sq) return;
+  teamRegModalTarget.value = sq;
+}
+
+function resolveTeamMediaUrl(url?: string): string {
+  const clean = String(url || "").trim();
+  if (!clean) return "";
+  return clean.startsWith("http") ? clean : `${API_BASE_URL}${clean.startsWith("/") ? "" : "/"}${clean}`;
+}
+
+function previewTeamRegImage(url?: string) {
+  const full = resolveTeamMediaUrl(url);
+  if (!full) return;
+  uni.previewImage({ urls: [full], current: full });
+}
+
+function copyTeamRegUrl(url?: string) {
+  const clean = String(url || "").trim();
+  if (!clean) return;
+  uni.setClipboardData({
+    data: clean,
+    success: () => uni.showToast({ title: "已复制官方链接，可到浏览器打开", icon: "none" }),
+  });
+}
+
+const activeRaceSquadMeta = computed(() => {
+  if (!currentClub.value || currentClub.value.club_type !== "race_squad") return null;
+  const matched = raceSquads.value.find((s: any) => s.id === currentClub.value.id);
+  return matched ? { ...currentClub.value, ...matched } : currentClub.value;
+});
+
+const raceSquadCountdownLabel = computed(() => {
+  const sq = activeRaceSquadMeta.value;
+  if (!sq) return "";
+  if (sq.phase === "post_race") {
+    const left = typeof sq.days_until_close === "number" ? Math.max(1, sq.days_until_close) : 7;
+    return `🏆 战报期 · 剩${left}天关闭`;
+  }
+  if (typeof sq.days_until_start === "number") {
+    if (sq.days_until_start === 0) return "🔥 今日开赛";
+    if (sq.days_until_start > 0) return `⏳ 距开赛 ${sq.days_until_start} 天`;
+  }
+  return "🏁 备战集结中";
+});
+
+const maxSquadEventDate = computed(() => {
+  if (isStandaloneOpenRunMode.value) return "";
+  if (currentClub.value?.club_type !== "race_squad") return "";
+  const raw = String(
+    activeRaceSquadMeta.value?.auto_close_at || currentClub.value?.auto_close_at || ""
+  ).trim();
+  return raw ? raw.slice(0, 10) : "";
+});
 
 interface WeekCalendarDay {
   fullDate: string;
@@ -5071,8 +5827,8 @@ const selectedEventForParticipants = ref<any>(null);
 
 const nextUpcomingRun = computed(() => {
   if (!events.value || events.value.length === 0) return null;
-  // 只取已报名且未结束的约跑（开跑后 4 小时内仍算进行中），避免一直显示已结束的活动
-  const cutoff = Date.now() - 4 * 3600 * 1000;
+  // 只取已报名且未结束的约跑（开跑后 24 小时内仍可互动与展示），避免一直显示已结束的活动
+  const cutoff = Date.now() - 24 * 3600 * 1000;
   const joinedRuns = events.value.filter(e => {
     if (!e.is_joined || !(e.event_type === 'group_run' || e.meet_time)) return false;
     const ts = new Date(sanitizeMeetTimeStr(e.meet_time || e.start_date || "").replace(/-/g, "/")).getTime();
@@ -5095,6 +5851,7 @@ const joiningClubId = ref<string | null>(null);
 const userOrgs = ref<any[]>([]);
 const currentOrg = ref<any>(null);
 const orgSubClubs = ref<any[]>([]);
+const togglingOfficialClubId = ref("");
 const orgMembers = ref<any[]>([]);
 const allPlatformOrgs = ref<any[]>([]);
 const targetDefaultOrg = computed(() => allPlatformOrgs.value[0] || null);
@@ -5151,6 +5908,12 @@ const showReportModal = ref(false);
 const reportPeriodType = ref<"week" | "month">("week");
 const reportPeriodOffset = ref(0);
 const reportTrailMode = ref<"include" | "exclude_pace" | "exclude_all">("include");
+const reportMemberScope = ref<"primary_only" | "all">("primary_only");
+const showSlowPaceNoticeBanner = ref(false);
+const showArchiveDuesModal = ref(false);
+const showMileageRuleModal = ref(false);
+const showOrgArchiveDuesModal = ref(false);
+const primaryClubStatus = ref<any>(null);
 const reportViewMode = ref<"poster" | "table" | "text">("poster");
 const loadingReport = ref(false);
 const reportData = ref<any>(null);
@@ -5234,7 +5997,7 @@ function handleCopyMemberProgressTable() {
   });
 
   lines.push(`━━━━━━━━━━━━━━━━━━`);
-  lines.push(`数据由【万跑跑团助手】实时自动汇算生成。`);
+  lines.push(`数据由【万跑团】实时自动汇算生成。`);
 
   const text = lines.join("\n");
   uni.setClipboardData({
@@ -5278,13 +6041,17 @@ const isAnyModalOpen = computed(() => {
     showJoinModeModal.value ||
     showClubCodeModal.value ||
     showReportModal.value ||
+    showArchiveDuesModal.value ||
+    showMileageRuleModal.value ||
+    showOrgArchiveDuesModal.value ||
     showPersonalReportModal.value ||
     showCreateClubModal.value ||
     showEditClubInfoModal.value ||
     showMentorshipModal.value ||
     showMenteeDetailModal.value ||
     showRemoveMemberConfirmModal.value ||
-    showLeaveClubConfirmModal.value
+    showLeaveClubConfirmModal.value ||
+    showJoinSquadDrawer.value
   );
 });
 
@@ -5479,6 +6246,11 @@ async function fetchCreationEligibility() {
         required_count: res.required_count ?? 3,
         remaining_count: res.remaining_count ?? 3,
         can_create_club: Boolean(res.can_create_club),
+        referral_unlocked: Boolean(res.referral_unlocked ?? res.can_create_club),
+        admin_bypass_referral: Boolean(res.admin_bypass_referral),
+        available_points: res.available_points ?? 0,
+        required_points: res.required_points ?? 500,
+        points_sufficient: Boolean(res.points_sufficient),
         invited_users: res.invited_users || [],
         owned_clubs: res.owned_clubs || [],
       };
@@ -5496,11 +6268,20 @@ async function openCreateClubModal() {
 }
 
 function handleLockedCreateClubTip() {
+  if (referralStatus.value.referral_unlocked && !referralStatus.value.points_sufficient) {
+    uni.showModal({
+      title: "可用积分不足",
+      content: `开设新跑团需消耗 ${referralStatus.value.required_points || 500} 可用积分，您当前可用积分为 ${referralStatus.value.available_points || 0} 分。去完成跑步打卡或赛事完赛即可赚取积分！`,
+      showCancel: false,
+      confirmText: "知道了",
+    });
+    return;
+  }
   const rem = referralStatus.value.remaining_count ?? 3;
   const pending = referralStatus.value.pending_watch_count ?? 0;
   uni.showModal({
     title: "解锁自建跑团权益",
-    content: `累计邀请满 3 位新用户注册并成功绑定运动手表即可免费创建专属跑团并担任团长（当前已达标 ${referralStatus.value.invited_count || 0}/3 位，还差 ${rem} 位${pending > 0 ? `；另有 ${pending} 位受邀好友尚未绑定手表` : ''}）。请点击上方橙色按钮转发给微信好友或跑友群！`,
+    content: `累计邀请满 3 位新用户注册并成功绑定运动手表（或获管理员特批），且消耗 ${referralStatus.value.required_points || 500} 可用积分即可创建专属跑团并担任团长（当前已达标 ${referralStatus.value.invited_count || 0}/3 位，还差 ${rem} 位${pending > 0 ? `；另有 ${pending} 位受邀好友尚未绑定手表` : ''}）。`,
     showCancel: false,
     confirmText: "知道了",
   });
@@ -5527,6 +6308,20 @@ async function handleSubmitCreateClub() {
     uni.showToast({ title: "自定义邀请码长度需为 3-12 位", icon: "none" });
     return;
   }
+
+  const ptsCost = referralStatus.value.required_points ?? 500;
+  const availPts = referralStatus.value.available_points ?? 0;
+  const confirmed = await new Promise<boolean>((resolve) => {
+    uni.showModal({
+      title: "确认消费积分创建跑团",
+      content: `创建跑团「${name}」将扣除 ${ptsCost} 可用积分（当前可用 ${availPts} 分），累计积分榜不受影响。是否继续？`,
+      confirmText: `消费${ptsCost}分创建`,
+      confirmColor: "#fc4c02",
+      success: (mRes) => resolve(Boolean(mRes.confirm)),
+      fail: () => resolve(false),
+    });
+  });
+  if (!confirmed) return;
 
   creatingClub.value = true;
   try {
@@ -5724,6 +6519,7 @@ const orgJoinForm = ref({
   gobi_experience: "新戈",
   phone: "",
   id_card: "",
+  passport_number: "",
   emergency_contact: "",
   running_shoe_size: "",
   jersey_size: "",
@@ -5844,7 +6640,10 @@ function handleNextOrgWizardStep() {
       return;
     }
     const hasStep2Visible =
-      isOrgFieldVisible("phone") || isOrgFieldVisible("id_card") || isOrgFieldVisible("emergency_contact");
+      isOrgFieldVisible("phone") ||
+      isOrgFieldVisible("id_card") ||
+      isOrgFieldVisible("passport_number") ||
+      isOrgFieldVisible("emergency_contact");
     orgWizardStep.value = hasStep2Visible ? 2 : 3;
   } else if (orgWizardStep.value === 2) {
     if (isOrgFieldVisible("phone") && isOrgFieldRequired("phone") && !orgJoinForm.value.phone.trim()) {
@@ -5852,7 +6651,11 @@ function handleNextOrgWizardStep() {
       return;
     }
     if (isOrgFieldVisible("id_card") && isOrgFieldRequired("id_card") && !orgJoinForm.value.id_card.trim()) {
-      uni.showToast({ title: "请填写身份证号/护照号", icon: "none" });
+      uni.showToast({ title: "请填写身份证号码", icon: "none" });
+      return;
+    }
+    if (isOrgFieldVisible("passport_number") && isOrgFieldRequired("passport_number") && !orgJoinForm.value.passport_number.trim()) {
+      uni.showToast({ title: "请填写护照号码", icon: "none" });
       return;
     }
     if (
@@ -5951,6 +6754,7 @@ function openOrgEditProfileModal() {
 
   orgJoinForm.value.phone = currentOrg.value.phone || "";
   orgJoinForm.value.id_card = currentOrg.value.id_card || "";
+  orgJoinForm.value.passport_number = currentOrg.value.passport_number || "";
   orgJoinForm.value.emergency_contact = currentOrg.value.emergency_contact || "";
   orgJoinForm.value.running_shoe_size = currentOrg.value.running_shoe_size || "";
   orgJoinForm.value.jersey_size = currentOrg.value.jersey_size || "";
@@ -6082,7 +6886,11 @@ async function submitOrgJoin() {
     return;
   }
   if (isOrgFieldVisible("id_card") && isOrgFieldRequired("id_card") && !orgJoinForm.value.id_card.trim()) {
-    uni.showToast({ title: "请填写身份证号/护照号", icon: "none" });
+    uni.showToast({ title: "请填写身份证号码", icon: "none" });
+    return;
+  }
+  if (isOrgFieldVisible("passport_number") && isOrgFieldRequired("passport_number") && !orgJoinForm.value.passport_number.trim()) {
+    uni.showToast({ title: "请填写护照号码", icon: "none" });
     return;
   }
   if (
@@ -6128,6 +6936,7 @@ async function submitOrgJoin() {
         gobi_experience: computedGobi,
         phone: orgJoinForm.value.phone.trim(),
         id_card: orgJoinForm.value.id_card.trim(),
+        passport_number: orgJoinForm.value.passport_number.trim(),
         emergency_contact: orgJoinForm.value.emergency_contact.trim(),
         clothing_size: orgJoinForm.value.jersey_size.trim(),
         jersey_size: orgJoinForm.value.jersey_size.trim(),
@@ -6154,6 +6963,7 @@ async function submitOrgJoin() {
         gobi_experience: computedGobi,
         phone: orgJoinForm.value.phone.trim(),
         id_card: orgJoinForm.value.id_card.trim(),
+        passport_number: orgJoinForm.value.passport_number.trim(),
         emergency_contact: orgJoinForm.value.emergency_contact.trim(),
         clothing_size: orgJoinForm.value.jersey_size.trim(),
         jersey_size: orgJoinForm.value.jersey_size.trim(),
@@ -6347,13 +7157,20 @@ function filterClubsList(rawList: any[]) {
 
   if (selectedCityFilter.value && selectedCityFilter.value !== "全部") {
     const cf = selectedCityFilter.value.trim();
-    list = list.filter((c: any) => (c.city || "").includes(cf) || cf.includes(c.city || ""));
+    list = list.filter(
+      (c: any) =>
+        c.club_type === "race_squad" ||
+        c.location_unrestricted ||
+        (c.city || "").includes(cf) ||
+        cf.includes(c.city || "")
+    );
   }
 
   if (clubSearchText.value && clubSearchText.value.trim()) {
     const q = clubSearchText.value.trim().toLowerCase();
     list = list.filter((c: any) =>
       (c.name || "").toLowerCase().includes(q) ||
+      (c.race_name || "").toLowerCase().includes(q) ||
       (c.city || "").toLowerCase().includes(q) ||
       (c.description || "").toLowerCase().includes(q) ||
       (c.org_name || "").toLowerCase().includes(q)
@@ -6363,16 +7180,30 @@ function filterClubsList(rawList: any[]) {
   return list;
 }
 
+const filteredRaceSquads = computed(() => {
+  const source = raceSquads.value.length > 0
+    ? raceSquads.value
+    : (allClubs.value || []).filter((c: any) => c.club_type === "race_squad");
+  const q = clubSearchText.value ? clubSearchText.value.trim().toLowerCase() : "";
+  if (!q) return source;
+  return source.filter(
+    (s: any) =>
+      (s.race_name || "").toLowerCase().includes(q) ||
+      (s.name || "").toLowerCase().includes(q) ||
+      (s.city || "").toLowerCase().includes(q)
+  );
+});
+
 const filteredClubs = computed(() => {
   return filterClubsList(allClubs.value);
 });
 
 const filteredOrgClubs = computed(() => {
-  return filteredClubs.value.filter((c: any) => Boolean(c.org_id));
+  return filteredClubs.value.filter((c: any) => Boolean(c.org_id) && c.club_type !== "race_squad");
 });
 
 const filteredIndepClubs = computed(() => {
-  return filteredClubs.value.filter((c: any) => !c.org_id);
+  return filteredClubs.value.filter((c: any) => !c.org_id && c.club_type !== "race_squad");
 });
 
 const displayedClubs = computed(() => {
@@ -6399,6 +7230,7 @@ const displayedClubs = computed(() => {
       const q = clubSearchText.value.trim().toLowerCase();
       joined = joined.filter((c: any) =>
         (c.name || "").toLowerCase().includes(q) ||
+        (c.race_name || "").toLowerCase().includes(q) ||
         (c.city || "").toLowerCase().includes(q) ||
         (c.description || "").toLowerCase().includes(q) ||
         (c.org_name || "").toLowerCase().includes(q)
@@ -6409,12 +7241,19 @@ const displayedClubs = computed(() => {
   return filterClubsList(allClubs.value);
 });
 
+const displayedRaceSquads = computed(() => {
+  if (clubModalTab.value === "joined") {
+    return displayedClubs.value.filter((c: any) => c.club_type === "race_squad");
+  }
+  return filteredRaceSquads.value;
+});
+
 const displayedOrgClubs = computed(() => {
-  return displayedClubs.value.filter((c: any) => Boolean(c.org_id));
+  return displayedClubs.value.filter((c: any) => Boolean(c.org_id) && c.club_type !== "race_squad");
 });
 
 const displayedIndepClubs = computed(() => {
-  return displayedClubs.value.filter((c: any) => !c.org_id);
+  return displayedClubs.value.filter((c: any) => !c.org_id && c.club_type !== "race_squad");
 });
 
 
@@ -6579,8 +7418,10 @@ function normalizeNewMemberItem(rawItem: any, cockpitMap: Map<string, any>): any
       m.total_runs_count = Math.max(s.recent_activities.length, Number(s.runs_7d_count || 0));
     }
   }
-  const monthTarget = Number(m.monthly_target_km ?? m.target_km ?? 200);
-  const weekTarget = Number(m.weekly_target_km ?? m.weekly_target ?? Math.round((monthTarget / 4) * 10) / 10 ?? 50);
+  const monthTarget = Number(m.monthly_target_km ?? m.target_km ?? 0);
+  const weekTarget = Number(
+    m.weekly_target_km ?? m.weekly_target ?? (monthTarget > 0 ? Math.round((monthTarget / 4) * 10) / 10 : 0)
+  );
   m.monthly_target_km = monthTarget;
   m.weekly_target_km = weekTarget;
 
@@ -6918,12 +7759,14 @@ async function loadClubData(preferredClubId?: string) {
   const uid = user.value.id;
 
   try {
-    // Parallelize orgs and clubs requests so first-screen rendering doesn't wait for sequential round-trips
-    const [orgRes, allOrgsRes, myRes, allRes] = await Promise.all([
+    const prevStoredClubId = getActiveClubId();
+    // Parallelize orgs, clubs, and active race squads requests
+    const [orgRes, allOrgsRes, myRes, allRes, squadsRes] = await Promise.all([
       request(`/api/org/my-orgs/${uid}`).catch(() => ({ organizations: [] })),
       request(`/api/org/all/list`).catch(() => ({ organizations: [] })),
       request(`/api/team/my-clubs/${uid}`),
       request(`/api/team/all-clubs?user_id=${uid}`),
+      request(`/api/races/squads?user_id=${encodeURIComponent(uid)}&status=active`).catch(() => ({ squads: [] })),
     ]);
 
     userOrgs.value = orgRes?.organizations || [];
@@ -6962,6 +7805,7 @@ async function loadClubData(preferredClubId?: string) {
     }
     userClubs.value = clubs;
     allClubs.value = allRes?.clubs || [];
+    raceSquads.value = Array.isArray(squadsRes?.squads) ? squadsRes.squads : [];
     if (allRes?.cities && Array.isArray(allRes.cities) && allRes.cities.length > 0) {
       availableCities.value = allRes.cities;
     }
@@ -6970,6 +7814,10 @@ async function loadClubData(preferredClubId?: string) {
     if (isSuperAdmin.value || clubs.length === 0) {
       fetchUnaffiliatedMembersStatus();
     }
+
+    const lostCachedClub = Boolean(
+      prevStoredClubId && !clubs.some((c: any) => c.id === prevStoredClubId)
+    );
 
     if (clubs.length > 0) {
       let targetClub: any = null;
@@ -6980,6 +7828,9 @@ async function loadClubData(preferredClubId?: string) {
         targetClub = resolveActiveClub(clubs);
       } else {
         setActiveClubId(targetClub.id);
+      }
+      if (lostCachedClub) {
+        activeSection.value = "";
       }
 
       currentClub.value = targetClub;
@@ -7044,6 +7895,10 @@ async function loadClubData(preferredClubId?: string) {
       setActiveClubId("");
       currentClub.value = null;
       currentRole.value = "member";
+      if (lostCachedClub) {
+        activeSection.value = "";
+        d1Mode.value = "discover";
+      }
       events.value = [];
       members.value = [];
       newMembersData.value = null;
@@ -7463,7 +8318,7 @@ function handleCopyOrgWechatReport() {
 }
 
 function promptAssignUnaffiliatedMember(memberItem: any) {
-  const subClubs = orgReportData.value?.sub_club_rankings || [];
+  const subClubs = orgReportData.value?.all_sub_clubs || orgReportData.value?.sub_club_rankings || [];
   if (!subClubs.length) {
     uni.showToast({ title: "当前大群暂无下属分跑团", icon: "none" });
     return;
@@ -7547,6 +8402,113 @@ async function handlePublishOrgEvent() {
 }
 
 // ── Club Periodic Report Handlers ──
+const primaryClubName = computed(() => {
+  const pid = primaryClubStatus.value?.primary_club_id;
+  if (primaryClubStatus.value?.primary_club_name) return primaryClubStatus.value.primary_club_name;
+  if (pid) {
+    const found = (userClubs.value || []).find((c: any) => c.id === pid);
+    if (found?.name) return found.name;
+  }
+  return "暂未设置";
+});
+
+async function loadPrimaryClubStatus() {
+  const uid = user.value?.id;
+  if (!uid) return;
+  try {
+    const res = await request(`/api/team/primary-club/${encodeURIComponent(uid)}`);
+    primaryClubStatus.value = res || null;
+  } catch {}
+}
+
+watch(
+  () => [user.value?.id, currentClub.value?.id],
+  () => {
+    if (user.value?.id) loadPrimaryClubStatus();
+  }
+);
+
+async function handleToggleOrgOfficialClub(sc: any) {
+  const orgId = currentOrg.value?.id;
+  const cid = sc?.id || sc?.club_id;
+  const uid = user.value?.id;
+  if (!orgId || !cid || !uid || togglingOfficialClubId.value) return;
+  const nextOfficial = !sc?.is_org_official;
+  togglingOfficialClubId.value = cid;
+  try {
+    const res: any = await request(
+      `/api/org/${encodeURIComponent(orgId)}/sub-clubs/${encodeURIComponent(cid)}/official`,
+      "PUT",
+      { operator_uid: uid, is_official: nextOfficial }
+    );
+    uni.showToast({ title: res?.message || (nextOfficial ? "已设为官方跑团" : "已取消官方标识"), icon: "none" });
+    const subRes: any = await request(`/api/org/${encodeURIComponent(orgId)}/sub-clubs?user_id=${encodeURIComponent(uid)}`).catch(() => ({ sub_clubs: [] }));
+    orgSubClubs.value = subRes?.sub_clubs || [];
+    if (showOrgReportModal.value) {
+      await fetchOrgReport(orgReportPeriodType.value, orgReportPeriodOffset.value);
+    }
+    await loadPrimaryClubStatus();
+    await loadClubData();
+  } catch (err: any) {
+    uni.showToast({ title: err?.message || err?.data?.detail || "操作失败", icon: "none" });
+  } finally {
+    togglingOfficialClubId.value = "";
+  }
+}
+
+async function handleSetPrimaryClub(clubId: string) {
+  const uid = user.value?.id;
+  if (!uid || !clubId || primaryClubStatus.value?.primary_club_id === clubId) return;
+  const targetClub =
+    [...(userClubs.value || []), ...(orgSubClubs.value || []), ...(currentClub.value ? [currentClub.value] : [])].find(
+      (c: any) => c?.id === clubId
+    );
+  if (primaryClubStatus.value?.must_use_org_official_club && targetClub && !targetClub.is_org_official) {
+    uni.showToast({
+      title: "大群内跑友必须设定大群官方跑团为主跑团",
+      icon: "none",
+      duration: 2800,
+    });
+    return;
+  }
+  if (primaryClubStatus.value && !primaryClubStatus.value.can_switch) {
+    uni.showToast({
+      title: `切换冷却中，还需等待 ${primaryClubStatus.value.cooldown_days_remaining} 天`,
+      icon: "none",
+      duration: 2800,
+    });
+    return;
+  }
+  const isFirst = (primaryClubStatus.value?.switch_count || 0) === 0;
+  uni.showModal({
+    title: "确认设为主跑团",
+    content: isFirst
+      ? "每个跑友全局仅有一个主跑团（纳入大群分团 PK 与默认战报统计）。首次切换后需等待 7 天才可再次切换，此后每次冷却 30 天。是否确认？"
+      : "确认切换您的主跑团？切换后需等待 30 天方可再次变更。",
+    confirmText: "设为主跑团",
+    confirmColor: "#fc4c02",
+    success: async (mRes) => {
+      if (!mRes.confirm) return;
+      try {
+        const res: any = await request("/api/team/primary-club", "PUT", {
+          user_id: uid,
+          club_id: clubId,
+        });
+        uni.showToast({ title: res?.message || "已设为主跑团 ✓", icon: "success" });
+        await loadPrimaryClubStatus();
+        await loadClubData(clubId);
+      } catch (err: any) {
+        uni.showToast({ title: err?.message || err?.data?.detail || "切换失败", icon: "none" });
+      }
+    },
+  });
+}
+
+function dismissSlowPaceNoticeBanner() {
+  showSlowPaceNoticeBanner.value = false;
+  uni.setStorageSync("rgm_report_slow_pace_notice_v1", "1");
+}
+
 function openReportModal() {
   if (!currentClub.value) {
     uni.showToast({ title: "请先选择跑团", icon: "none" });
@@ -7555,6 +8517,13 @@ function openReportModal() {
   reportPeriodType.value = "week";
   reportPeriodOffset.value = 0;
   reportTrailMode.value = "include";
+  reportMemberScope.value = "primary_only";
+  if (
+    (currentRole.value === "owner" || currentRole.value === "coach" || isOwnerOrDev.value) &&
+    !uni.getStorageSync("rgm_report_slow_pace_notice_v1")
+  ) {
+    showSlowPaceNoticeBanner.value = true;
+  }
   showReportModal.value = true;
   trackModal("club_report", "打开跑团周期战报弹窗", "open", { club_id: currentClub.value.id });
   fetchClubReport();
@@ -7567,7 +8536,7 @@ async function fetchClubReport() {
 
   loadingReport.value = true;
   try {
-    let url = `/api/team/${clubId}/reports?operator_uid=${uid}&period_type=${reportPeriodType.value}&period_offset=${reportPeriodOffset.value}&trail_mode=${reportTrailMode.value}`;
+    let url = `/api/team/${clubId}/reports?operator_uid=${uid}&period_type=${reportPeriodType.value}&period_offset=${reportPeriodOffset.value}&trail_mode=${reportTrailMode.value}&member_scope=${reportMemberScope.value}`;
     
     if (reportPeriodOffset.value === -1) {
       const now = new Date();
@@ -7622,6 +8591,12 @@ function handleSwitchReportTrailMode(mode: "include" | "exclude_pace" | "exclude
   fetchClubReport();
 }
 
+function handleSwitchReportMemberScope(scope: "primary_only" | "all") {
+  if (reportMemberScope.value === scope) return;
+  reportMemberScope.value = scope;
+  fetchClubReport();
+}
+
 function handleCopyReportForwardText() {
   const text = reportData.value?.forward_text;
   if (!text) {
@@ -7642,7 +8617,7 @@ function handleDownloadReportFile() {
   const uid = user.value?.id;
   if (!clubId || !uid) return;
 
-  const url = `https://rgm.vanpower.net/api/team/${clubId}/reports/export?operator_uid=${uid}&period_type=${reportPeriodType.value}&period_offset=${reportPeriodOffset.value}&trail_mode=${reportTrailMode.value}`;
+  const url = `https://rgm.vanpower.net/api/team/${clubId}/reports/export?operator_uid=${uid}&period_type=${reportPeriodType.value}&period_offset=${reportPeriodOffset.value}&trail_mode=${reportTrailMode.value}&member_scope=${reportMemberScope.value}`;
   
   // #ifdef MP-WEIXIN
   uni.showLoading({ title: "正在生成文件..." });
@@ -7827,7 +8802,7 @@ function generatePosterImage(): Promise<string> {
     ctx.fillText("👑 跑团专属战报", 52, 71);
 
     if (rep.trail_mode && rep.trail_mode !== "include") {
-      const trailTxt = rep.trail_mode === "exclude_all" ? "🛣️ 已去除越野跑量与配速" : "⏱️ 均速已去除越野跑";
+      const trailTxt = rep.trail_mode === "exclude_all" ? "🛣️ 已去越野与>9'00\"/km跑量配速" : "⏱️ 均速已去越野及>9'00\"/km";
       drawRoundedRect(
         ctx,
         244,
@@ -8030,7 +9005,7 @@ function generatePosterImage(): Promise<string> {
     );
     ctx.setFontSize(22);
     ctx.setFillStyle(isLight ? "#0F172A" : "#bf5af2");
-    ctx.fillText("💡 Renato Canova 团队复盘（AI生成，仅供参考）", 58, cY + 34);
+    ctx.fillText("💡 Renato Canova 团队复盘（仅供参考）", 58, cY + 34);
 
     ctx.setFontSize(17);
     ctx.setFillStyle(isLight ? "#334155" : "#d1d5db");
@@ -8046,11 +9021,11 @@ function generatePosterImage(): Promise<string> {
 
     ctx.setFontSize(22);
     ctx.setFillStyle(isLight ? "#111317" : "#ffffff");
-    ctx.fillText("万跑跑团助手", 40, fY + 42);
+    ctx.fillText("万跑团", 40, fY + 42);
 
     ctx.setFontSize(16);
     ctx.setFillStyle(isLight ? "#4b5667" : "#71717a");
-    ctx.fillText("微信扫码进入万跑跑团助手小程序 · 科学耐力训练与跑团系统", 40, fY + 72);
+    ctx.fillText("微信扫码进入万跑团小程序 · 科学耐力训练与跑团系统", 40, fY + 72);
 
     if (qrLocalPath) {
       drawRoundedRect(ctx, W - 134, fY + 14, 94, 94, 14, "#ffffff", isLight ? "#e2e8f0" : undefined);
@@ -8221,7 +9196,7 @@ function generateTablePosterImage(): Promise<string> {
     ctx.fillText("👑 跑团专属战报 · 全员达成榜", 52, 71);
 
     if (rep.trail_mode && rep.trail_mode !== "include") {
-      const trailTxt = rep.trail_mode === "exclude_all" ? "🛣️ 已去除越野跑量与配速" : "⏱️ 均速已去除越野跑";
+      const trailTxt = rep.trail_mode === "exclude_all" ? "🛣️ 已去越野与>9'00\"/km跑量配速" : "⏱️ 均速已去越野及>9'00\"/km";
       drawRoundedRect(
         ctx,
         374,
@@ -8526,11 +9501,11 @@ function generateTablePosterImage(): Promise<string> {
 
     ctx.setFontSize(22);
     ctx.setFillStyle(isLight ? "#111317" : "#ffffff");
-    ctx.fillText("万跑跑团助手", 40, fY + 42);
+    ctx.fillText("万跑团", 40, fY + 42);
 
     ctx.setFontSize(16);
     ctx.setFillStyle(isLight ? "#4b5667" : "#71717a");
-    ctx.fillText("微信扫码进入万跑跑团小程序 · 全员跑量目标追踪（纯小程序入口）", 40, fY + 72);
+    ctx.fillText("微信扫码进入万跑团小程序 · 全员跑量目标追踪（纯小程序入口）", 40, fY + 72);
 
     if (qrLocalPath) {
       drawRoundedRect(ctx, W - 134, fY + 14, 94, 94, 14, "#ffffff", isLight ? "#e2e8f0" : undefined);
@@ -8685,7 +9660,9 @@ async function handleAcceptClubInvite(e?: any) {
     setActiveClubId(targetClub.id);
     await loadClubData();
     if (!promptOrgProfileLater(res?.org_membership, targetClub.name)) {
-      uni.showToast({ title: `成功加入【${targetClub.name}】！`, icon: "success" });
+      if (!maybeOpenPostJoinWatchModal(targetClub.name)) {
+        uni.showToast({ title: `成功加入【${targetClub.name}】！`, icon: "success" });
+      }
     }
   } catch (e: any) {
     const msg = e?.message || e?.data?.detail || e?.detail || "加入跑团失败";
@@ -8752,10 +9729,12 @@ async function handleJoinClub(e?: any) {
       via: "invite_code_modal",
     });
     syncUserNicknameAfterJoin(res);
-    uni.showToast({ title: res?.message || "加入成功！", icon: "success" });
     showJoinModal.value = false;
     inviteCodeInput.value = "";
     await loadClubData();
+    if (!maybeOpenPostJoinWatchModal(res?.club?.name)) {
+      uni.showToast({ title: res?.message || "加入成功！", icon: "success" });
+    }
   } catch (e: any) {
     const msg = e.message || "加入失败，请核对邀请码";
     if (msg.includes("大群体") || msg.includes("戈友")) {
@@ -9040,6 +10019,7 @@ function getCountdownText(meetTimeStr: string) {
     const diffMs = target - nowDate.getTime();
     if (diffMs < 0) {
       if (diffMs > -4 * 3600 * 1000) return "🔥 正在进行中";
+      if (diffMs > -24 * 3600 * 1000) return "💬 活动互动中";
       return "已结束";
     }
     const diffHours = Math.floor(diffMs / (3600 * 1000));
@@ -9077,12 +10057,104 @@ function parseMeetTimeToSeconds(meetTimeStr: string): number {
 
 function canManageEvent(evt: any): boolean {
   if (!evt) return false;
+  if (evt.is_race_primary && !isSuperAdmin.value) return false;
   if (currentRole.value === 'owner' || isOwnerOrDev.value || currentRole.value === 'coach') return true;
   if (evt.creator_id && user.value?.id && evt.creator_id === user.value.id) return true;
   return false;
 }
 
+function goToRaceCalendar() {
+  uni.navigateTo({ url: "/pages/race-calendar/race-calendar" });
+}
+
+function openSquadPrimaryEvent() {
+  const sq = activeRaceSquadMeta.value;
+  const cid = currentClub.value?.id || sq?.id;
+  if (!cid) return;
+  const primaryId = sq?.primary_event_id;
+  if (primaryId) {
+    const stage = sq?.phase === "post_race" ? "post" : "pre";
+    uni.navigateTo({
+      url: `/pages/group-run/group-run?club_id=${encodeURIComponent(cid)}&event_id=${encodeURIComponent(primaryId)}&stage=${stage}`,
+    });
+  } else {
+    openSection("events");
+  }
+}
+
+function openJoinSquadDrawer(sq: any) {
+  if (!sq?.id) return;
+  if (sq.is_member) {
+    handleSwitchClub(sq);
+    return;
+  }
+  joiningSquadTarget.value = sq;
+  squadPaceGroup.value = "4:00-4:30";
+  squadTargetTime.value = "";
+  squadSyncRacePlan.value = true;
+  showJoinSquadDrawer.value = true;
+}
+
+async function confirmJoinSquad() {
+  if (!joiningSquadTarget.value?.id || submittingJoinSquad.value) return;
+  const uid = user.value?.id || getStoredUser()?.id;
+  if (!uid) {
+    uni.showToast({ title: "请先完成登录", icon: "none" });
+    return;
+  }
+  submittingJoinSquad.value = true;
+  try {
+    const squadId = joiningSquadTarget.value.id;
+    const res: any = await request(
+      `/api/races/squads/${encodeURIComponent(squadId)}/join`,
+      "POST",
+      {
+        user_id: uid,
+        pace_group: squadPaceGroup.value,
+        target_time: squadTargetTime.value.trim(),
+        sync_race_plan: squadSyncRacePlan.value,
+      }
+    );
+    const joinedSnapshot = { ...joiningSquadTarget.value, ...(res || {}) };
+    showJoinSquadDrawer.value = false;
+    showAllClubsModal.value = false;
+    setActiveClubId(squadId);
+    await loadClubData(squadId);
+    const hasReg = Boolean(
+      joinedSnapshot.official_url ||
+        joinedSnapshot.registration_guide ||
+        joinedSnapshot.registration_qr_url ||
+        joinedSnapshot.registration_pay_qr_url
+    );
+    uni.showModal({
+      title: "已加入赛事团 ⚠️ 报名提醒",
+      content:
+        "加入本赛事约跑团仅用于跑友集结与配速交流，并不等同于完成官方赛事报名！请务必前往官方报名链接或官方小程序完成正式报名与缴费。",
+      confirmText: hasReg ? "查看官方报名" : "我知道了",
+      cancelText: "稍后查看",
+      showCancel: hasReg,
+      success: (mRes) => {
+        if (mRes.confirm && hasReg) {
+          openTeamRegModal(joinedSnapshot);
+        }
+      },
+    });
+  } catch (e: any) {
+    uni.showToast({ title: e?.message || "加入赛事团失败", icon: "none" });
+  } finally {
+    submittingJoinSquad.value = false;
+  }
+}
+
+function openStandaloneOpenRunModal() {
+  handleOpenCreateGroupRun();
+  isStandaloneOpenRunMode.value = true;
+  eventOpenScope.value = "open_public";
+  eventPublishToPlaza.value = false;
+}
+
 function handleOpenCreateGroupRun() {
+  isStandaloneOpenRunMode.value = false;
   editingEventId.value = null;
   eventType.value = "group_run";
   eventTitle.value = "";
@@ -9094,7 +10166,11 @@ function handleOpenCreateGroupRun() {
   const year = d.getFullYear();
   const month = String(d.getMonth() + 1).padStart(2, "0");
   const day = String(d.getDate()).padStart(2, "0");
-  eventMeetDate.value = `${year}-${month}-${day}`;
+  let initialDate = `${year}-${month}-${day}`;
+  if (maxSquadEventDate.value && initialDate > maxSquadEventDate.value) {
+    initialDate = maxSquadEventDate.value;
+  }
+  eventMeetDate.value = initialDate;
   eventMeetTime.value = "06:30";
   eventLocation.value = "";
   eventLocationDetail.value = "";
@@ -9109,6 +10185,8 @@ function handleOpenCreateGroupRun() {
   eventRepeatType.value = "none";
   eventRepeatWeeks.value = 4;
   eventVisibilityMode.value = "registered_only";
+  eventOpenScope.value = "club_only";
+  eventPublishToPlaza.value = false;
   isRulesFocused.value = false;
   selectedModalTplId.value = "";
   showGroupRunModal.value = true;
@@ -9237,6 +10315,7 @@ function handleOpenCreateEvent() {
 }
 
 function handleOpenEditEvent(evt: any) {
+  isStandaloneOpenRunMode.value = false;
   editingEventId.value = evt.id;
   eventType.value = evt.event_type || (evt.meet_time ? "group_run" : "distance_challenge");
   eventTitle.value = evt.title || "";
@@ -9263,6 +10342,8 @@ function handleOpenEditEvent(evt: any) {
   eventRepeatType.value = evt.repeat_rule === "weekly" ? "weekly" : "none";
   eventRepeatWeeks.value = 4;
   eventVisibilityMode.value = (evt.visibility_mode as any) || "registered_only";
+  eventOpenScope.value = evt.open_scope === "open_public" ? "open_public" : "club_only";
+  eventPublishToPlaza.value = Boolean(evt.publish_to_plaza);
   isRulesFocused.value = false;
   showGroupRunModal.value = true;
 }
@@ -9386,13 +10467,17 @@ function onTimeChange(e: any) {
 }
 
 async function handleSaveGroupRun() {
-  if (!currentClub.value) return;
+  if (!isStandaloneOpenRunMode.value && !currentClub.value) return;
   if (!eventTitle.value.trim()) {
     uni.showToast({ title: "请输入活动标题", icon: "none" });
     return;
   }
   if (eventType.value === "group_run" && !eventLocation.value.trim()) {
     uni.showToast({ title: "请输入集合地点", icon: "none" });
+    return;
+  }
+  if (!isStandaloneOpenRunMode.value && maxSquadEventDate.value && eventMeetDate.value > maxSquadEventDate.value) {
+    uni.showToast({ title: `子约跑日期不可晚于赛事团关闭日 ${maxSquadEventDate.value}`, icon: "none" });
     return;
   }
   const uid = user.value?.id;
@@ -9408,6 +10493,41 @@ async function handleSaveGroupRun() {
     }
     const finalTime = (eventMeetTime.value && eventMeetTime.value !== "00:00") ? eventMeetTime.value : "06:30";
     const fullMeetTime = eventType.value === "group_run" ? `${eventMeetDate.value} ${finalTime}`.trim() : eventMeetDate.value;
+
+    if (isStandaloneOpenRunMode.value) {
+      const openPayload = {
+        creator_uid: uid,
+        user_id: uid,
+        title: eventTitle.value.trim(),
+        start_date: eventMeetDate.value,
+        end_date: eventMeetDate.value,
+        start_time: finalTime,
+        meet_time: fullMeetTime.length === 16 ? `${fullMeetTime}:00` : fullMeetTime,
+        location: eventLocation.value.trim(),
+        location_detail: eventLocationDetail.value.trim(),
+        latitude: eventLatitude.value,
+        longitude: eventLongitude.value,
+        target_km: Number(eventTargetKm.value) || 10,
+        pace_requirement: eventPace.value.trim(),
+        cover_image: eventCoverImage.value,
+        max_participants: Number(eventMaxParticipants.value) || 0,
+        rules: eventRules.value.trim(),
+        publish_to_plaza: eventPublishToPlaza.value,
+        visibility_mode: "public",
+      };
+      const openRes: any = await request("/api/races/open-runs", "POST", openPayload);
+      showGroupRunModal.value = false;
+      showEventModal.value = false;
+      isStandaloneOpenRunMode.value = false;
+      uni.showToast({ title: "自由开放约跑已发布！", icon: "success" });
+      if (openRes?.open_run?.id) {
+        uni.navigateTo({
+          url: `/pages/group-run/group-run?club_id=__open_standalone__&event_id=${encodeURIComponent(openRes.open_run.id)}&open=1`,
+        });
+      }
+      return;
+    }
+
     const payload = {
       operator_uid: uid,
       title: eventTitle.value.trim(),
@@ -9426,7 +10546,12 @@ async function handleSaveGroupRun() {
       rules: eventRules.value.trim(),
       repeat_rule: eventRepeatType.value,
       repeat_weeks: eventRepeatWeeks.value,
-      visibility_mode: eventVisibilityMode.value
+      visibility_mode: eventVisibilityMode.value,
+      open_scope: eventType.value === "group_run" ? eventOpenScope.value : "club_only",
+      publish_to_plaza:
+        eventType.value === "group_run" && eventOpenScope.value === "open_public"
+          ? eventPublishToPlaza.value
+          : false,
     };
 
     if (editingEventId.value) {
@@ -9790,7 +10915,9 @@ async function handleInviteFromWeChat(options: any) {
             setActiveClubId(res.club.id || clubId);
             await loadClubData(res.club.id || clubId);
             if (!promptOrgProfileLater(joinRes?.org_membership, res.club.name)) {
-              uni.showToast({ title: `🎉 已直接加入【${res.club.name}】！`, icon: "success" });
+              if (!maybeOpenPostJoinWatchModal(res.club.name)) {
+                uni.showToast({ title: `🎉 已直接加入【${res.club.name}】！`, icon: "success" });
+              }
             }
             return;
           } catch (autoErr) {
@@ -9840,8 +10967,61 @@ async function handleInviteFromWeChat(options: any) {
     return;
   }
 
-  // 3. Fallback pure invite_code without club_id or org_id
+  // 3. Invite-code lookup without club_id or org_id (supports wxacode scene c=CODE&u=UID fallback)
   if (code) {
+    uni.showLoading({ title: "正在加载跑团邀请...", mask: true });
+    try {
+      const u = user.value || getStoredUser() || (await wechatLogin());
+      if (u?.id) user.value = u;
+      const uid = u?.id || "";
+      const res = await request(
+        `/api/team/invite-by-code?invite_code=${encodeURIComponent(code)}&user_id=${encodeURIComponent(uid)}${invParam}`
+      );
+      uni.hideLoading();
+      if (res?.is_club_member && res?.club?.id) {
+        uni.showToast({ title: `已进入【${res.club.name}】`, icon: "none" });
+        setActiveClubId(res.club.id);
+        await loadClubData(res.club.id);
+        return;
+      }
+      if (res?.club) {
+        const canDirectJoin = Boolean(res.one_click_join ?? res.is_code_valid);
+        invitedClubInfo.value = res.club;
+        invitedClubCode.value = code;
+        invitedClubOneClick.value = canDirectJoin;
+        invitedClubIsOrgMember.value = Boolean(res.is_org_member && res.org_status !== "expired");
+        invitedClubDeadlineDays.value = res.profile_deadline_days || 14;
+        if (canDirectJoin && uid && !needsWechatNickname.value) {
+          try {
+            const joinRes = await request("/api/team/join-club", "POST", {
+              user_id: uid,
+              club_id: res.club.id,
+              invite_code: code,
+              privacy_consent: true,
+              inviter_uid: invitedByUid.value || undefined,
+              via_invite: true,
+            });
+            syncUserNicknameAfterJoin(joinRes);
+            setActiveClubId(res.club.id);
+            await loadClubData(res.club.id);
+            if (!promptOrgProfileLater(joinRes?.org_membership, res.club.name)) {
+              if (!maybeOpenPostJoinWatchModal(res.club.name)) {
+                uni.showToast({ title: `🎉 已直接加入【${res.club.name}】！`, icon: "success" });
+              }
+            }
+            return;
+          } catch (_) {}
+        }
+        joinNickError.value = "";
+        showClubInviteModal.value = true;
+        if (needsWechatNickname.value && !joinRunnerNickname.value.trim()) {
+          triggerJoinNickFocus();
+        }
+        return;
+      }
+    } catch (_) {
+      uni.hideLoading();
+    }
     inviteCodeInput.value = code;
     showJoinModal.value = true;
   }
@@ -9860,21 +11040,29 @@ onLoad((options: any) => {
       });
       return;
     }
-    if (rawScene.startsWith("inv=")) {
-      const invUid = rawScene.slice(4).trim();
-      if (invUid) {
-        options.inviter_uid = invUid;
-        setPendingInviterUid(invUid);
+    rawScene.split("&").forEach((pair) => {
+      const idx = pair.indexOf("=");
+      if (idx <= 0) return;
+      const k = pair.slice(0, idx).trim();
+      const v = pair.slice(idx + 1).trim();
+      if (!v) return;
+      if (k === "c" || k === "code" || k === "invite_code") {
+        options.invite_code = v;
+      } else if (k === "inv" || k === "u" || k === "inviter_uid") {
+        options.inviter_uid = v;
+        setPendingInviterUid(v);
       }
-    }
+    });
   }
   if (options?.event_id) {
     const targetClub = options?.club_id || "auto";
     if (options?.club_id) {
       setActiveClubId(options.club_id);
     }
+    const extraCode = options?.invite_code ? `&invite_code=${encodeURIComponent(options.invite_code)}` : "";
+    const extraInv = options?.inviter_uid ? `&inviter_uid=${encodeURIComponent(options.inviter_uid)}` : "";
     uni.navigateTo({
-      url: `/pages/group-run/group-run?club_id=${encodeURIComponent(targetClub)}&event_id=${encodeURIComponent(options.event_id)}`,
+      url: `/pages/group-run/group-run?club_id=${encodeURIComponent(targetClub)}&event_id=${encodeURIComponent(options.event_id)}${extraCode}${extraInv}`,
     });
     return;
   }
@@ -9906,8 +11094,9 @@ onShareAppMessage((res: any) => {
       title: dataset.eventTitle || dataset["event-title"] || "跑团约跑",
       meet_time: dataset.meetTime || dataset["meet-time"] || "",
       cover_image: dataset.coverImage || dataset["cover-image"] || currentClub.value?.logo_url || "",
+      open_scope: dataset.openScope || dataset["open-scope"] || "",
     };
-    const clubNameStr = dataset.clubName || dataset["club-name"] || currentClub.value?.name || "万跑跑团";
+    const clubNameStr = dataset.clubName || dataset["club-name"] || currentClub.value?.name || "万跑团";
     return buildGroupRunSharePayload(evtObj, clubNameStr, user.value?.id);
   }
 
@@ -9941,6 +11130,9 @@ onShareAppMessage((res: any) => {
       invite_code: dataset.inviteCode || dataset["invite-code"] || currentClub.value?.invite_code || "",
     };
     const inviter = user.value?.real_name || (user.value?.display_name !== "跑者" && user.value?.display_name !== "微信跑者" ? user.value?.display_name : "");
+    if (club.club_type === "race_squad") {
+      return getRaceSquadShareAppMessage(club, inviter, user.value?.id);
+    }
     return getClubShareAppMessage(club, inviter, user.value?.id);
   }
 
@@ -9971,9 +11163,9 @@ function goToSubpage(url: string) {
 .team-page {
   min-height: 100vh;
   background-color: var(--rgm-bg, #0B0B0E);
-  /* 已是 Tab 页：底部给自定义 TabBar 留出空间 */
-  padding: 24rpx 28rpx calc(130rpx + constant(safe-area-inset-bottom)) 28rpx;
-  padding: 24rpx 28rpx calc(130rpx + env(safe-area-inset-bottom)) 28rpx;
+  /* 已是 Tab 页：底部给自定义 TabBar 留出充足空间 */
+  padding: 24rpx 28rpx calc(176rpx + constant(safe-area-inset-bottom)) 28rpx;
+  padding: 24rpx 28rpx calc(176rpx + env(safe-area-inset-bottom)) 28rpx;
   box-sizing: border-box;
   --rgm-text: var(--rgm-ink); --rgm-text-2: var(--rgm-ink-2); --rgm-text-3: var(--rgm-ink-3);
 }
@@ -10655,6 +11847,10 @@ function goToSubpage(url: string) {
   height: 280rpx;
 }
 
+.gr-cover-wrap.is-race-logo {
+  background: #0e1528;
+}
+
 .gr-cover-img {
   width: 100%;
   height: 100%;
@@ -10756,8 +11952,18 @@ function goToSubpage(url: string) {
 .gr-title-row {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
+  align-items: center;
   gap: 16rpx;
+}
+
+.gr-race-inline-logo {
+  width: 56rpx;
+  height: 56rpx;
+  border-radius: 12rpx;
+  background: #0e1528;
+  border: 1rpx solid var(--rgm-border);
+  padding: 4rpx;
+  flex-shrink: 0;
 }
 
 .gr-title {
@@ -12958,18 +14164,71 @@ function goToSubpage(url: string) {
   min-width: 0;
 }
 
+.modal-primary-banner {
+  margin: 0 28rpx 16rpx;
+  padding: 18rpx 22rpx;
+  border-radius: 18rpx;
+  background: var(--rgm-amber-tint, rgba(251, 191, 36, 0.12));
+  border: 1rpx solid var(--rgm-amber-line, rgba(251, 191, 36, 0.3));
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+}
+
+.mpb-top {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.mpb-title {
+  font-size: 26rpx;
+  font-weight: 800;
+  color: var(--rgm-amber, #f59e0b);
+}
+
+.mpb-sub {
+  font-size: 22rpx;
+  line-height: 1.45;
+  color: var(--rgm-ink-2, #a1a1aa);
+}
+
 .mcc-name-row {
   display: flex;
   align-items: center;
-  margin-bottom: 6rpx;
+  flex-wrap: wrap;
+  gap: 10rpx;
+  margin-bottom: 8rpx;
 }
 
 .mcc-name {
-  font-size: 28rpx;
+  font-size: 30rpx;
   font-weight: bold;
   color: var(--rgm-text, #ffffff);
   line-height: 1.3;
   word-break: break-all;
+}
+
+.mcc-primary-badge {
+  font-size: 21rpx;
+  font-weight: 800;
+  padding: 4rpx 12rpx;
+  border-radius: 999rpx;
+  background: var(--rgm-amber-tint, rgba(251, 191, 36, 0.16));
+  border: 1rpx solid var(--rgm-amber-line, rgba(251, 191, 36, 0.35));
+  color: var(--rgm-amber, #f59e0b);
+  flex-shrink: 0;
+}
+
+.mcc-secondary-badge {
+  font-size: 21rpx;
+  font-weight: 600;
+  padding: 4rpx 12rpx;
+  border-radius: 999rpx;
+  background: var(--rgm-tint-2, rgba(255, 255, 255, 0.08));
+  color: var(--rgm-ink-3, #71717a);
+  flex-shrink: 0;
 }
 
 .mcc-badges-row {
@@ -12981,9 +14240,9 @@ function goToSubpage(url: string) {
 }
 
 .mcc-aff-badge {
-  font-size: 19rpx;
+  font-size: 21rpx;
   font-weight: 700;
-  padding: 2rpx 12rpx;
+  padding: 4rpx 12rpx;
   border-radius: 999rpx;
   flex-shrink: 0;
 }
@@ -12996,13 +14255,13 @@ function goToSubpage(url: string) {
 }
 
 .mcc-city {
-  font-size: 20rpx;
+  font-size: 23rpx;
   color: var(--rgm-text-2, #a1a1aa);
   flex-shrink: 0;
 }
 
 .mcc-desc {
-  font-size: 20rpx;
+  font-size: 23rpx;
   color: var(--rgm-text-3, #71717a);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -13014,8 +14273,9 @@ function goToSubpage(url: string) {
 .mcc-meta {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8rpx;
-  font-size: 20rpx;
+  font-size: 23rpx;
   color: var(--rgm-text-2, #a1a1aa);
 }
 
@@ -13025,20 +14285,24 @@ function goToSubpage(url: string) {
 }
 
 .mcc-dot {
-  font-size: 20rpx;
+  font-size: 22rpx;
   color: var(--rgm-text-3, #52525b);
 }
 
 .mcc-action {
   flex-shrink: 0;
   margin-left: 12rpx;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10rpx;
 }
 
 .mcc-current-tag {
-  font-size: 22rpx;
+  font-size: 23rpx;
   color: var(--rgm-brand-text, #fc4c02);
   font-weight: bold;
-  padding: 6rpx 16rpx;
+  padding: 8rpx 18rpx;
   background: var(--rgm-brand-tint, rgba(252, 76, 2, 0.15));
   border-radius: 12rpx;
 }
@@ -13046,12 +14310,12 @@ function goToSubpage(url: string) {
 .mcc-switch-btn {
   background: var(--rgm-card-3, #27272a);
   color: var(--rgm-text, #ffffff);
-  font-size: 22rpx;
-  font-weight: 500;
+  font-size: 24rpx;
+  font-weight: 600;
   padding: 0 24rpx;
-  height: 56rpx;
-  line-height: 56rpx;
-  border-radius: 12rpx;
+  height: 60rpx;
+  line-height: 60rpx;
+  border-radius: 14rpx;
   border: 1rpx solid var(--rgm-line, rgba(255, 255, 255, 0.12));
   margin: 0;
   --rgm-text: var(--rgm-ink); --rgm-text-2: var(--rgm-ink-2); --rgm-text-3: var(--rgm-ink-3);
@@ -13060,16 +14324,31 @@ function goToSubpage(url: string) {
 .mcc-join-btn {
   background: var(--rgm-brand, #fc4c02);
   color: var(--rgm-text, #ffffff);
-  font-size: 22rpx;
+  font-size: 24rpx;
   font-weight: bold;
   padding: 0 24rpx;
-  height: 56rpx;
-  line-height: 56rpx;
-  border-radius: 12rpx;
+  height: 60rpx;
+  line-height: 60rpx;
+  border-radius: 14rpx;
   border: none;
   margin: 0;
   --rgm-text: var(--rgm-on-brand); --rgm-text-2: var(--rgm-on-brand-2); --rgm-text-3: var(--rgm-on-brand-2);
 }
+
+.mcc-set-primary-btn {
+  background: var(--rgm-blue-tint, rgba(56, 189, 248, 0.12));
+  color: var(--rgm-blue, #0284c7);
+  border: 1rpx solid var(--rgm-blue, rgba(56, 189, 248, 0.35));
+  font-size: 22rpx;
+  font-weight: 700;
+  padding: 0 18rpx;
+  height: 54rpx;
+  line-height: 54rpx;
+  border-radius: 12rpx;
+  margin: 0;
+  white-space: nowrap;
+}
+.mcc-set-primary-btn::after { border: none; }
 
 /* 顶部横向跑团切换条 */
 .clubs-switcher-wrap {
@@ -15776,12 +17055,16 @@ function goToSubpage(url: string) {
 }
 
 .table-search-input {
+  height: 68rpx;
+  min-height: 68rpx;
+  line-height: 68rpx;
   background: var(--rgm-card-2, #181b26);
   border: 1rpx solid var(--rgm-line, rgba(255, 255, 255, 0.1));
   border-radius: 14rpx;
-  padding: 10rpx 18rpx;
-  font-size: 22rpx;
+  padding: 0 20rpx;
+  font-size: 24rpx;
   color: var(--rgm-text, #ffffff);
+  box-sizing: border-box;
   --rgm-text: var(--rgm-ink); --rgm-text-2: var(--rgm-ink-2); --rgm-text-3: var(--rgm-ink-3);
 }
 
@@ -16871,6 +18154,70 @@ function goToSubpage(url: string) {
   margin-top: 80rpx;
 }
 
+.pjw-brand-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14rpx;
+  margin-bottom: 24rpx;
+}
+
+.pjw-brand-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  padding: 18rpx 20rpx;
+  border-radius: 18rpx;
+  background: var(--rgm-card-2, #18181f);
+  border: 1rpx solid var(--rgm-line, rgba(255, 255, 255, 0.1));
+}
+
+.pjw-brand-left {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  flex: 1;
+  min-width: 0;
+}
+
+.pjw-badge {
+  font-size: 20rpx;
+  font-weight: 800;
+  padding: 6rpx 14rpx;
+  border-radius: 10rpx;
+  color: #ffffff;
+  flex-shrink: 0;
+}
+
+.pjw-badge.garmin { background: #007cc3; }
+.pjw-badge.coros { background: #e11d48; }
+.pjw-badge.apple { background: #10b981; }
+
+.pjw-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+  min-width: 0;
+}
+
+.pjw-name {
+  font-size: 26rpx;
+  font-weight: 700;
+  color: var(--rgm-text, #ffffff);
+}
+
+.pjw-sub {
+  font-size: 21rpx;
+  color: var(--rgm-text-2, #a1a1aa);
+}
+
+.pjw-arrow {
+  font-size: 23rpx;
+  font-weight: 700;
+  color: #fc4c02;
+  flex-shrink: 0;
+}
+
 .qn-header {
   display: flex;
   align-items: center;
@@ -16995,28 +18342,24 @@ function goToSubpage(url: string) {
   color: #ffffff;
 }
 
-/* ── Minimalist Obsidian / Volt Light Team Page Styles ── */
-.t3-topbar {
+/* ── Redesigned Obsidian / Volt Light Team Page Styles ── */
+.t3-hero-card {
+  padding: 28rpx 30rpx;
+  margin-bottom: 24rpx;
   display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14rpx;
-  margin-bottom: 20rpx;
-  padding: 6rpx 2rpx;
+  flex-direction: column;
+  gap: 20rpx;
 }
-.t3-club-picker {
+.t3-hero-top {
   display: flex;
   flex-direction: row;
   align-items: center;
-  gap: 14rpx;
-  min-width: 0;
-  flex: 1;
+  gap: 18rpx;
 }
 .t3-club-logo {
-  width: 68rpx;
-  height: 68rpx;
-  border-radius: 20rpx;
+  width: 88rpx;
+  height: 88rpx;
+  border-radius: 22rpx;
   border: 1rpx solid var(--rgm-line);
   background: var(--rgm-card-2);
   flex-shrink: 0;
@@ -17024,111 +18367,139 @@ function goToSubpage(url: string) {
 .t3-club-meta {
   display: flex;
   flex-direction: column;
-  gap: 4rpx;
+  gap: 6rpx;
   min-width: 0;
   flex: 1;
 }
-.t3-club-name-row {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 8rpx;
-  min-width: 0;
-}
 .t3-club-name {
-  font-size: 32rpx;
+  font-size: 38rpx;
   font-weight: 800;
+  line-height: 1.25;
   color: var(--rgm-ink);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  word-break: break-all;
 }
-.t3-club-count {
-  font-size: 18rpx;
-  font-weight: 700;
-  padding: 2rpx 10rpx;
-  border-radius: 999rpx;
-  background: var(--rgm-tint-2);
+.t3-club-subline {
+  font-size: 24rpx;
+  font-weight: 500;
   color: var(--rgm-ink-2);
+}
+.t3-switch-pill {
   flex-shrink: 0;
-}
-.t3-sub-pills {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 8rpx;
-  min-width: 0;
-}
-.t3-sub-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6rpx;
-  padding: 2rpx 12rpx;
+  padding: 12rpx 20rpx;
   border-radius: 999rpx;
-  background: var(--rgm-card);
+  background: var(--rgm-card-2);
   border: 1rpx solid var(--rgm-line);
 }
-.t3-sub-pill.is-warn {
+.t3-switch-pill-txt {
+  font-size: 24rpx;
+  font-weight: 700;
+  color: var(--rgm-ink);
+  white-space: nowrap;
+}
+.t3-hero-badges {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12rpx;
+}
+.t3-badge-pill {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8rpx;
+  padding: 8rpx 18rpx;
+  border-radius: 999rpx;
+  background: var(--rgm-card-2);
+  border: 1rpx solid var(--rgm-line);
+  max-width: 100%;
+}
+.t3-badge-pill.is-gold {
+  background: var(--rgm-amber-tint);
+  border-color: var(--rgm-amber-line);
+}
+.t3-badge-pill.is-sky {
+  background: var(--rgm-blue-tint);
+  border-color: var(--rgm-blue);
+}
+.t3-badge-pill.is-warn {
   border-color: var(--rgm-amber-line);
   background: var(--rgm-amber-tint);
 }
-.t3-sub-pill-txt {
-  font-size: 19rpx;
-  font-weight: 600;
+.t3-badge-txt {
+  font-size: 23rpx;
+  font-weight: 700;
   color: var(--rgm-ink-2);
-  max-width: 240rpx;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.t3-sub-tag {
-  font-size: 20rpx;
-  color: var(--rgm-ink-3);
+.t3-badge-txt.is-gold {
+  color: var(--rgm-amber);
+}
+.t3-badge-txt.is-sky {
+  color: var(--rgm-blue);
+}
+.t3-switch-primary-link {
+  margin-left: auto;
+  font-size: 24rpx;
+  font-weight: 700;
+  color: var(--rgm-brand-text);
   white-space: nowrap;
 }
-.t3-top-actions {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 10rpx;
-  flex-shrink: 0;
+.t3-quick-bar {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12rpx;
 }
-.t3-icon-reset {
-  padding: 0;
-  margin: 0;
-  line-height: 1;
-}
-.t3-icon-reset::after { border: none; }
-.t3-role-pill {
+.t3-qa-btn {
   position: relative;
-  display: inline-flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 6rpx;
-  padding: 10rpx 18rpx;
-  border-radius: 999rpx;
-  background: var(--rgm-card);
+  height: 92rpx;
+  border-radius: 18rpx;
+  background: var(--rgm-card-2);
   border: 1rpx solid var(--rgm-line);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6rpx;
 }
-.t3-role-pill.is-coach {
+.t3-qa-btn.is-accent {
   background: var(--rgm-brand-tint);
   border-color: var(--rgm-brand-line);
 }
-.t3-role-pill.is-coach .t3-role-pill-txt {
-  color: var(--rgm-brand-text);
+.t3-qa-btn-reset {
+  margin: 0;
+  padding: 0;
+  line-height: 1;
 }
-.t3-role-pill.is-brand {
-  background: var(--rgm-brand);
-  border-color: var(--rgm-brand);
+.t3-qa-btn-reset::after { border: none; }
+.t3-qa-ico {
+  font-size: 30rpx;
+  line-height: 1;
 }
-.t3-role-pill.is-brand .t3-role-pill-txt {
-  color: #ffffff;
-}
-.t3-role-pill-txt {
-  font-size: 22rpx;
+.t3-qa-txt {
+  font-size: 24rpx;
   font-weight: 700;
   color: var(--rgm-ink);
+  line-height: 1.1;
   white-space: nowrap;
+}
+.t3-qa-txt.is-accent {
+  color: var(--rgm-brand-text);
+}
+.t3-qa-dot {
+  position: absolute;
+  top: 12rpx;
+  right: 14rpx;
+  width: 12rpx;
+  height: 12rpx;
+  border-radius: 50%;
+  background: var(--rgm-amber);
 }
 .t3-warn-dot {
   width: 12rpx;
@@ -17138,10 +18509,11 @@ function goToSubpage(url: string) {
 }
 
 .t3-ticket {
-  margin-bottom: 20rpx;
+  padding: 28rpx 30rpx;
+  margin-bottom: 24rpx;
   display: flex;
   flex-direction: column;
-  gap: 12rpx;
+  gap: 18rpx;
 }
 .t3-ticket-top {
   display: flex;
@@ -17156,40 +18528,47 @@ function goToSubpage(url: string) {
   gap: 10rpx;
 }
 .t3-ticket-badge-txt {
-  font-size: 22rpx;
+  font-size: 26rpx;
   font-weight: 700;
   color: var(--rgm-brand-text);
 }
 .t3-ticket-title {
-  font-size: 32rpx;
+  font-size: 36rpx;
   font-weight: 800;
+  line-height: 1.35;
   color: var(--rgm-ink);
 }
 .t3-ticket-meta {
   display: flex;
-  flex-direction: row;
-  flex-wrap: wrap;
-  gap: 18rpx;
+  flex-direction: column;
+  gap: 10rpx;
 }
 .t3-meta-item {
   display: flex;
   flex-direction: row;
   align-items: center;
-  gap: 8rpx;
+  gap: 10rpx;
 }
 .t3-meta-txt {
-  font-size: 22rpx;
+  font-size: 28rpx;
+  font-weight: 500;
   color: var(--rgm-ink-2);
 }
 .t3-meta-txt.highlight {
   color: var(--rgm-ink);
   font-weight: 600;
 }
+.t3-ticket-divider {
+  width: 100%;
+  height: 0;
+  border-top: 2rpx dashed var(--rgm-line);
+  margin: 4rpx 0;
+}
 .t3-ticket-actions {
   display: flex;
   flex-direction: row;
   align-items: center;
-  gap: 12rpx;
+  gap: 14rpx;
 }
 .t3-ticket-pill {
   flex: 1;
@@ -17198,22 +18577,22 @@ function goToSubpage(url: string) {
   align-items: center;
   justify-content: center;
   gap: 8rpx;
-  height: 64rpx;
-  border-radius: 16rpx;
+  height: 78rpx;
+  border-radius: 18rpx;
   background: var(--rgm-card-2);
   border: 1rpx solid var(--rgm-line);
 }
 .t3-ticket-pill.is-primary {
-  background: var(--rgm-brand-tint);
-  border-color: var(--rgm-brand-line);
+  background: var(--rgm-brand);
+  border-color: var(--rgm-brand);
 }
 .t3-ticket-pill-txt {
-  font-size: 23rpx;
+  font-size: 26rpx;
   font-weight: 700;
   color: var(--rgm-ink);
 }
 .t3-ticket-pill-txt.is-primary {
-  color: var(--rgm-brand-text);
+  color: #ffffff;
 }
 .t3-share-btn-reset {
   margin: 0;
@@ -17227,24 +18606,24 @@ function goToSubpage(url: string) {
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
-  padding: 22rpx 26rpx;
-  margin-bottom: 20rpx;
+  padding: 28rpx 30rpx;
+  margin-bottom: 24rpx;
 }
 .t3-es-left {
   display: flex;
   flex-direction: row;
   align-items: center;
-  gap: 12rpx;
+  gap: 14rpx;
 }
 .t3-es-title {
-  font-size: 26rpx;
+  font-size: 30rpx;
   font-weight: 700;
   color: var(--rgm-ink);
 }
 .t3-es-count {
-  font-size: 20rpx;
+  font-size: 24rpx;
   font-weight: 700;
-  padding: 2rpx 12rpx;
+  padding: 4rpx 14rpx;
   border-radius: 999rpx;
   background: var(--rgm-tint-2);
   color: var(--rgm-ink-2);
@@ -17255,7 +18634,7 @@ function goToSubpage(url: string) {
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 18rpx;
+  margin-bottom: 22rpx;
 }
 .t3-head-left {
   display: flex;
@@ -17264,35 +18643,38 @@ function goToSubpage(url: string) {
   gap: 10rpx;
 }
 .t3-sec-title {
-  font-size: 28rpx;
+  font-size: 34rpx;
   font-weight: 800;
   color: var(--rgm-ink);
 }
 .t3-link {
-  font-size: 23rpx;
+  font-size: 26rpx;
   font-weight: 700;
   color: var(--rgm-brand-text);
   white-space: nowrap;
 }
 .t3-count-chip {
-  font-size: 19rpx;
+  font-size: 22rpx;
   font-weight: 600;
-  padding: 2rpx 12rpx;
+  padding: 4rpx 14rpx;
   border-radius: 999rpx;
   background: var(--rgm-tint-2);
   color: var(--rgm-ink-2);
 }
 
 /* Visual #2 / #1 / #3 Podium */
-.t3-podium-card { margin-bottom: 20rpx; }
+.t3-podium-card {
+  padding: 28rpx 30rpx;
+  margin-bottom: 24rpx;
+}
 .t3-podium-stage {
   display: flex;
   flex-direction: row;
   align-items: flex-end;
   justify-content: center;
-  gap: 16rpx;
+  gap: 18rpx;
   padding-top: 8rpx;
-  margin-bottom: 16rpx;
+  margin-bottom: 20rpx;
 }
 .t3-podium-col {
   flex: 1;
@@ -17300,22 +18682,22 @@ function goToSubpage(url: string) {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6rpx;
+  gap: 8rpx;
 }
 .t3-podium-avatar {
-  width: 64rpx;
-  height: 64rpx;
+  width: 84rpx;
+  height: 84rpx;
   border-radius: 50%;
-  border: 3rpx solid var(--rgm-line);
+  border: 4rpx solid var(--rgm-line);
   background: var(--rgm-card-2);
 }
 .t3-podium-col.tier-1 .t3-podium-avatar {
-  width: 78rpx;
-  height: 78rpx;
+  width: 102rpx;
+  height: 102rpx;
   border-color: var(--rgm-brand);
 }
 .t3-podium-name {
-  font-size: 22rpx;
+  font-size: 26rpx;
   font-weight: 700;
   color: var(--rgm-ink);
   max-width: 100%;
@@ -17325,19 +18707,19 @@ function goToSubpage(url: string) {
 }
 .t3-podium-col.is-me .t3-podium-name { color: var(--rgm-brand-text); }
 .t3-podium-km {
-  font-size: 24rpx;
+  font-size: 30rpx;
   font-weight: 800;
   color: var(--rgm-ink);
   font-variant-numeric: tabular-nums;
 }
 .t3-podium-unit {
-  font-size: 18rpx;
+  font-size: 22rpx;
   font-weight: 600;
   color: var(--rgm-ink-3);
 }
 .t3-podium-pedestal {
   width: 100%;
-  border-radius: 16rpx 16rpx 8rpx 8rpx;
+  border-radius: 18rpx 18rpx 8rpx 8rpx;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -17345,14 +18727,14 @@ function goToSubpage(url: string) {
   border: 1rpx solid var(--rgm-line);
 }
 .t3-podium-col.tier-1 .t3-podium-pedestal {
-  height: 74rpx;
+  height: 86rpx;
   background: var(--rgm-brand-tint);
   border-color: var(--rgm-brand-line);
 }
-.t3-podium-col.tier-2 .t3-podium-pedestal { height: 52rpx; }
-.t3-podium-col.tier-3 .t3-podium-pedestal { height: 40rpx; }
+.t3-podium-col.tier-2 .t3-podium-pedestal { height: 64rpx; }
+.t3-podium-col.tier-3 .t3-podium-pedestal { height: 52rpx; }
 .t3-podium-rank {
-  font-size: 22rpx;
+  font-size: 26rpx;
   font-weight: 800;
   color: var(--rgm-ink-2);
 }
@@ -17362,42 +18744,46 @@ function goToSubpage(url: string) {
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
-  padding: 14rpx 20rpx;
-  border-radius: 16rpx;
+  padding: 20rpx 24rpx;
+  border-radius: 18rpx;
   background: var(--rgm-brand-tint);
   border: 1rpx solid var(--rgm-brand-line);
 }
 .t3-my-rank-pos {
-  font-size: 25rpx;
+  font-size: 28rpx;
   font-weight: 800;
   color: var(--rgm-brand-text);
 }
 .t3-my-rank-meta {
-  font-size: 22rpx;
+  font-size: 26rpx;
+  font-weight: 500;
   color: var(--rgm-ink-2);
   font-variant-numeric: tabular-nums;
 }
 
 /* 2-Row Feed Preview */
-.t3-feed-card { margin-bottom: 20rpx; }
+.t3-feed-card {
+  padding: 28rpx 30rpx;
+  margin-bottom: 24rpx;
+}
 .t3-feed-list {
   display: flex;
   flex-direction: column;
-  gap: 12rpx;
+  gap: 16rpx;
 }
 .t3-feed-row {
   display: flex;
   flex-direction: row;
   align-items: center;
-  gap: 14rpx;
-  padding: 14rpx 16rpx;
-  border-radius: 18rpx;
+  gap: 16rpx;
+  padding: 20rpx 22rpx;
+  border-radius: 20rpx;
   background: var(--rgm-card-2);
   border: 1rpx solid var(--rgm-line);
 }
 .t3-feed-avatar {
-  width: 56rpx;
-  height: 56rpx;
+  width: 72rpx;
+  height: 72rpx;
   border-radius: 50%;
   flex-shrink: 0;
 }
@@ -17406,133 +18792,107 @@ function goToSubpage(url: string) {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 4rpx;
+  gap: 6rpx;
 }
 .t3-feed-top {
   display: flex;
   flex-direction: row;
   align-items: center;
-  gap: 8rpx;
+  gap: 10rpx;
 }
 .t3-feed-author {
-  font-size: 24rpx;
+  font-size: 28rpx;
   font-weight: 700;
   color: var(--rgm-ink);
 }
 .t3-feed-coach-tag {
-  font-size: 18rpx;
+  font-size: 22rpx;
   font-weight: 700;
-  padding: 2rpx 8rpx;
+  padding: 2rpx 10rpx;
   border-radius: 8rpx;
   background: var(--rgm-green-tint);
   color: var(--rgm-green);
 }
 .t3-feed-sub {
-  font-size: 20rpx;
+  font-size: 24rpx;
   color: var(--rgm-ink-3);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .t3-feed-km {
-  font-size: 26rpx;
+  font-size: 32rpx;
   font-weight: 800;
   color: var(--rgm-ink);
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
+  margin-left: 12rpx;
 }
 
-/* Single-Row Mentorship Avatar Ring Strip */
-.t3-mentor-card { margin-bottom: 20rpx; }
-.t3-mentor-strip {
-  display: flex;
-  flex-direction: row;
-  flex-wrap: wrap;
-  gap: 14rpx;
-}
-.t3-mentor-chip {
-  flex: 1;
-  min-width: 260rpx;
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 12rpx;
-  padding: 12rpx 14rpx;
-  border-radius: 18rpx;
-  background: var(--rgm-card-2);
-  border: 1rpx solid var(--rgm-line);
-}
-.t3-ring {
-  width: 60rpx;
-  height: 60rpx;
-  border-radius: 50%;
-  padding: 3rpx;
-  flex-shrink: 0;
-  border: 3rpx solid var(--rgm-green);
-}
-.t3-ring.is-amber { border-color: var(--rgm-amber); }
-.t3-ring.is-red { border-color: var(--rgm-red); }
-.t3-ring.is-blue { border-color: var(--rgm-blue); }
-.t3-ring-img {
-  width: 100%;
-  height: 100%;
-  border-radius: 50%;
-}
-.t3-mentor-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 2rpx;
-  min-width: 0;
-}
-.t3-mentor-name {
-  font-size: 24rpx;
-  font-weight: 700;
-  color: var(--rgm-ink);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.t3-mentor-sub {
-  font-size: 20rpx;
-  color: var(--rgm-ink-3);
-}
-.t3-mentor-empty-row {
-  display: flex;
-  flex-direction: row;
-  gap: 14rpx;
-}
-
-/* Subtle 1-Line Utility Row */
-.t3-utility-row {
-  display: flex;
-  flex-direction: row;
-  flex-wrap: wrap;
-  gap: 12rpx;
+/* 4-Column Structured Services Grid Card */
+.t3-services-card {
+  padding: 28rpx 30rpx;
   margin-bottom: 24rpx;
 }
-.t3-util-chip {
-  flex: 1;
-  min-width: 120rpx;
+.t3-services-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 20rpx 12rpx;
+}
+.t3-service-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10rpx;
+}
+.t3-service-icon-box {
+  position: relative;
+  width: 76rpx;
+  height: 76rpx;
+  border-radius: 22rpx;
+  background: var(--rgm-card-2);
+  border: 1rpx solid var(--rgm-line);
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 60rpx;
-  padding: 0 14rpx;
-  border-radius: 16rpx;
-  background: var(--rgm-card);
-  border: 1rpx solid var(--rgm-line);
 }
-.t3-util-chip.is-danger {
+.t3-service-icon-box.is-brand {
+  background: var(--rgm-brand-tint);
+  border-color: var(--rgm-brand-line);
+}
+.t3-service-icon-box.is-danger {
   background: var(--rgm-red-tint);
   border-color: var(--rgm-red-line);
 }
-.t3-util-txt {
-  font-size: 22rpx;
+.t3-service-ico {
+  font-size: 34rpx;
+  line-height: 1;
+}
+.t3-service-badge {
+  position: absolute;
+  top: -8rpx;
+  right: -10rpx;
+  min-width: 32rpx;
+  height: 32rpx;
+  padding: 0 8rpx;
+  border-radius: 999rpx;
+  background: var(--rgm-brand);
+  color: #ffffff;
+  font-size: 20rpx;
+  font-weight: 800;
+  line-height: 32rpx;
+  text-align: center;
+}
+.t3-service-label {
+  font-size: 24rpx;
   font-weight: 600;
   color: var(--rgm-ink-2);
+  text-align: center;
   white-space: nowrap;
 }
-.t3-util-txt.is-danger { color: var(--rgm-red); }
+.t3-service-label.is-danger {
+  color: var(--rgm-red);
+}
 
 /* D1 Unjoined Mode */
 .d1-hero-card {
@@ -17714,4 +19074,368 @@ function goToSubpage(url: string) {
 }
 .danger-confirm-btn::after { border: none; }
 
+/* ── 限时赛事参加者团、开放约跑范围与入团抽屉样式 ── */
+.squad-hero-banner {
+  padding: 22rpx 24rpx;
+  margin-bottom: 20rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 10rpx;
+  border: 1.5rpx solid var(--rgm-brand-line, var(--rgm-line));
+}
+.shb-top-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10rpx;
+  flex-wrap: wrap;
+}
+.shb-pill-race {
+  font-size: 21rpx;
+  font-weight: 700;
+  color: var(--rgm-brand);
+  background: var(--rgm-brand-tint, var(--rgm-tint));
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
+}
+.shb-countdown-pill {
+  font-size: 21rpx;
+  font-weight: 700;
+  color: var(--rgm-green);
+  background: var(--rgm-green-dim, var(--rgm-tint));
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
+}
+.shb-countdown-pill.is-post {
+  color: var(--rgm-amber);
+  background: var(--rgm-tint);
+}
+.shb-title {
+  font-size: 31rpx;
+  font-weight: 800;
+  color: var(--rgm-text);
+}
+.shb-sub {
+  font-size: 22rpx;
+  color: var(--rgm-text-2);
+  line-height: 1.45;
+}
+.shb-actions {
+  display: flex;
+  gap: 12rpx;
+  margin-top: 6rpx;
+}
+.shb-btn-primary {
+  flex: 1.3;
+  height: 70rpx;
+  line-height: 70rpx;
+  border-radius: 14rpx;
+  background: var(--rgm-brand);
+  color: var(--rgm-on-brand, #ffffff);
+  font-size: 24rpx;
+  font-weight: 700;
+  border: none;
+  margin: 0;
+}
+.shb-btn-secondary {
+  flex: 0.9;
+  height: 70rpx;
+  line-height: 70rpx;
+  border-radius: 14rpx;
+  background: var(--rgm-card-2);
+  color: var(--rgm-text);
+  border: 1rpx solid var(--rgm-line);
+  font-size: 24rpx;
+  font-weight: 600;
+  margin: 0;
+}
+.race-squad-group-block,
+.race-squad-group-sec {
+  margin-bottom: 18rpx;
+}
+.squad-more-link {
+  font-size: 22rpx;
+  font-weight: 700;
+  color: var(--rgm-brand);
+}
+.race-squad-tag,
+.race-squad-aff {
+  background: var(--rgm-brand-tint, var(--rgm-tint)) !important;
+  color: var(--rgm-brand) !important;
+}
+.is-race-squad-card {
+  border-color: var(--rgm-brand-line, var(--rgm-line)) !important;
+}
+.open-scope-opt {
+  padding: 16rpx 18rpx;
+  border-radius: 14rpx;
+  background: var(--rgm-card-2);
+  border: 1.5rpx solid var(--rgm-line);
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+}
+.open-scope-opt.active {
+  border-color: var(--rgm-brand);
+  background: var(--rgm-tint);
+}
+.oso-title {
+  font-size: 24rpx;
+  font-weight: 700;
+  color: var(--rgm-text);
+}
+.oso-desc {
+  font-size: 21rpx;
+  color: var(--rgm-text-2);
+}
+.plaza-toggle-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12rpx;
+  margin-top: 12rpx;
+  padding: 14rpx 16rpx;
+  border-radius: 14rpx;
+  background: var(--rgm-card-2);
+  border: 1rpx solid var(--rgm-line);
+}
+.plaza-checkbox {
+  width: 34rpx;
+  height: 34rpx;
+  border-radius: 8rpx;
+  border: 2rpx solid var(--rgm-text-3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22rpx;
+  font-weight: 800;
+  color: var(--rgm-on-brand, #ffffff);
+  flex-shrink: 0;
+  margin-top: 2rpx;
+}
+.plaza-checkbox.checked {
+  background: var(--rgm-brand);
+  border-color: var(--rgm-brand);
+}
+.plaza-text-col {
+  display: flex;
+  flex-direction: column;
+  gap: 2rpx;
+  flex: 1;
+}
+.plaza-title {
+  font-size: 24rpx;
+  font-weight: 700;
+  color: var(--rgm-text);
+}
+.plaza-sub {
+  font-size: 21rpx;
+  color: var(--rgm-text-3);
+}
+.squad-join-drawer {
+  width: 100%;
+  background: var(--rgm-card);
+  border-top: 1rpx solid var(--rgm-line);
+  border-radius: 28rpx 28rpx 0 0;
+  padding: 18rpx 28rpx 44rpx;
+  box-sizing: border-box;
+}
+.sjd-handle {
+  width: 72rpx;
+  height: 8rpx;
+  border-radius: 999rpx;
+  background: var(--rgm-line);
+  margin: 0 auto 14rpx;
+}
+.sjd-rule-bar {
+  font-size: 22rpx;
+  color: var(--rgm-brand);
+  background: var(--rgm-tint);
+  padding: 10rpx 14rpx;
+  border-radius: 12rpx;
+}
+.sjd-pace-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10rpx;
+  margin-bottom: 18rpx;
+}
+.sjd-pace-chip {
+  padding: 10rpx 18rpx;
+  border-radius: 12rpx;
+  background: var(--rgm-card-2);
+  border: 1rpx solid var(--rgm-line);
+  font-size: 23rpx;
+  color: var(--rgm-text-2);
+}
+.sjd-pace-chip.active {
+  background: var(--rgm-brand);
+  color: var(--rgm-on-brand, #ffffff);
+  border-color: var(--rgm-brand);
+  font-weight: 700;
+}
+
+.shb-reg-warn {
+  margin-top: 12rpx;
+  padding: 12rpx 16rpx;
+  border-radius: 12rpx;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1rpx solid rgba(245, 158, 11, 0.4);
+}
+.shb-reg-warn-txt {
+  font-size: 22rpx;
+  line-height: 1.45;
+  color: #d97706;
+  font-weight: 600;
+}
+.shb-btn-warn {
+  background: #f59e0b;
+  color: #18181b;
+  font-size: 24rpx;
+  font-weight: 800;
+  border-radius: 14rpx;
+  padding: 0 22rpx;
+  height: 68rpx;
+  line-height: 68rpx;
+  border: none;
+}
+.trm-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 999;
+  background: rgba(0, 0, 0, 0.72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28rpx;
+}
+.trm-card {
+  width: 100%;
+  max-height: 84vh;
+  background: var(--rgm-card, #18181c);
+  border: 1rpx solid var(--rgm-line, rgba(255, 255, 255, 0.12));
+  border-radius: 24rpx;
+  padding: 26rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 16rpx;
+}
+.trm-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14rpx;
+}
+.trm-title {
+  display: block;
+  font-size: 32rpx;
+  font-weight: 800;
+  color: var(--rgm-text, #ffffff);
+}
+.trm-sub {
+  display: block;
+  font-size: 23rpx;
+  color: var(--rgm-text-3, #a1a1aa);
+  margin-top: 4rpx;
+}
+.trm-close {
+  font-size: 34rpx;
+  color: var(--rgm-text-3, #a1a1aa);
+  padding: 4rpx 8rpx;
+}
+.trm-scroll {
+  max-height: 58vh;
+}
+.trm-warn-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+  padding: 18rpx;
+  border-radius: 14rpx;
+  background: rgba(245, 158, 11, 0.15);
+  border: 1rpx solid rgba(245, 158, 11, 0.4);
+  margin-bottom: 14rpx;
+}
+.trm-warn-title {
+  font-size: 25rpx;
+  font-weight: 800;
+  color: #f59e0b;
+}
+.trm-warn-desc {
+  font-size: 23rpx;
+  line-height: 1.5;
+  color: var(--rgm-text-2, #d4d4d8);
+}
+.trm-guide-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+  padding: 18rpx;
+  border-radius: 14rpx;
+  background: var(--rgm-card-2, #202026);
+  border: 1rpx solid var(--rgm-line, rgba(255, 255, 255, 0.1));
+  margin-bottom: 14rpx;
+}
+.trm-guide-label {
+  font-size: 24rpx;
+  font-weight: 800;
+  color: var(--rgm-text, #ffffff);
+}
+.trm-guide-txt {
+  font-size: 23rpx;
+  line-height: 1.6;
+  color: var(--rgm-text-2, #d4d4d8);
+  white-space: pre-wrap;
+}
+.trm-qr-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8rpx;
+  padding: 20rpx;
+  border-radius: 16rpx;
+  background: #ffffff;
+  margin-bottom: 14rpx;
+}
+.trm-qr-img {
+  width: 320rpx;
+  height: 320rpx;
+  border-radius: 12rpx;
+}
+.trm-qr-title {
+  font-size: 24rpx;
+  font-weight: 800;
+  color: #18181b;
+  text-align: center;
+}
+.trm-qr-sub {
+  font-size: 21rpx;
+  color: #52525b;
+  text-align: center;
+}
+.trm-footer {
+  display: flex;
+  gap: 12rpx;
+}
+.trm-btn-primary {
+  flex: 1;
+  background: #fc4c02;
+  color: #ffffff;
+  font-size: 26rpx;
+  font-weight: 800;
+  border-radius: 14rpx;
+  height: 76rpx;
+  line-height: 76rpx;
+  border: none;
+}
+.trm-btn-secondary {
+  background: var(--rgm-card-2, #202026);
+  color: var(--rgm-text, #ffffff);
+  font-size: 26rpx;
+  font-weight: 700;
+  border-radius: 14rpx;
+  padding: 0 28rpx;
+  height: 76rpx;
+  line-height: 76rpx;
+  border: 1rpx solid var(--rgm-line, rgba(255, 255, 255, 0.1));
+}
 </style>

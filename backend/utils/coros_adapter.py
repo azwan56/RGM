@@ -1411,9 +1411,11 @@ class CorosAdapter:
             return None
         dist_cm = float(item.get("distance") or 0.0)
         time_cs = float(item.get("time") or item.get("totalLength") or 0.0)
+        pause_s = round(max(0.0, float(item.get("pauseTime") or 0.0) / 100.0), 1)
         dist_m = round(dist_cm / 100.0, 1)
         dur_s = round(time_cs / 100.0, 1)
-        if dist_m <= 1.0 and dur_s <= 1.0:
+        stage_code = int(item.get("sportStage") or item.get("intensityType") or 0)
+        if dist_m <= 1.0 and dur_s <= 1.0 and not (stage_code == 3 and pause_s >= 10.0) and pause_s <= 5.0:
             return None
 
         raw_pace = item.get("avgPace") or item.get("avgMoveSpeed") or item.get("avgSpeed")
@@ -1462,7 +1464,8 @@ class CorosAdapter:
             "lap_index": int(item.get("lapIndex") or default_idx),
             "distance_m": dist_m,
             "duration_s": dur_s,
-            "elapsed_s": round((dur_s + float(item.get("pauseTime") or 0.0) / 100.0), 1),
+            "elapsed_s": round(dur_s + pause_s, 1),
+            "pause_s": pause_s,
             "pace_sec": p_sec,
             "pace_str": f"{p_sec // 60}:{p_sec % 60:02d}/km" if p_sec else "—",
             "gap_sec": gap_sec,
@@ -1610,6 +1613,23 @@ class CorosAdapter:
                     "elevation_m": elev_m,
                 })
 
+        pause_events: List[Dict[str, Any]] = []
+        for p_idx in range(1, len(raw_telemetry)):
+            prev_pt = raw_telemetry[p_idx - 1]
+            curr_pt = raw_telemetry[p_idx]
+            ep = prev_pt.get("elapsed_s")
+            ec = curr_pt.get("elapsed_s")
+            if ep is None or ec is None or ec <= ep:
+                continue
+            dp = float(prev_pt.get("dist_km") or 0.0)
+            dc = float(curr_pt.get("dist_km") or 0.0)
+            if (ec - ep) >= 18.0 and (dc - dp) <= 0.025:
+                pause_events.append({
+                    "at_km": round(dp, 2),
+                    "pause_s": round(ec - ep, 1),
+                    "elapsed_s": round(ep, 1),
+                })
+
         sampled_points = downsample_points(gcj_points, max_points=250) if gcj_points else []
         sampled_elevation = downsample_points(raw_profile, max_points=120) if raw_profile else []
         sampled_telemetry = downsample_points(raw_telemetry, max_points=240) if raw_telemetry else []
@@ -1651,6 +1671,8 @@ class CorosAdapter:
             "laps": primary_laps,
             "km_splits": km_splits or primary_laps,
             "structured_splits": structured_laps,
+            "pause_events": pause_events,
+            "total_pause_s": round(sum(e["pause_s"] for e in pause_events), 1),
         }
         if sampled_points:
             min_lat = min(p["latitude"] for p in sampled_points)

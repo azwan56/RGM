@@ -23,7 +23,6 @@ import sqlite3
 from typing import Any, Dict, List, Optional, Tuple
 
 from utils.canova_holistic_critique import (
-    _is_rest_day_dict,
     _is_trail_record,
     _parse_iso_date,
     _sanitize_daily_health_row,
@@ -435,7 +434,6 @@ def _build_captain_cheer_text(
     had_prev_hard_48h: bool,
     tsb_post: float,
     overnight_low_recovery: bool,
-    planned_day: Optional[Dict[str, Any]],
     matched_event: Optional[Dict[str, Any]],
     matched_race: Optional[Dict[str, Any]],
     upcoming_race: Optional[Dict[str, Any]],
@@ -519,44 +517,6 @@ def _build_captain_cheer_text(
                 f"今天{ev_label}（{dist_str}）和大家一起并肩突破，合练涨功力！感谢积极参与！",
                 f"合练氛围拉满！谢谢准时打卡{ev_label}，顺利完成{dist_str}！",
             ])
-    elif planned_day and not _is_rest_day_dict(planned_day) and float(planned_day.get("distance_km") or 0.0) >= 2.0:
-        plan_km = float(planned_day.get("distance_km") or 0.0)
-        plan_km_str = _fmt_km_cn(plan_km)
-        plan_title = _shorten_short_title(planned_day.get("title"), max_len=8)
-        ratio = dist_km / max(0.5, plan_km)
-        if ratio >= 0.82:
-            scenario = "plan_completed"
-            if is_captain_self:
-                opener = _pick_variant(seed, 2, [
-                    f"顺利拿下今天的课表{plan_km_str}，自己先带头打卡表率，大家一起加油！",
-                    f"今天的课表{plan_km_str}准时交卷，跟全团伙伴并肩进步！",
-                ])
-            elif runner_name:
-                opener = _pick_variant(seed, 2, [
-                    f"太强了，完成了今天的课表{plan_km_str}，{runner_name}加油！",
-                    f"执行力满分！{runner_name}稳稳拿下了今天的课表{plan_km_str}{f'（{plan_title}）' if plan_title else ''}，继续加油！",
-                    f"今天{plan_km_str}的课表{runner_name}完美兑现，节奏拿捏得很稳，{runner_name}加油！",
-                ])
-            else:
-                opener = _pick_variant(seed, 2, [
-                    f"太强了，完成了今天的课表{plan_km_str}，继续加油！",
-                    f"执行力满分！稳稳拿下了今天的课表{plan_km_str}{f'（{plan_title}）' if plan_title else ''}，太棒了！",
-                    f"今天{plan_km_str}的课表完美兑现，节奏拿捏得很稳，继续加油！",
-                ])
-        else:
-            scenario = "plan_adjusted"
-            if is_captain_self:
-                opener = f"今天稳稳跑完{dist_str}，顺应体感灵活微调课表节奏，健康持久奔跑最重要！"
-            elif runner_name:
-                opener = _pick_variant(seed, 2, [
-                    f"很棒！{runner_name}今天扎实跑完{dist_str}，能倾听身体体感灵活调整课表，这份自律和清醒太难得了，加油！",
-                    f"为你点赞，{runner_name}完成{dist_str}！懂得结合当下状态把控课表节奏才是长跑高手，{runner_name}继续加油！",
-                ])
-            else:
-                opener = _pick_variant(seed, 2, [
-                    f"很棒！今天扎实跑完{dist_str}，能倾听身体体感灵活调整课表，这份自律和清醒太难得了，加油！",
-                    f"为你点赞，顺利完成{dist_str}！懂得结合当下状态把控课表节奏才是长跑高手，继续加油！",
-                ])
     elif is_trail:
         scenario = "trail"
         elev_int = int(round(elev_gain))
@@ -576,7 +536,10 @@ def _build_captain_cheer_text(
     elif dist_km >= 16.0:
         scenario = "long_run"
         if is_captain_self:
-            opener = f"周末长距离{dist_str}顺利拿下，稳步积累有氧里程，跟伙伴们一起冲！"
+            if act_date and act_date.weekday() >= 5:
+                opener = f"周末长距离{dist_str}顺利拿下，稳步积累有氧里程，跟伙伴们一起冲！"
+            else:
+                opener = f"长距离{dist_str}顺利拿下，稳步积累有氧里程，跟伙伴们一起冲！"
         elif runner_name:
             opener = _pick_variant(seed, 4, [
                 f"耐力大片上线！{runner_name}稳稳拿下{dist_str}长距离拉练，这份韧劲真棒，{runner_name}加油！",
@@ -743,6 +706,9 @@ def _is_event_for_club(ev_row: Dict[str, Any], club_id: str) -> bool:
 
 _CLUB_EVENTS_ORG_COLS_CACHE: Dict[str, str] = {}
 
+# Feature disabled: automatic commentary in the name of the club captain has been retired.
+CAPTAIN_CHEER_ENABLED: bool = False
+
 
 def enrich_activities_with_captain_cheer(
     activities: List[Dict[str, Any]],
@@ -753,8 +719,15 @@ def enrich_activities_with_captain_cheer(
     """
     Batch-enriches a list of activity dictionaries in-place with public
     `captain_cheer` and `captain_cheer_meta` using 1 SQLite read connection.
+    Currently retired (`CAPTAIN_CHEER_ENABLED = False`): clears fields to None with zero DB queries.
     """
     if not activities:
+        return activities
+    if not CAPTAIN_CHEER_ENABLED:
+        for act in activities:
+            if isinstance(act, dict):
+                act["captain_cheer"] = None
+                act["captain_cheer_meta"] = None
         return activities
 
     import utils.local_store as ls
@@ -859,7 +832,6 @@ def enrich_activities_with_captain_cheer(
     profiles_map: Dict[str, Dict[str, Any]] = {}
     acts_by_uid: Dict[str, List[Dict[str, Any]]] = {}
     health_by_uid: Dict[str, List[Dict[str, Any]]] = {}
-    plans_by_uid: Dict[str, List[Dict[str, Any]]] = {}
     events_by_uid: Dict[str, List[Dict[str, Any]]] = {}
     races_by_uid: Dict[str, List[Dict[str, Any]]] = {}
     captain_meta_by_club: Dict[str, Dict[str, str]] = {}
@@ -985,31 +957,7 @@ def enrich_activities_with_captain_cheer(
             except Exception as he:
                 logger.debug(f"[captain_cheer] daily_health batch query skipped: {he}")
 
-        # 4. Batch fetch active/published training plans
-        if all_runner_aliases:
-            ph = ",".join(["?"] * len(all_runner_aliases))
-            try:
-                cur.execute(
-                    f"""
-                    SELECT user_id, status, schedule_data
-                    FROM training_plans
-                    WHERE user_id IN ({ph}) AND status IN ('active', 'published')
-                    ORDER BY CASE WHEN status = 'active' THEN 0 ELSE 1 END, updated_at DESC
-                    """,
-                    all_runner_aliases,
-                )
-                for r in cur.fetchall():
-                    cu = alias_to_canon.get(str(r["user_id"]), str(r["user_id"]))
-                    try:
-                        sched = json.loads(r["schedule_data"] or "{}")
-                    except Exception:
-                        sched = {}
-                    if isinstance(sched, dict):
-                        plans_by_uid.setdefault(cu, []).append(sched)
-            except Exception as pe:
-                logger.debug(f"[captain_cheer] training_plans batch query skipped: {pe}")
-
-        # 5. Batch fetch club event check-ins / group runs
+        # 4. Batch fetch club event check-ins / group runs
         if all_runner_aliases:
             ph = ",".join(["?"] * len(all_runner_aliases))
             try:
@@ -1042,7 +990,7 @@ def enrich_activities_with_captain_cheer(
             except Exception as ee:
                 logger.debug(f"[captain_cheer] club_events batch query skipped: {ee}")
 
-        # 6. Batch fetch race_plans
+        # 5. Batch fetch race_plans
         if all_runner_aliases:
             ph = ",".join(["?"] * len(all_runner_aliases))
             try:
@@ -1072,18 +1020,6 @@ def enrich_activities_with_captain_cheer(
                 conn.close()
             except Exception:
                 pass
-
-    # Index scheduled days per runner for O(1) date lookup
-    plan_day_index: Dict[str, Dict[str, Dict[str, Any]]] = {}
-    for cu, scheds in plans_by_uid.items():
-        day_map: Dict[str, Dict[str, Any]] = {}
-        for sched in scheds:
-            for w in sched.get("weeks") or []:
-                for d in w.get("days") or []:
-                    d_iso = str(d.get("date") or "")[:10]
-                    if len(d_iso) == 10 and d_iso not in day_map:
-                        day_map[d_iso] = d
-        plan_day_index[cu] = day_map
 
     # Pre-build per-runner daily TRIMP series cache so TSB calculation is O(N) once per runner
     def _compute_runner_metrics_for_date(
@@ -1238,7 +1174,6 @@ def enrich_activities_with_captain_cheer(
                     break
 
         act_iso = act_d.isoformat() if act_d else ""
-        planned_day = plan_day_index.get(canon_uid, {}).get(act_iso) if act_iso else None
 
         # Matched club event / group run
         matched_event = None
@@ -1285,7 +1220,6 @@ def enrich_activities_with_captain_cheer(
             had_prev_hard_48h=had_prev_hard_48h,
             tsb_post=tsb_post,
             overnight_low_recovery=overnight_low_recovery,
-            planned_day=planned_day,
             matched_event=matched_event,
             matched_race=matched_race,
             upcoming_race=upcoming_race,

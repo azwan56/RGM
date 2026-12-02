@@ -117,7 +117,7 @@ export async function renderClubInvitePosterCanvas(d: any): Promise<HTMLCanvasEl
   drawRoundedRectWeb(ctx, 44, 36, 360, 42, 21, "rgba(252, 76, 2, 0.16)", "rgba(252, 76, 2, 0.45)");
   ctx.font = "bold 18px sans-serif";
   ctx.fillStyle = "#ff7a45";
-  ctx.fillText("💌 万跑跑团助手 · 官方入团邀请卡", 64, 63);
+  ctx.fillText("💌 万跑团 · 官方入团邀请卡", 64, 63);
 
   ctx.font = "900 30px sans-serif";
   ctx.fillStyle = "#ffffff";
@@ -167,7 +167,7 @@ export async function renderClubInvitePosterCanvas(d: any): Promise<HTMLCanvasEl
 
   ctx.font = "900 38px sans-serif";
   ctx.fillStyle = "#ffffff";
-  ctx.fillText((d.name || "万跑跑团助手").slice(0, 15), 76, contentStartY);
+  ctx.fillText((d.name || "万跑团").slice(0, 15), 76, contentStartY);
 
   let badgeX = 76;
   const badgeY = contentStartY + 18;
@@ -264,7 +264,7 @@ export async function renderClubInvitePosterCanvas(d: any): Promise<HTMLCanvasEl
 
   ctx.font = "900 28px sans-serif";
   ctx.fillStyle = "#ffffff";
-  ctx.fillText("打开「万跑跑团助手」小程序", 72, fY + 98);
+  ctx.fillText("打开「万跑团」小程序", 72, fY + 98);
 
   ctx.font = "17px sans-serif";
   ctx.fillStyle = "#9ca3af";
@@ -351,11 +351,12 @@ export async function renderClubReportPosterCanvas(rep: any, isLight: boolean): 
   ctx.fillStyle = isLight ? "#b45309" : "#ffd700";
   const trailTagCanvas =
     rep.trail_mode === "exclude_pace"
-      ? " · 仅去除越野配速"
+      ? " · 已去除越野及>9'00\"/km配速"
       : rep.trail_mode === "exclude_all"
-      ? " · 去除越野跑量与配速"
+      ? " · 已去除越野及>9'00\"/km跑量与配速"
       : "";
-  ctx.fillText(`${rep.period_label} · ${rep.date_range_str}${trailTagCanvas}`, 40, 172);
+  const scopeTagCanvas = rep.member_scope === "primary_only" ? " · 仅主跑团成员" : rep.member_scope === "all" ? " · 全员" : "";
+  ctx.fillText(`${rep.period_label} · ${rep.date_range_str}${scopeTagCanvas}${trailTagCanvas}`, 40, 172);
 
   ctx.beginPath();
   ctx.moveTo(40, 195);
@@ -555,15 +556,15 @@ export async function renderClubReportPosterCanvas(rep: any, isLight: boolean): 
 
   ctx.font = "bold 18px sans-serif";
   ctx.fillStyle = "#fc4c02";
-  ctx.fillText("🏃 万跑跑团助手 · 跑团官方认证战报", 64, fY + 42);
+  ctx.fillText("🏃 万跑团 · 跑团官方认证战报", 64, fY + 42);
 
   ctx.font = "900 24px sans-serif";
   ctx.fillStyle = metricVal;
-  ctx.fillText("微信扫码打开万跑跑团助手小程序", 64, fY + 78);
+  ctx.fillText("微信扫码打开万跑团小程序", 64, fY + 78);
 
   ctx.font = "16px sans-serif";
   ctx.fillStyle = isLight ? "#475569" : "#9ca3af";
-  ctx.fillText("万跑跑团助手 · 科学耐力训练与跑团系统 · 官方认证战报", 64, fY + 112);
+  ctx.fillText("万跑团 · 科学耐力训练与跑团系统 · 官方认证战报", 64, fY + 112);
 
   const qrSrc = rep.qrcode_base64
     ? `data:image/jpeg;base64,${rep.qrcode_base64}`

@@ -599,11 +599,11 @@ export default function PersonalReportModal({
 
     ctx.font = "bold 18px sans-serif";
     ctx.fillStyle = "#fc4c02";
-    ctx.fillText("🏃 万跑跑团助手 · 科学耐力训练系统", 64, fY + 42);
+    ctx.fillText("🏃 万跑团 · 科学耐力训练系统", 64, fY + 42);
 
     ctx.font = "900 24px sans-serif";
     ctx.fillStyle = metricValColor;
-    ctx.fillText("微信扫码打开万跑跑团助手小程序", 64, fY + 80);
+    ctx.fillText("微信扫码打开万跑团小程序", 64, fY + 80);
 
     ctx.font = "16px sans-serif";
     ctx.fillStyle = isLight ? "#475569" : "#9ca3af";
@@ -1002,10 +1002,10 @@ export default function PersonalReportModal({
                   <div className="flex items-center justify-between gap-4 pt-4 border-t border-white/10">
                     <div className="space-y-1">
                       <div className="text-[11px] font-bold text-[#fc4c02]">
-                        🏃 万跑跑团助手 · 科学耐力训练系统
+                        🏃 万跑团 · 科学耐力训练系统
                       </div>
                       <div className="text-sm font-black text-white">
-                        微信扫码打开万跑跑团助手小程序
+                        微信扫码打开万跑团小程序
                       </div>
                       <div className="text-[11px] text-zinc-400">
                         佳明/高驰手表自动同步 · 科学耐力训练与周期复盘
@@ -1020,7 +1020,7 @@ export default function PersonalReportModal({
                                 ? `data:image/jpeg;base64,${reportData.qrcode_base64}`
                                 : reportData.qrcode_url
                             }
-                            alt="万跑跑团小程序码"
+                            alt="万跑团小程序码"
                             className="w-16 h-16 sm:w-20 sm:h-20 object-contain"
                           />
                         </div>

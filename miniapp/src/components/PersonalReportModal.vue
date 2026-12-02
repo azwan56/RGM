@@ -238,16 +238,16 @@
 
             <!-- Practical Coach Critique -->
             <view class="prm-critique-box">
-              <text class="prm-critique-title">💡 教练周期实战复盘与建议（AI生成）</text>
+              <text class="prm-critique-title">💡 教练周期实战复盘与建议</text>
               <text class="prm-critique-txt">{{ reportData.canova_critique }}</text>
-              <text style="display:block;margin-top:8rpx;font-size:19rpx;color:var(--rgm-text-3);">本复盘内容由人工智能（AI）生成，仅供参考</text>
+              <text style="display:block;margin-top:8rpx;font-size:19rpx;color:var(--rgm-text-3);">基于本周期运动数据汇总分析，仅供参考</text>
             </view>
 
             <!-- Footer QR Code (Pure Miniapp QR, no club invite) -->
             <view class="prm-footer-qr">
               <view class="prm-fq-left">
-                <text class="prm-fq-brand">🏃 万跑跑团助手 · 科学耐力训练系统</text>
-                <text class="prm-fq-main">微信扫码打开万跑跑团助手小程序</text>
+                <text class="prm-fq-brand">🏃 万跑团 · 科学耐力训练系统</text>
+                <text class="prm-fq-main">微信扫码打开万跑团小程序</text>
                 <text class="prm-fq-sub">佳明/高驰手表自动同步 · 科学耐力训练与周期复盘</text>
               </view>
               <view v-if="qrDisplaySrc" class="prm-fq-right">
@@ -902,7 +902,7 @@ function generatePersonalPosterImage(): Promise<string> {
     );
     ctx.setFontSize(22);
     ctx.setFillStyle(isLight ? "#0F172A" : "#c084fc");
-    ctx.fillText("💡 教练周期复盘建议（AI生成，仅供参考）", 62, crY + 38);
+    ctx.fillText("💡 教练周期复盘建议（仅供参考）", 62, crY + 38);
 
     ctx.setFontSize(18);
     ctx.setFillStyle(isLight ? "#334155" : "#e4e4e7");
@@ -923,11 +923,11 @@ function generatePersonalPosterImage(): Promise<string> {
 
     ctx.setFontSize(18);
     ctx.setFillStyle("#fc4c02");
-    ctx.fillText("🏃 万跑跑团助手 · 科学耐力训练系统", 64, fY + 42);
+    ctx.fillText("🏃 万跑团 · 科学耐力训练系统", 64, fY + 42);
 
     ctx.setFontSize(24);
     ctx.setFillStyle(isLight ? "#0F172A" : "#ffffff");
-    ctx.fillText("微信扫码打开万跑跑团助手小程序", 64, fY + 80);
+    ctx.fillText("微信扫码打开万跑团小程序", 64, fY + 80);
 
     ctx.setFontSize(16);
     ctx.setFillStyle(isLight ? "#475569" : "#9ca3af");

@@ -75,14 +75,14 @@ export default function LoginPage() {
               <div className="flex items-center gap-3">
                 <img
                   src="/logo.png"
-                  alt="万跑跑团助手 Logo"
+                  alt="万跑团 Logo"
                   width={48}
                   height={48}
                   className="w-12 h-12 rounded-2xl object-contain bg-white shadow-md"
                 />
                 <div>
                   <h1 className="text-2xl sm:text-3xl font-black text-[var(--rgm-text)]">
-                    万跑跑团助手 · Web 3.0
+                    万跑团 · Web 3.0
                   </h1>
                   <p className="text-xs text-[var(--rgm-text-muted)]">
                     微信小程序与桌面端同一跑者身份档案，毫秒级同步

@@ -30,6 +30,8 @@ import {
   Calendar,
   ChevronDown,
   ChevronRight,
+  Flag,
+  Coins,
 } from "lucide-react";
 import AuthModal from "./AuthModal";
 import CoachChatBox from "./CoachChatBox";
@@ -125,6 +127,34 @@ function resolvePageContext(
       subtitle: "查看跑团动态、完成率与跑量双模排行榜",
     };
   }
+  if (pathname === "/dashboard/races") {
+    if (tab === "calendar") {
+      return {
+        group: "跑团",
+        title: "全球赛事日历",
+        subtitle: "按月查看国内外路跑与越野赛，支持提报与提前建团",
+      };
+    }
+    if (tab === "open-runs") {
+      return {
+        group: "跑团",
+        title: "同城开放约跑",
+        subtitle: "不限跑团一键报名跨团开放约跑，跑后1周自动解散",
+      };
+    }
+    return {
+      group: "跑团",
+      title: "赛事日历",
+      subtitle: "热门赛事参加者限时团、全球赛事日历与同城开放约跑",
+    };
+  }
+  if (pathname === "/dashboard/points") {
+    return {
+      group: "账户",
+      title: "我的积分",
+      subtitle: "查看累计/可用积分明细、6项积分规则与全站积分总榜",
+    };
+  }
   if (pathname === "/dashboard/profile") {
     if (tab === "device") {
       return {
@@ -147,6 +177,13 @@ function resolvePageContext(
     };
   }
   if (pathname === "/dashboard/admin") {
+    if (tab === "races") {
+      return {
+        group: "管理",
+        title: "赛事日历与参赛团",
+        subtitle: "90天待审团审核、每周联网抓取全球赛事与跑友提报处理",
+      };
+    }
     if (tab === "analytics") {
       return {
         group: "管理",
@@ -484,12 +521,13 @@ export default function Navbar() {
       isActive: canManage
         ? pathname === "/dashboard/discover" ||
           pathname === "/dashboard/plaza" ||
+          pathname === "/dashboard/races" ||
           (pathname === "/dashboard/team" &&
             curOrgAct !== "audit" &&
             curTab !== "coach" &&
             curTab !== "president" &&
             curMode !== "batch-critique")
-        : pathname === "/dashboard/team" && curOrgAct !== "audit",
+        : (pathname === "/dashboard/team" && curOrgAct !== "audit") || pathname === "/dashboard/races",
     },
     canManage
       ? {
@@ -522,7 +560,10 @@ export default function Navbar() {
       label: "我的",
       href: "/dashboard/profile",
       icon: User,
-      isActive: pathname === "/dashboard/profile" || pathname === "/dashboard/manual",
+      isActive:
+        pathname === "/dashboard/profile" ||
+        pathname === "/dashboard/points" ||
+        pathname === "/dashboard/manual",
     },
   ];
 
@@ -641,6 +682,13 @@ export default function Navbar() {
           isActive: pathname === "/dashboard/team" && curTab === "events",
         },
         {
+          key: "races",
+          label: "赛事日历",
+          href: "/dashboard/races",
+          icon: Flag,
+          isActive: pathname === "/dashboard/races",
+        },
+        {
           key: "discover",
           label: "同频寻搭子",
           href: "/dashboard/discover",
@@ -684,6 +732,13 @@ export default function Navbar() {
           isActive: pathname === "/dashboard/profile" && curTab === "device",
           statusDot: watchConnected ? "connected" : "disconnected",
           statusTitle: watchStatusLabel,
+        },
+        {
+          key: "points",
+          label: "我的积分",
+          href: "/dashboard/points",
+          icon: Coins,
+          isActive: pathname === "/dashboard/points",
         },
         {
           key: "manual",
@@ -808,14 +863,14 @@ export default function Navbar() {
           <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
             <Link href="/" className="flex items-center gap-2.5 font-black text-lg sm:text-xl tracking-tight whitespace-nowrap shrink-0">
               <img
-                src="/logo.png"
-                alt="万跑跑团助手 Logo"
+                src={themeMode === "dark" ? "/logo-dark.png" : "/logo.png"}
+                alt="万跑团 Logo"
                 width={36}
                 height={36}
-                className="w-9 h-9 rounded-xl object-contain bg-white shadow-md shadow-[#FC4C02]/20 shrink-0"
+                className={`w-9 h-9 rounded-xl object-contain shadow-md shadow-[#FC4C02]/20 shrink-0 ${themeMode === "dark" ? "bg-[#001A33]" : "bg-white"}`}
               />
               <span className="text-[var(--rgm-text)]">
-                万跑跑团助手{" "}
+                万跑团{" "}
                 <span className="text-[#FC4C02] text-xs font-bold ml-1 px-2 py-0.5 rounded-full bg-[#FC4C02]/10 border border-[#FC4C02]/30">
                   Web 3.0
                 </span>
@@ -917,15 +972,15 @@ export default function Navbar() {
             className="flex items-center justify-center xl:justify-start gap-2.5 px-1 py-1"
           >
             <img
-              src="/logo.png"
-              alt="万跑跑团助手 Logo"
+              src={themeMode === "dark" ? "/logo-dark.png" : "/logo.png"}
+              alt="万跑团 Logo"
               width={32}
               height={32}
-              className="w-8 h-8 rounded-xl object-contain bg-white shadow-sm shrink-0"
+              className={`w-8 h-8 rounded-xl object-contain shadow-sm shrink-0 ${themeMode === "dark" ? "bg-[#001A33]" : "bg-white"}`}
             />
             <div className="hidden xl:block min-w-0">
               <div className="text-sm font-black text-[var(--rgm-text)] leading-tight truncate">
-                万跑跑团助手
+                万跑团
               </div>
               <div className="text-[10px] font-bold text-[#FC4C02] tracking-wide">
                 RGM Web 3.0
@@ -1014,13 +1069,13 @@ export default function Navbar() {
             className="flex lg:hidden items-center gap-2 font-black text-base tracking-tight whitespace-nowrap shrink-0"
           >
             <img
-              src="/logo.png"
-              alt="万跑跑团助手 Logo"
+              src={themeMode === "dark" ? "/logo-dark.png" : "/logo.png"}
+              alt="万跑团 Logo"
               width={32}
               height={32}
-              className="w-8 h-8 rounded-lg object-contain bg-white shadow-sm shrink-0"
+              className={`w-8 h-8 rounded-lg object-contain shadow-sm shrink-0 ${themeMode === "dark" ? "bg-[#001A33]" : "bg-white"}`}
             />
-            <span className="text-[var(--rgm-text)]">万跑助手</span>
+            <span className="text-[var(--rgm-text)]">万跑团</span>
           </Link>
 
           {/* Desktop Dynamic Context Breadcrumb & Subtitle */}
@@ -1174,6 +1229,22 @@ export default function Navbar() {
                           )}
                           {themeMode === "dark" ? "切换明亮" : "切换暗黑"}
                         </button>
+                        <Link
+                          href="/dashboard/races"
+                          onClick={() => handleNavClick("/dashboard/races")}
+                          className="flex items-center gap-2.5 px-3.5 py-2 text-xs font-semibold text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)] hover:bg-[var(--rgm-card-2)] transition"
+                        >
+                          <Flag className="w-3.5 h-3.5 shrink-0 text-[#FC4C02]" />
+                          赛事日历
+                        </Link>
+                        <Link
+                          href="/dashboard/points"
+                          onClick={() => handleNavClick("/dashboard/points")}
+                          className="flex items-center gap-2.5 px-3.5 py-2 text-xs font-semibold text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)] hover:bg-[var(--rgm-card-2)] transition"
+                        >
+                          <Coins className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+                          我的积分
+                        </Link>
                         <Link
                           href="/dashboard/manual"
                           onClick={() => handleNavClick("/dashboard/manual")}

@@ -351,23 +351,10 @@
               <view class="critique-header-left">
                 <text class="critique-robot">🎯</text>
                 <text class="critique-title">Canova 教练复盘</text>
-                <text class="ai-generated-tag">AI生成</text>
               </view>
-              <text class="critique-compliance-tip">人工智能生成 · 仅供参考</text>
+              <text class="critique-compliance-tip">训练数据复盘 · 仅供参考</text>
             </view>
             <text class="critique-content">{{ coachCritique }}</text>
-          </view>
-
-          <!-- Public Club Captain Cheer Card -->
-          <view v-if="captainCheer" class="coach-critique-card captain-critique-card">
-            <view class="critique-header">
-              <view class="critique-header-left">
-                <text class="critique-robot">📣</text>
-                <text class="critique-title captain-critique-title">{{ captainCheerTitle }}</text>
-              </view>
-              <text class="critique-compliance-tip">全员可见</text>
-            </view>
-            <text class="critique-content">{{ captainCheer }}</text>
           </view>
 
           <!-- Workout Key Metrics Detail Grid -->
@@ -401,8 +388,8 @@
             </view>
           </view>
 
-          <!-- Personal Moments Share Card Action -->
-          <view class="track-share-cta-box" @click="emit('share-card', activityData?.id || props.activityId || props.initialActivity?.id || props.initialActivity?.activity_id)">
+          <!-- Personal Moments Share Card Action (strictly owner only) -->
+          <view v-if="canShareCard" class="track-share-cta-box" @click="emit('share-card', activityData?.id || props.activityId || props.initialActivity?.id || props.initialActivity?.activity_id)">
             <text class="tsc-icon">📸</text>
             <view class="tsc-texts">
               <text class="tsc-title">生成分享卡片</text>
@@ -474,7 +461,17 @@ const mapImageUrl = ref("");
 const segmentAnalysis = ref<any>(null);
 const isSegmentHidden = ref(false);
 const isCritiqueHidden = ref(false);
+const isOwnerFromApi = ref<boolean | null>(null);
 const segmentHiddenMsg = ref("");
+
+const canShareCard = computed(() => {
+  if (isOwnerFromApi.value === true) return true;
+  if (isOwnerFromApi.value === false) return false;
+  const me = String(getStoredUser()?.id || "").trim();
+  const owner = String(activityData.value?.user_id || props.initialActivity?.user_id || "").trim();
+  if (!me || !owner) return false;
+  return me === owner;
+});
 
 const trackCenter = ref<{ latitude: number; longitude: number }>({ latitude: 28.0, longitude: 114.0 });
 const mapScale = ref(13);
@@ -511,15 +508,6 @@ const coachCritique = computed(() => {
     } catch (_) {}
   }
   return str;
-});
-
-const captainCheer = computed(() => {
-  return String(activityData.value?.captain_cheer ?? props.initialActivity?.captain_cheer ?? "").trim();
-});
-
-const captainCheerTitle = computed(() => {
-  const meta = activityData.value?.captain_cheer_meta ?? props.initialActivity?.captain_cheer_meta;
-  return meta?.captain_title || "团长加油";
 });
 
 const hasElevationProfile = computed(() => {
@@ -879,6 +867,7 @@ function resetState() {
   segmentAnalysis.value = null;
   isSegmentHidden.value = false;
   isCritiqueHidden.value = false;
+  isOwnerFromApi.value = null;
   segmentHiddenMsg.value = "";
   errorMsg.value = "";
   activeTab.value = "map";
@@ -903,20 +892,16 @@ async function loadTrack() {
 
   try {
     const storedUser = getStoredUser();
-    const clubCid = props.initialActivity?.captain_cheer_meta?.club_id || "";
     const qsParts: string[] = [];
     if (storedUser?.id) qsParts.push(`viewer_uid=${encodeURIComponent(storedUser.id)}`);
-    if (clubCid) qsParts.push(`club_id=${encodeURIComponent(clubCid)}`);
     const viewerQ = qsParts.length ? `?${qsParts.join("&")}` : "";
     const res = await request(`/api/miniapp/activities/${actId}/track${viewerQ}`);
     if (res && res.success) {
       activityData.value = {
         ...(res.activity || activityData.value || {}),
-        ...(res.captain_cheer !== undefined
-          ? { captain_cheer: res.captain_cheer, captain_cheer_meta: res.captain_cheer_meta }
-          : {}),
       };
       mapImageUrl.value = res.map_image_url || mapImageUrl.value;
+      isOwnerFromApi.value = typeof res.is_owner === "boolean" ? res.is_owner : null;
       isSegmentHidden.value = Boolean(res.is_segment_hidden);
       isCritiqueHidden.value = Boolean(res.is_critique_hidden ?? res.activity?.is_critique_hidden);
       segmentHiddenMsg.value = res.segment_hidden_message || res.message || "";

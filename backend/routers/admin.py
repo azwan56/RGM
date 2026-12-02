@@ -47,6 +47,11 @@ class SetClubStatusRequest(BaseModel):
 class AssignOwnerRequest(BaseModel):
     new_owner_id: str
 
+
+class ClubCreationGrantRequest(BaseModel):
+    enabled: bool = True
+    reason: Optional[str] = None
+
 def verify_super_admin(authorization: Optional[str] = Header(None)) -> Dict[str, Any]:
     """
     Middleware dependency ensuring request is signed with a valid Super Admin JWT.
@@ -153,7 +158,10 @@ def update_club_as_admin(club_id: str, req: UpdateClubAdminRequest, admin_info: 
         raise HTTPException(status_code=404, detail="跑团不存在")
 
     update_dict = req.dict(exclude_unset=True)
-    updated = LocalStore.update_club(club_id, update_dict)
+    try:
+        updated = LocalStore.update_club(club_id, update_dict)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     return {"message": "跑团信息更新成功", "club": updated}
 
 
@@ -226,6 +234,34 @@ def get_users_for_admin(admin_info: Dict[str, Any] = Depends(verify_super_admin)
     """Returns all registered users in the platform for designating club owners."""
     users = LocalStore.list_all_users_for_admin()
     return {"users": users}
+
+
+@router.post("/users/{target_uid}/club-creation-grant")
+def set_user_club_creation_grant(
+    target_uid: str,
+    req: ClubCreationGrantRequest,
+    admin_info: Dict[str, Any] = Depends(verify_super_admin),
+):
+    """Super Admin grants or revokes referral-bypass permission for creating a running club."""
+    operator = admin_info.get("email") or admin_info.get("sub") or "super_admin"
+    try:
+        res = LocalStore.set_user_club_creation_bypass(
+            target_uid=target_uid,
+            enabled=bool(req.enabled),
+            operator=operator,
+            reason=(req.reason or "").strip(),
+        )
+        return {
+            "success": True,
+            "message": (
+                f"已成功为【{res.get('display_name') or target_uid}】授予跳过邀3人门槛的开团权限（创建新跑团仍需消耗 500 积分）！"
+                if req.enabled
+                else f"已撤销【{res.get('display_name') or target_uid}】的特批开团门槛豁免权限"
+            ),
+            **res,
+        }
+    except ValueError as ve:
+        raise HTTPException(status_code=404, detail=str(ve))
 
 
 @router.get("/unaffiliated-users")
@@ -387,4 +423,75 @@ def get_admin_user_journey(
     """
     journey = LocalStore.get_user_journey(user_id=user_id, limit_sessions=limit)
     return {"success": True, **journey}
+
+
+@router.get("/llm-usage")
+def get_admin_llm_usage(
+    days: int = 14,
+    date: Optional[str] = None,
+    admin_info: Dict[str, Any] = Depends(verify_super_admin),
+) -> Dict[str, Any]:
+    """
+    Super-admin only: Returns comprehensive Token Usage Daily Report (today/yesterday/selected day,
+    continuous daily trend, scene & model breakdown, estimated CNY cost, and copyable text digest).
+    """
+    from utils.llm import get_llm_usage_summary
+
+    return {"success": True, **get_llm_usage_summary(days=days, target_date=date)}
+
+
+@router.post("/llm-usage/send-digest")
+def trigger_admin_llm_daily_digest(
+    date: Optional[str] = None,
+    admin_info: Dict[str, Any] = Depends(verify_super_admin),
+) -> Dict[str, Any]:
+    """
+    Super-admin only: Sends an in-app Token Usage Daily Report digest notification to platform super admins.
+    """
+    from utils.llm import send_admin_token_daily_digest
+
+    res = send_admin_token_daily_digest(report_date=date)
+    return {"success": True, **res}
+
+
+@router.get("/llm-usage/export")
+def export_admin_llm_usage_csv(
+    days: int = 30,
+    admin_info: Dict[str, Any] = Depends(verify_super_admin),
+):
+    """
+    Super-admin only: Exports daily LLM token usage rows as UTF-8 BOM CSV for Excel analysis.
+    """
+    import csv
+    import io
+    from fastapi.responses import StreamingResponse
+    from utils.llm import get_llm_usage_summary
+
+    data = get_llm_usage_summary(days=days)
+    buf = io.StringIO()
+    buf.write("\ufeff")
+    writer = csv.writer(buf)
+    writer.writerow(["日期", "场景标识", "场景名称", "模型", "调用次数", "输入Tokens", "输出Tokens", "缓存命中Tokens", "总Tokens", "预估费用(元)"])
+    for row in data.get("daily") or []:
+        writer.writerow([
+            row.get("usage_date", ""),
+            row.get("scene", ""),
+            row.get("scene_label", ""),
+            row.get("model", ""),
+            row.get("call_count", 0),
+            row.get("prompt_tokens", 0),
+            row.get("completion_tokens", 0),
+            row.get("cached_tokens", 0),
+            row.get("total_tokens", 0),
+            f"{float(row.get('estimated_cost_cny') or 0.0):.4f}",
+        ])
+    buf.seek(0)
+    filename = f"token_daily_report_{data.get('today_date', 'latest')}_{days}d.csv"
+    return StreamingResponse(
+        iter([buf.getvalue()]),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
 

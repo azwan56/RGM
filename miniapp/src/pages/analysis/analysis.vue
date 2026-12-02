@@ -69,7 +69,7 @@
               </text>
             </view>
             <text style="font-size: 21rpx; color: var(--rgm-text-2, #a1a1aa);">
-              周 {{ scienceData?.basic_status?.weekly_target_km || 50 }}km · 月 {{ scienceData?.basic_status?.monthly_target_km || 200 }}km
+              周 {{ scienceData?.basic_status?.weekly_target_km ?? 0 }}km · 月 {{ scienceData?.basic_status?.monthly_target_km ?? 0 }}km
             </text>
           </view>
         </view>
@@ -81,13 +81,13 @@
           <view style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 10rpx;">
             <text style="font-size: 23rpx; font-weight: 700; color: var(--rgm-text, #fff);">📊 本月完成进度</text>
             <text style="font-size: 24rpx; font-weight: 800; color: var(--rgm-brand-text, #fc4c02);">
-              {{ scienceData?.basic_status?.month_km || 0 }} / {{ scienceData?.basic_status?.monthly_target_km || 200 }} km ({{ scienceData?.basic_status?.month_progress_pct || 0 }}%)
+              {{ scienceData?.basic_status?.month_km || 0 }} / {{ scienceData?.basic_status?.monthly_target_km ?? 0 }} km ({{ scienceData?.basic_status?.month_progress_pct || 0 }}%)
             </text>
           </view>
           <view class="matrix-bar-bg">
             <view
               class="matrix-bar-fill"
-              :style="{ width: Math.min(100, Math.max(4, Number(scienceData?.basic_status?.month_progress_pct || 0))) + '%' }"
+              :style="{ width: Number(scienceData?.basic_status?.monthly_target_km || 0) > 0 ? Math.min(100, Math.max(4, Number(scienceData?.basic_status?.month_progress_pct || 0))) + '%' : '0%' }"
             />
           </view>
         </view>
@@ -144,7 +144,7 @@
 
         <!-- Canova 一句话结论 -->
         <view v-if="scienceData?.canova_matrix?.canova_one_line_summary" class="canova-summary-pill">
-          <text class="canova-summary-text">💡 {{ scienceData.canova_matrix.canova_one_line_summary }}（AI生成，仅供参考）</text>
+          <text class="canova-summary-text">💡 {{ scienceData.canova_matrix.canova_one_line_summary }}</text>
         </view>
 
         <!-- Canova 专项五维矩阵 (紧凑进度条) -->
@@ -184,7 +184,7 @@
         <view v-if="scienceData?.taper_simulation?.scenarios?.length" class="taper-sim-box">
           <view class="taper-header-row" @click="showTaperDetail = !showTaperDetail">
             <view class="taper-title-wrap">
-              <text class="taper-title">🏁 赛前减量推演</text>
+              <text class="taper-title">🏁 赛前减量参考</text>
               <text class="term-info" @click.stop="explainTerm('taper_sim')">ⓘ</text>
               <text class="taper-rec-pill">荐：{{ scienceData.taper_simulation.recommended_strategy_label }}</text>
             </view>

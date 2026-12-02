@@ -433,6 +433,39 @@ OFFICIAL_TRAIL_CATALOG: List[Dict[str, Any]] = [
             },
         },
     },
+    {
+        "event_name": "商学院戈壁友谊赛",
+        "keywords": ["戈壁友谊赛", "小戈壁", "戈壁友赛"],
+        "default_km": 88.0,
+        "base": {
+            "terrain_type": "沙漠戈壁",
+            "climate_zone": "温带大陆性",
+            "avg_temp_c": 18,
+            "weather_notes": "秋季或春季敦煌瓜州举办，昼夜温差大（5~25℃），干燥紫外线强，风沙多变",
+            "typical_participants": 1500,
+            "mandatory_gear": "GPS轨迹设备、防风沙镜、防晒面巾、1.5~2L水具、电解质盐丸、急救毯、防沙鞋套",
+        },
+        "groups": {
+            88: {
+                "race_distance_km": 88.0,
+                "elevation_gain_m": 680,
+                "elevation_loss_m": 680,
+                "max_altitude_m": 1580,
+                "difficulty_level": "进阶级",
+                "cutoff_notes": "三天两夜或两天一夜戈壁多日赛，总赛程约 88km（单日约 28~35km）",
+                "custom_notes": "穿越雅丹、盐碱地与黑戈壁砾石滩，强调背靠背连续长距离有氧耐力与防磨脚保护",
+            },
+            108: {
+                "race_distance_km": 108.0,
+                "elevation_gain_m": 850,
+                "elevation_loss_m": 850,
+                "max_altitude_m": 1620,
+                "difficulty_level": "精英级",
+                "cutoff_notes": "三天两夜戈壁百公里进阶组，总赛程约 108km",
+                "custom_notes": "适合备战或体验戈壁多日连续长跑耐力的商学院跑友",
+            },
+        },
+    },
 ]
 
 
@@ -733,6 +766,45 @@ OFFICIAL_ROAD_CATALOG: List[Dict[str, Any]] = [
         "fm_cutoff": "全马总关门时间 6小时15分，半马总关门时间 3小时15分",
         "custom_notes": "串联苏州高新区、姑苏古城护城河与金鸡湖环湖步道，过桥路段略有微坡",
     },
+    {
+        "event_name": "2026第六届商学院环淀山湖人车接力赛",
+        "keywords": ["环淀山湖", "淀山湖人车接力", "商学院环淀山湖"],
+        "race_level": "商学院人车接力",
+        "course_profile": "极速平坦 (破 PB 首选)",
+        "course_surface": "柏油路",
+        "default_type": "relay",
+        "relay_distance_km": 86.0,
+        "fm_elevation_gain_m": 120,
+        "fm_elevation_loss_m": 120,
+        "max_altitude_m": 12,
+        "avg_temp_c": 8,
+        "humidity_pct": 68,
+        "weather_notes": "12月中旬（12月19日）昆山淀山湖举办，清晨气温约 3~10℃，湖风较明显，注意棒次交接防风保暖",
+        "typical_participants": 350,
+        "relay_cutoff": "全程约86km，5棒次接力（17.6km / 18.2km / 17.85km / 17.2km / 15.9km），设商学院组、复旦组、大众跑团组；11月30日12:00前可联系组委会更换队员",
+        "custom_notes": (
+            "主题「接力示范区，领跑长三角」，起终点昆山淀山湖喜来登酒店，沿淀山湖与太浦河一线（经上海华为基地、太浦河金湖路、蔡浜村、长泰淀湖观园）。"
+            "官方报名请扫描东软赛客小程序码完成建队/队员邀请码报名并电子签署《参赛声明》，每队报名费¥1495元（¥299/人）。"
+        ),
+    },
+    {
+        "event_name": "越山向海人车接力中国赛",
+        "keywords": ["越山向海", "hood to coast", "hoodtocoast"],
+        "race_level": "国际标杆人车接力",
+        "course_profile": "丘陵赛道",
+        "course_surface": "柏油路",
+        "default_type": "relay",
+        "relay_distance_km": 142.8,
+        "fm_elevation_gain_m": 1850,
+        "fm_elevation_loss_m": 1420,
+        "max_altitude_m": 1950,
+        "avg_temp_c": 18,
+        "humidity_pct": 55,
+        "weather_notes": "昼夜跨夜交替奔跑，夜间与山脊路段气温明显下降，需备头灯反光背心及换棒保暖外套",
+        "typical_participants": 5000,
+        "relay_cutoff": "5人1车昼夜交替完成约142.8km（每人通常承担3棒、总计约25~32km），单棒难度随坡度差异显著",
+        "custom_notes": "团队昼夜人车接力赛，强调单棒高强度阈值巡航、换棒间隙主动拉伸与夜间睡眠节律管理",
+    },
 ]
 
 
@@ -818,7 +890,7 @@ def _extract_distance_hint_km(
     # Heuristic from target_time if provided
     hours = _parse_time_to_hours(target_time)
     if hours is not None:
-        is_trail = any(w in combined for w in ["trail", "越野", "山", "utmb", "柴古", "宁海", "崇礼", "武功", "灵鹫"])
+        is_trail = any(w in combined for w in ["trail", "越野", "山", "utmb", "柴古", "宁海", "崇礼", "武功", "灵鹫", "戈壁", "gobi"])
         if is_trail:
             if hours >= 26:
                 return 160.0
@@ -873,10 +945,10 @@ def _match_official_road_catalog(
         if any(ex.lower().replace(" ", "") in clean_q for ex in entry.get("exclude_keywords", [])):
             continue
         if any(kw.lower().replace(" ", "") in clean_q for kw in entry["keywords"]):
-            # Determine distance category: fm (42.195), hm (21.0975), 10k (10.0), 5k (5.0)
+            # Determine distance category: fm (42.195), hm (21.0975), 10k (10.0), 5k (5.0), relay
             default_cat = entry.get("default_type", "fm")
             cat = default_cat
-            if dist_hint_km is not None:
+            if default_cat != "relay" and dist_hint_km is not None:
                 if abs(dist_hint_km - 5.0) <= 2.0:
                     cat = "5k"
                 elif abs(dist_hint_km - 10.0) <= 3.5:
@@ -889,7 +961,12 @@ def _match_official_road_catalog(
             fm_gain = entry.get("fm_elevation_gain_m", 50)
             fm_loss = entry.get("fm_elevation_loss_m", fm_gain)
 
-            if cat == "5k":
+            if cat == "relay":
+                dist_km = entry.get("relay_distance_km", 86.0)
+                gain_m = fm_gain
+                loss_m = fm_loss
+                cutoff = entry.get("relay_cutoff", "团队人车接力赛事，请按各棒次交接关门时间执行")
+            elif cat == "5k":
                 dist_km = 5.0
                 gain_m = entry.get("5k_elevation_gain_m", max(5, round(fm_gain * 0.15)))
                 loss_m = entry.get("5k_elevation_loss_m", max(5, round(fm_loss * 0.15)))
@@ -928,6 +1005,7 @@ def _match_official_road_catalog(
             }
             return {
                 "event_name": entry["event_name"],
+                "race_category": "relay" if cat == "relay" else "road",
                 "race_info": info,
             }
     return None
@@ -1007,19 +1085,23 @@ def fetch_race_intelligence(
             "source": "official_catalog",
             "race_name": name,
             "official_event_name": road_match["event_name"],
-            "race_category": "road",
+            "race_category": road_match.get("race_category") or "road",
             "race_info": road_match["race_info"],
             "message": f"已匹配【{road_match['event_name']}】官方竞赛规程数据",
         }
 
-    # 2.5 Check persistent SQLite cache (prevents repeated LLM web searches during batch club evaluations)
+    # 2.5 Check persistent SQLite cache (exact + year-stripped alias to prevent repeated web searches)
     dist_bucket = round(float(dist_hint_km), 1) if dist_hint_km else 0.0
     norm_race_key = re.sub(r"\s+", "", name.lower())
+    year_stripped_key = re.sub(r"^(?:20\d{2}年?|第?\d+届)", "", norm_race_key).strip()
     cache_key = f"{norm_race_key}::{dist_bucket}"
+    alias_cache_key = f"{year_stripped_key}::{dist_bucket}" if year_stripped_key and year_stripped_key != norm_race_key else ""
     if use_cache:
         try:
             from utils.local_store import LocalStore
             cached_hit = LocalStore.get_cached_race_intel(cache_key)
+            if not cached_hit and alias_cache_key:
+                cached_hit = LocalStore.get_cached_race_intel(alias_cache_key)
             if cached_hit and cached_hit.get("race_info"):
                 return {
                     "success": True,
@@ -1073,59 +1155,35 @@ def fetch_race_intelligence(
             dist_context += f"，实测累计爬升 {matched_act_gain} m"
         dist_context += "）"
 
-    system_prompt = """你是一位精通中国田协认证路跑赛事、World Athletics标牌赛事、UTMB世界系列赛及ITRA认证越野赛的官方竞赛规程数据专家。
-请优先通过联网搜索检索该赛事对应组别的【官方竞赛规程 / 官方网站 / UTMB官网 / 最酷Zuicool / 爱燃烧】公布的真实官方数据（严禁随意编造距离和爬升）。
+    if is_trail_hint:
+        schema_snippet = (
+            '{"race_category":"trail","race_info":{'
+            '"race_distance_km":50.0,"elevation_gain_m":2500,"elevation_loss_m":2500,"net_elevation_gain_m":2500,'
+            '"max_altitude_m":1000,"difficulty_level":"入门级|进阶级|精英级|极限级",'
+            '"terrain_type":"山地跑道|高原草甸|丛林密林|岩石峭壁|沙漠戈壁|混合地形",'
+            '"climate_zone":"温带大陆性|亚热带季风|高寒高原|热带季风|温带海洋性",'
+            '"avg_temp_c":16,"weather_notes":"当月气候特点","typical_participants":3000,'
+            '"mandatory_gear":"强制装备清单","cutoff_notes":"关门时间与ITRA/UTMB说明","custom_notes":"起终点与赛道特征"}}'
+        )
+    else:
+        schema_snippet = (
+            '{"race_category":"road","race_info":{'
+            '"race_distance_km":42.195,"elevation_gain_m":50,"elevation_loss_m":50,"net_elevation_gain_m":50,'
+            '"max_altitude_m":30,"race_level":"世界白金标|国际金标|IAAF 银标|IAAF 铜标|国内 A 类认证|普通大众认证|品牌邀请赛",'
+            '"course_profile":"极速平坦 (破 PB 首选)|轻微起伏|中等坡度|丘陵赛道|多爬升挑战赛道",'
+            '"course_surface":"柏油路|石板路|混合路面|碎石路","avg_temp_c":14,"humidity_pct":65,'
+            '"weather_notes":"当月天气与风力","typical_participants":25000,'
+            '"cutoff_notes":"官方关门时间","custom_notes":"起终点与赛道坡度特征"}}'
+        )
 
-请根据赛事性质，严格返回如下纯 JSON 格式（严禁包含 ```json 代码块或任何额外解释文字）：
-
-【如果是越野赛 / 山地赛 / 戈壁赛 (Trail Running)】：
-{
-  "race_category": "trail",
-  "race_info": {
-    "race_distance_km": 59.0,              // 必填数字：该组别官方公布的实际赛道距离 (km)
-    "elevation_gain_m": 2550,              // 必填数字：官方公布累计爬升 D+ (米)
-    "elevation_loss_m": 2550,              // 必填数字：官方公布累计下降 D- (米；若起终点海拔相同且官方仅公布D+，则填与D+相同的数值)
-    "net_elevation_gain_m": 2550,          // 数字：与 elevation_gain_m 保持一致
-    "max_altitude_m": 956,                 // 必填数字：赛道最高点海拔 (米)
-    "difficulty_level": "进阶级",          // 枚举：入门级 / 进阶级 / 精英级 / 极限级
-    "terrain_type": "山地跑道",            // 枚举：山地跑道 / 高原草甸 / 丛林密林 / 岩石峭壁 / 沙漠戈壁 / 混合地形
-    "climate_zone": "亚热带季风",          // 枚举：温带大陆性 / 亚热带季风 / 高寒高原 / 热带季风 / 温带海洋性
-    "avg_temp_c": 17,                      // 数字：办赛当月平均气温 (℃)
-    "weather_notes": "举办月份、昼夜温差与降水/风力特征",
-    "typical_participants": 3000,          // 数字：赛事总规模人数
-    "mandatory_gear": "官方强制装备清单（如头灯、急救毯、冲锋衣、1.5L水具、哨子等）",
-    "cutoff_notes": "官方关门时间、补给站数量、ITRA积分或UTMB跑石说明",
-    "custom_notes": "官方起终点、核心爬升山峰与赛道技术特征"
-  }
-}
-
-【如果是公路赛（全马 42.195K、半马 21.0975K、10K、5K）】：
-{
-  "race_category": "road",
-  "race_info": {
-    "race_distance_km": 42.195,            // 必填数字：全马填 42.195，半马填 21.0975，10K填 10.0，5K填 5.0
-    "elevation_gain_m": 50,                // 必填数字：赛道累计爬升 D+ (米)
-    "elevation_loss_m": 50,                // 必填数字：赛道累计下降 D- (米)
-    "net_elevation_gain_m": 50,            // 必填数字：赛道累计爬升 (米)
-    "max_altitude_m": 30,                  // 数字：赛道最高海拔 (米)
-    "race_level": "国际金标",               // 枚举：世界白金标 / 国际金标 / IAAF 银标 / IAAF 铜标 / 国内 A 类认证 / 普通大众认证 / 品牌邀请赛
-    "course_profile": "极速平坦 (破 PB 首选)", // 枚举：极速平坦 (破 PB 首选) / 轻微起伏 / 中等坡度 / 丘陵赛道 / 多爬升挑战赛道
-    "course_surface": "柏油路",             // 枚举：柏油路 / 石板路 / 混合路面 / 碎石路
-    "avg_temp_c": 14,                      // 数字：办赛当月平均气温 (℃)
-    "humidity_pct": 65,                    // 数字：历史平均湿度 (%)
-    "weather_notes": "举办月份的天气体感与风力说明",
-    "typical_participants": 25000,         // 数字：大致参赛规模
-    "cutoff_notes": "对应组别官方关门时间（如全马6小时15分、半马3小时10分、10K 1小时30分）",
-    "custom_notes": "官方起终点、途经地标与赛道坡度起伏详情"
-  }
-}"""
+    system_prompt = (
+        "你是路跑/越野官方竞赛规程数据专家。联网核实官网/田协/UTMB/最酷的真实数据（禁编造距离与爬升），"
+        f"严格仅输出纯JSON（无代码块）：\n{schema_snippet}"
+    )
 
     user_prompt = (
-        f"赛事名称: {name}\n"
-        f"赛事类型: {race_type or ('越野赛' if is_trail_hint else '路跑赛事')}\n"
-        f"{dist_context}\n"
-        f"比赛日期参考: {race_date or '未提供'}\n"
-        "请联网核实该赛事对应组别的官方竞赛规程数据，并仅输出 JSON。"
+        f"赛事:{name} | 类型:{race_type or ('越野赛' if is_trail_hint else '路跑')} | "
+        f"{dist_context} | 日期:{race_date or '未提供'}\n联网核实并仅输出JSON。"
     )
 
     try:
@@ -1135,12 +1193,14 @@ def fetch_race_intelligence(
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
-            model=settings.LLM_MODEL_WORKHORSE,
+            model=getattr(settings, "LLM_MODEL_FAST", "qwen-flash"),
             temperature=0.1,
-            max_tokens=1000,
+            max_tokens=600,
             enable_search=True,
-            search_strategy="standard",
+            search_strategy="turbo",
+            disable_thinking=True,
             raise_on_error=True,
+            scene="race_intel_search",
         )
         clean = raw.strip()
         if "```json" in clean:
@@ -1186,6 +1246,14 @@ def fetch_race_intelligence(
                     race_info=race_info,
                     source="official_web_search",
                 )
+                if alias_cache_key:
+                    LocalStore.set_cached_race_intel(
+                        cache_key=alias_cache_key,
+                        event_name=name,
+                        race_category=category,
+                        race_info=race_info,
+                        source="official_web_search",
+                    )
             except Exception as e:
                 logger.warning(f"[race_intel] Cache write skipped: {e}")
 

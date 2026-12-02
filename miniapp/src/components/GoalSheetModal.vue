@@ -63,7 +63,7 @@
           <view class="gsm-slider-box">
             <slider
               :value="editWeeklyKm"
-              :min="10"
+              :min="0"
               :max="160"
               :step="5"
               activeColor="#10b981"
@@ -72,7 +72,7 @@
               @change="onWeeklySliderChange"
             />
             <view class="gsm-slider-ends">
-              <text>10 km</text>
+              <text>0 km</text>
               <text>160 km</text>
             </view>
           </view>
@@ -124,7 +124,7 @@
           <view class="gsm-slider-box">
             <slider
               :value="displayedUniformMonthlyKm"
-              :min="40"
+              :min="0"
               :max="500"
               :step="10"
               activeColor="#FC4C02"
@@ -133,7 +133,7 @@
               @change="onMonthlySliderChange"
             />
             <view class="gsm-slider-ends">
-              <text>40 km</text>
+              <text>0 km</text>
               <text>500 km</text>
             </view>
           </view>
@@ -324,7 +324,7 @@ function selectWeeklyPreset(km: number) {
 }
 
 function onWeeklySliderChange(e: any) {
-  setWeeklyKmInState(goalState, Number(e?.detail?.value) || 50);
+  setWeeklyKmInState(goalState, Number(e?.detail?.value) || 0);
 }
 
 function toggleAutoSyncMonthly() {
@@ -336,7 +336,7 @@ function selectMonthlyPreset(mkm: number) {
 }
 
 function onMonthlySliderChange(e: any) {
-  setUniformMonthlyKmInState(goalState, Number(e?.detail?.value) || 200);
+  setUniformMonthlyKmInState(goalState, Number(e?.detail?.value) || 0);
 }
 
 function updateSingleMonth(idx: number, rawVal: string) {
@@ -355,12 +355,17 @@ async function handleSave() {
     return;
   }
 
+  const wasDefault = goalState.isDefaultGoal;
+  const { shouldSyncMonthly, payload } = buildGoalSavePayload(goalState);
+  const wk = payload.weekly_target;
+  const nextMonthPreview = previewNextMonthKm.value;
+  if (wasDefault && wk <= 0 && payload.target_distance <= 0 && !payload.monthly_targets.some((v) => v > 0)) {
+    uni.showToast({ title: "请先选择或滑动设定周/月跑量计划", icon: "none" });
+    return;
+  }
+
   saving.value = true;
   try {
-    const { shouldSyncMonthly, payload } = buildGoalSavePayload(goalState);
-    const wk = payload.weekly_target;
-    const nextMonthPreview = previewNextMonthKm.value;
-
     const res: any = await request(
       `/api/profile/${encodeURIComponent(uid)}/goal`,
       "PUT",
@@ -383,7 +388,9 @@ async function handleSave() {
     emit("saved", savedGoal);
     emit("close");
     uni.showToast({
-      title: `已保存：下周 ${wk}k · 下个月 ${nextMonthPreview}k`,
+      title: wasDefault
+        ? `已保存：本周起 ${wk}k · 本月起 ${nextMonthPreview}k`
+        : `已保存：下周 ${wk}k · 下个月 ${nextMonthPreview}k`,
       icon: "none",
       duration: 2400,
     });

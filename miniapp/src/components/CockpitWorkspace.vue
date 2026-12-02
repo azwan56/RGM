@@ -15,32 +15,36 @@
 
     <!-- ── Authorized Cockpit View ── -->
     <view v-else-if="!loading" class="cockpit-content">
-      <!-- Top Minimalist Club Header -->
-      <view class="cw-topbar">
-        <view class="cw-club-left" @click="userClubs.length > 1 ? (showSwitchModal = true) : null">
-          <text class="cw-club-name">{{ currentClub?.name || "教练工作台" }}</text>
-          <RgmIcon v-if="userClubs.length > 1" name="chevron-down" :size="24" color="muted" />
-          <text class="cw-role-pill" :class="'role-' + userRole">
-            {{ userRole === 'owner' ? '团长' : '教练' }}
-          </text>
+      <!-- Two-Tier Minimalist Club Header -->
+      <view class="rgm-card cw-hero-card">
+        <view class="cw-hero-top" @click="userClubs.length > 1 ? (showSwitchModal = true) : null">
+          <view class="cw-club-left">
+            <text class="cw-club-name">{{ currentClub?.name || "教练工作台" }}</text>
+            <text class="cw-role-pill" :class="'role-' + userRole">
+              {{ userRole === 'owner' ? '团长' : '教练' }}
+            </text>
+          </view>
+          <view v-if="userClubs.length > 1" class="cw-switch-pill">
+            <text class="cw-switch-pill-txt">切换 ({{ userClubs.length }}) ▾</text>
+          </view>
         </view>
-        <view class="cw-top-icons">
+        <view class="cw-hero-actions">
           <view
-            class="rgm-icon-btn"
-            :class="{ 'is-active-icon': showStudentSearch || !!searchQuery }"
+            class="cw-qa-btn"
+            :class="{ 'is-active': showStudentSearch || !!searchQuery }"
             @click="showStudentSearch = !showStudentSearch"
           >
-            <RgmIcon name="search" :size="28" :color="(showStudentSearch || searchQuery) ? 'brand' : 'ink'" />
+            <text class="cw-qa-txt">🔍 搜学员</text>
           </view>
-          <view class="rgm-icon-btn" @click="showBroadcastModal = true">
-            <RgmIcon name="zap" :size="28" color="ink" />
+          <view class="cw-qa-btn" @click="showBroadcastModal = true">
+            <text class="cw-qa-txt">📢 全员派课</text>
           </view>
           <view
-            class="rgm-icon-btn"
-            :class="{ 'is-active-icon': coachBenchTab === 'report_manage' }"
+            class="cw-qa-btn"
+            :class="{ 'is-active': coachBenchTab === 'report_manage' }"
             @click="switchBenchTab(coachBenchTab === 'report_manage' ? 'cockpit' : 'report_manage')"
           >
-            <RgmIcon name="trophy" :size="28" :color="coachBenchTab === 'report_manage' ? 'brand' : 'ink'" />
+            <text class="cw-qa-txt">🏆 战报管理</text>
           </view>
         </view>
       </view>
@@ -418,12 +422,8 @@
             </view>
 
             <view v-if="formatAiJournal(currentFeedActivity.ai_journal)" class="rgm-coach-box" style="margin-bottom: 14rpx;">
-              <text class="cwb-fcc-label">AI 信号复盘（人工智能生成，仅供参考）：</text>
+              <text class="cwb-fcc-label">训练数据复盘（仅供参考）：</text>
               <text class="cwb-fcc-text">{{ formatAiJournal(currentFeedActivity.ai_journal) }}</text>
-            </view>
-            <view v-if="currentFeedActivity.captain_cheer" class="cwb-fc-canova cwb-fc-captain">
-              <text class="cwb-fcc-label cwb-fcc-cap-label">{{ currentFeedActivity.captain_cheer_meta?.captain_title || "团长加油" }}：</text>
-              <text class="cwb-fcc-text">{{ currentFeedActivity.captain_cheer }}</text>
             </view>
 
             <!-- Existing Comments -->
@@ -708,23 +708,39 @@
             >上月月报</view>
           </view>
 
-          <view class="pm-pill-selector" style="margin-bottom: 16rpx;">
+          <view class="pm-pill-selector" style="margin-bottom: 12rpx;">
+            <view
+              class="pm-mini-pill"
+              :class="{ active: coachRepMemberScope === 'primary_only' }"
+              @click="loadCoachClubReport(coachRepPeriod, coachRepOffset, coachRepTrailMode, 'primary_only')"
+            >⭐ 仅主跑团成员</view>
+            <view
+              class="pm-mini-pill"
+              :class="{ active: coachRepMemberScope === 'all' }"
+              @click="loadCoachClubReport(coachRepPeriod, coachRepOffset, coachRepTrailMode, 'all')"
+            >👥 全员 (含副团)</view>
+          </view>
+
+          <view class="pm-pill-selector" style="margin-bottom: 10rpx;">
             <view
               class="pm-mini-pill"
               :class="{ active: coachRepTrailMode === 'include' }"
-              @click="loadCoachClubReport(coachRepPeriod, coachRepOffset, 'include')"
+              @click="loadCoachClubReport(coachRepPeriod, coachRepOffset, 'include', coachRepMemberScope)"
             >🏔️ 含越野</view>
             <view
               class="pm-mini-pill"
               :class="{ active: coachRepTrailMode === 'exclude_pace' }"
-              @click="loadCoachClubReport(coachRepPeriod, coachRepOffset, 'exclude_pace')"
+              @click="loadCoachClubReport(coachRepPeriod, coachRepOffset, 'exclude_pace', coachRepMemberScope)"
             >⏱️ 仅去越野配速</view>
             <view
               class="pm-mini-pill"
               :class="{ active: coachRepTrailMode === 'exclude_all' }"
-              @click="loadCoachClubReport(coachRepPeriod, coachRepOffset, 'exclude_all')"
+              @click="loadCoachClubReport(coachRepPeriod, coachRepOffset, 'exclude_all', coachRepMemberScope)"
             >🛣️ 去越野跑量/配速</view>
           </view>
+          <text style="display: block; font-size: 20rpx; color: #fbbf24; opacity: 0.9; margin-bottom: 14rpx;">
+            💡 后两项同步剔除配速慢于 9'00"/km 记录（个人周月报不受影响）
+          </text>
 
           <view v-if="loadingCoachReport" class="pm-loading-box">
             <text class="pm-loading-text">加载中...</text>
@@ -742,7 +758,7 @@
             </view>
 
             <view v-if="coachReportData.canova_critique" class="cwb-fc-canova" style="margin-top: 14rpx;">
-              <text class="cwb-fcc-label">💡 团队复盘（AI生成，人工智能生成仅供参考）：</text>
+              <text class="cwb-fcc-label">💡 团队训练复盘（仅供参考）：</text>
               <text class="cwb-fcc-text">{{ coachReportData.canova_critique }}</text>
             </view>
 
@@ -829,7 +845,7 @@
                 </text>
               </view>
               <text class="pm-sub-meta">
-                周目标 {{ studentGoal?.weekly_target || activeStudent.weekly_target || 50 }}km
+                周目标 {{ studentGoal?.weekly_target ?? activeStudent.weekly_target ?? 0 }}km
                 <text v-if="activeStudent.goal_race"> · 🏁 {{ activeStudent.goal_race.name }}{{ (activeStudent.goal_race.days_until ?? activeStudent.goal_race.days_left) != null ? ` (${activeStudent.goal_race.days_until ?? activeStudent.goal_race.days_left}天)` : '' }}</text>
               </text>
             </view>
@@ -953,7 +969,7 @@
                 <textarea
                   class="pm-overview-textarea"
                   v-model="editPlanOverview"
-                  :maxlength="400"
+                  :maxlength="800"
                   placeholder="周期宏观指导摘要..."
                 />
 
@@ -1093,12 +1109,12 @@
                       <text v-if="day.date" class="pm-day-date">{{ day.date.slice(5) }}</text>
                       <text v-if="day.swapped_from" class="pm-swap-tag">⇄ 与{{ day.swapped_from }}对换</text>
                       <text class="pm-day-type-tag" :class="'tag-' + (day.workout_type || 'easy_run')">
-                        {{ getWorkoutLabel(day.workout_type) }}
+                        {{ getWorkoutLabel(day.workout_type) }}{{ day.intensity_code ? ` · ${day.intensity_code}` : '' }}
                       </text>
                       <text class="pm-day-title">{{ day.title }}</text>
                     </view>
                     <view class="pm-day-right">
-                      <text v-if="day.workout_type !== 'rest'" class="pm-day-km-badge">{{ day.distance_km }} km</text>
+                      <text v-if="day.workout_type !== 'rest'" class="pm-day-km-badge">{{ day.distance_display || (day.distance_km + ' km') }}</text>
                       <text v-if="day.completed" class="pm-day-done-badge">✅ 实跑 {{ day.actual_distance_km || day.distance_km }}km</text>
                     </view>
                   </view>
@@ -1189,8 +1205,11 @@
                       </view>
                     </view>
                     <view class="pm-editor-col">
-                      <text class="pm-ed-label">训练处方</text>
-                      <textarea class="pm-ed-textarea" v-model="editDayForm.description" :maxlength="300" />
+                      <view style="display: flex; align-items: center; justify-content: space-between;">
+                        <text class="pm-ed-label">训练处方</text>
+                        <text class="term-info" @click.stop="explainTerm('coach_schedule_terms')">ⓘ 术语速查</text>
+                      </view>
+                      <textarea class="pm-ed-textarea" v-model="editDayForm.description" :maxlength="1000" />
                     </view>
                     <view class="pm-editor-col">
                       <text class="pm-ed-label">单日教练批注 (选填)</text>
@@ -1231,7 +1250,7 @@
                   <textarea
                     class="pm-note-textarea"
                     v-model="coachWeeklyDiagnosis"
-                    :maxlength="300"
+                    :maxlength="800"
                     placeholder="如：本周59km超额完成但周四HRV偏低(32)，下周W20建议跑量维持56km，周二间歇控在410配速..."
                   />
                 </view>
@@ -1260,7 +1279,7 @@
                 <textarea
                   class="pm-note-textarea"
                   v-model="coachReviewNote"
-                  :maxlength="300"
+                  :maxlength="800"
                   placeholder="输入对队员本周训练的重点叮嘱、配速控制要求或防伤病提醒..."
                 />
                 <view class="pm-publish-btn-group">
@@ -1419,7 +1438,7 @@
                       @change="(e: any) => genWeeks = genWeekOptions[Number(e.detail.value)] || 4"
                     >
                       <view class="pm-ws-val-wrap">
-                        <text class="pm-ws-val">{{ genWeeks }} 周</text>
+                        <text class="pm-ws-val">{{ genWeeks }} 周 ({{ getSinglePlanCost(genWeeks) }}分)</text>
                         <text class="pm-ws-caret">▾</text>
                       </view>
                     </picker>
@@ -1928,6 +1947,7 @@ const newEvtMapMarkers = computed(() => {
 const coachRepPeriod = ref<"week" | "month">("week");
 const coachRepOffset = ref<number>(0);
 const coachRepTrailMode = ref<"include" | "exclude_pace" | "exclude_all">("include");
+const coachRepMemberScope = ref<"primary_only" | "all">("primary_only");
 const coachReportData = ref<any>(null);
 const loadingCoachReport = ref(false);
 
@@ -2097,7 +2117,7 @@ const templateScaleOptions = [
 ];
 
 const templateScopeOptions = [
-  { val: "full_plan", label: "生成周期计划" },
+  { val: "full_plan", label: "匹配周期课表" },
   { val: "current_week", label: "仅替换当前周" },
   { val: "next_week", label: "仅写入下一周" },
 ];
@@ -2254,13 +2274,20 @@ const genTargetTime = ref("3:30:00");
 const genWeeks = ref(4);
 const genDaysPerWeek = ref(4);
 const genWeekOptions = [4, 6, 8, 10, 12, 16];
+function getSinglePlanCost(weeks: number): number {
+  if (weeks <= 4) return 100;
+  if (weeks <= 6) return 150;
+  if (weeks <= 8) return 200;
+  if (weeks <= 12) return 250;
+  return 300;
+}
 const genWeekOptionLabels = [
-  "4 周 · 冲刺微周期",
-  "6 周 · 标准进阶",
-  "8 周 · 经典备战",
-  "10 周 · 进阶周期",
-  "12 周 · 完整周期",
-  "16 周 · 长线备赛",
+  "4 周 · 冲刺微周期（100积分）",
+  "6 周 · 标准进阶（150积分）",
+  "8 周 · 经典备战（200积分）",
+  "10 周 · 进阶周期（250积分）",
+  "12 周 · 完整周期（250积分）",
+  "16 周 · 长线备赛（300积分）",
 ];
 const genDayOptions = [3, 4, 5, 6];
 const genDayOptionLabels = [
@@ -3016,15 +3043,17 @@ function goToEventDetail(ev: any) {
 async function loadCoachClubReport(
   periodType: "week" | "month",
   offset: number,
-  trailMode: "include" | "exclude_pace" | "exclude_all" = coachRepTrailMode.value
+  trailMode: "include" | "exclude_pace" | "exclude_all" = coachRepTrailMode.value,
+  memberScope: "primary_only" | "all" = coachRepMemberScope.value
 ) {
   if (!currentClub.value?.id || !user.value?.id) return;
   coachRepPeriod.value = periodType;
   coachRepOffset.value = offset;
   coachRepTrailMode.value = trailMode;
+  coachRepMemberScope.value = memberScope;
   loadingCoachReport.value = true;
   try {
-    let url = `/api/team/${currentClub.value.id}/reports?operator_uid=${user.value.id}&period_type=${periodType}&trail_mode=${trailMode}`;
+    let url = `/api/team/${currentClub.value.id}/reports?operator_uid=${user.value.id}&period_type=${periodType}&trail_mode=${trailMode}&member_scope=${memberScope}`;
     if (offset === -1) {
       const now = new Date();
       if (periodType === "week") {
@@ -3180,16 +3209,23 @@ async function handleBroadcastClubWorkout() {
 
 async function handleBatchGenerateDrafts(onlyWithoutPlan: boolean) {
   if (!currentClub.value?.id || !user.value?.id || batchGenerating.value) return;
+  const eligibleCount = onlyWithoutPlan
+    ? students.value.filter((s: any) => !s.has_active_plan).length
+    : students.value.length;
+  const batchCost = eligibleCount === 1 ? getSinglePlanCost(4) : getSinglePlanCost(4) * 2;
   uni.showModal({
-    title: "确认批量生成待审草案",
-    content: `确定为跑团${onlyWithoutPlan ? "尚未排课的" : "全部"}队员批量生成训练计划待审草案吗？（草案需教练逐一确认发布后才会对队员生效）`,
-    confirmText: "确认生成草案",
+    title: "确认批量排课草案",
+    content:
+      eligibleCount === 1
+        ? `仅 1 位成员待制定 4 周周期排课草案，按 1× 标准扣除 ${batchCost} 可用积分，是否继续？`
+        : `将为跑团${onlyWithoutPlan ? "尚未排课的" : "全部"}队员批量制定 4 周周期待审草案（2位及以上成员整批按 2× 封顶扣除 ${batchCost} 可用积分），是否继续？`,
+    confirmText: `确认(${batchCost}分)`,
     cancelText: "取消",
     confirmColor: "#10b981",
     success: async (mRes) => {
       if (!mRes.confirm) return;
       batchGenerating.value = true;
-      uni.showLoading({ title: "智能定制排课中...", mask: true });
+      uni.showLoading({ title: "正在计算周期排课...", mask: true });
       try {
         const res = await request("/api/coach/plan/club-batch-generate", "POST", {
           club_id: currentClub.value.id,
@@ -3198,9 +3234,10 @@ async function handleBatchGenerateDrafts(onlyWithoutPlan: boolean) {
           only_without_plan: onlyWithoutPlan,
         });
         uni.hideLoading();
+        const spentTxt = res?.points_spent ? `\n已扣除 ${res.points_spent} 可用积分` : "";
         uni.showModal({
-          title: "排课草案已生成",
-          content: res?.message || "已为队员生成个性化训练计划草案，请点击学员卡片进行审核与发布！",
+          title: "排课草案已就绪",
+          content: `${res?.message || "已为队员匹配周期训练计划草案，请点击学员卡片进行审核与发布！"}${spentTxt}`,
           showCancel: false,
         });
         await loadCockpitData(currentClub.value.id);
@@ -3365,8 +3402,21 @@ function selectStudentRaceForGen(r: any) {
 
 async function handleGenerateSingleDraft() {
   if (!activeStudent.value || !user.value?.id || generatingSingleDraft.value) return;
+  const cost = getSinglePlanCost(genWeeks.value);
+  const confirmed = await new Promise<boolean>((resolve) => {
+    uni.showModal({
+      title: "确认消费积分制定周期草案",
+      content: `为学员制定 ${genWeeks.value} 周周期训练计划草案（单人 1×）将扣除教练可用积分 ${cost} 分，是否继续？`,
+      confirmText: `确认(${cost}分)`,
+      cancelText: "取消",
+      confirmColor: "#FC4C02",
+      success: (res) => resolve(Boolean(res.confirm)),
+      fail: () => resolve(false),
+    });
+  });
+  if (!confirmed) return;
   generatingSingleDraft.value = true;
-  uni.showLoading({ title: "正在推演排课预览...", mask: true });
+  uni.showLoading({ title: "正在排课计算预览...", mask: true });
   try {
     const res = await request("/api/coach/plan/generate", "POST", {
       uid: activeStudent.value.user_id,
@@ -3388,7 +3438,7 @@ async function handleGenerateSingleDraft() {
       hasUnconfirmedPlanChanges.value = true;
       applyViewingPlanFields(res.plan);
       planModalTab.value = "review";
-      uni.showToast({ title: "已生成课表预览，请确认派发后生效", icon: "none", duration: 2500 });
+      uni.showToast({ title: `已生成课表预览（已扣 ${res.points_spent ?? cost} 积分）`, icon: "none", duration: 2500 });
     }
   } catch (e: any) {
     uni.hideLoading();
@@ -3438,7 +3488,7 @@ async function handleRollNextWeek() {
   const planObj = currentReviewPlan.value;
   if (!planObj || !user.value?.id || rollingNextWeek.value) return;
   rollingNextWeek.value = true;
-  uni.showLoading({ title: "正在推演下周课表预览...", mask: true });
+  uni.showLoading({ title: "正在计算下周课表预览...", mask: true });
   try {
     const res = await request(`/api/coach/plan/${planObj.id}/roll-next-week`, "POST", {
       operator_uid: user.value.id,
@@ -3870,8 +3920,8 @@ function navigateSub(url: string) {
 .cockpit-page {
   min-height: 100vh;
   background-color: var(--rgm-bg, #0B0B0E);
-  padding: 24rpx 28rpx calc(130rpx + constant(safe-area-inset-bottom)) 28rpx;
-  padding: 24rpx 28rpx calc(130rpx + env(safe-area-inset-bottom)) 28rpx;
+  padding: 24rpx 28rpx calc(176rpx + constant(safe-area-inset-bottom)) 28rpx;
+  padding: 24rpx 28rpx calc(176rpx + env(safe-area-inset-bottom)) 28rpx;
   box-sizing: border-box;
   --rgm-text: var(--rgm-ink); --rgm-text-2: var(--rgm-ink-2); --rgm-text-3: var(--rgm-ink-3);
 }
@@ -3891,15 +3941,15 @@ function navigateSub(url: string) {
 }
 
 .ccs-label {
-  font-size: 22rpx;
+  font-size: 25rpx;
   font-weight: 700;
   color: var(--rgm-text-3, #8e8e93);
 }
 
 .ccs-pill {
-  padding: 10rpx 22rpx;
+  padding: 12rpx 24rpx;
   border-radius: 999rpx;
-  font-size: 22rpx;
+  font-size: 25rpx;
   font-weight: 700;
   background: var(--rgm-card, #18181c);
   color: var(--rgm-text-2, #a1a1aa);
@@ -3969,14 +4019,14 @@ function navigateSub(url: string) {
 }
 
 .cwb-sec-title {
-  font-size: 28rpx;
+  font-size: 32rpx;
   font-weight: 900;
   color: var(--rgm-text, #ffffff);
   display: block;
 }
 
 .cwb-sec-sub {
-  font-size: 22rpx;
+  font-size: 24rpx;
   color: var(--rgm-text-3, #8e8e93);
   margin-top: 4rpx;
   display: block;
@@ -3984,9 +4034,9 @@ function navigateSub(url: string) {
 
 .cwb-mini-btn {
   padding: 0 22rpx;
-  height: 54rpx;
-  line-height: 54rpx;
-  font-size: 22rpx;
+  height: 60rpx;
+  line-height: 60rpx;
+  font-size: 24rpx;
   font-weight: 700;
   border-radius: 14rpx;
   background: var(--rgm-card-3, #242429);
@@ -4005,7 +4055,7 @@ function navigateSub(url: string) {
   background: var(--rgm-card, #151519);
   border: 1rpx solid var(--rgm-line, rgba(255, 255, 255, 0.08));
   border-radius: 26rpx;
-  padding: 24rpx;
+  padding: 28rpx 30rpx;
 }
 
 .cwb-fc-top {
@@ -4022,8 +4072,8 @@ function navigateSub(url: string) {
 }
 
 .cwb-fc-avatar {
-  width: 72rpx;
-  height: 72rpx;
+  width: 80rpx;
+  height: 80rpx;
   border-radius: 50%;
   border: 1rpx solid rgba(252, 76, 2, 0.35);
 }
@@ -4035,18 +4085,18 @@ function navigateSub(url: string) {
 }
 
 .cwb-fc-name {
-  font-size: 26rpx;
+  font-size: 30rpx;
   font-weight: 800;
   color: var(--rgm-text, #ffffff);
 }
 
 .cwb-fc-time {
-  font-size: 20rpx;
+  font-size: 23rpx;
   color: var(--rgm-text-3, #8e8e93);
 }
 
 .cwb-fc-actname {
-  font-size: 22rpx;
+  font-size: 25rpx;
   color: var(--rgm-text-2, #a1a1aa);
 }
 
@@ -4057,13 +4107,13 @@ function navigateSub(url: string) {
 }
 
 .cwb-fc-km {
-  font-size: 36rpx;
+  font-size: 40rpx;
   font-weight: 900;
   color: #fc4c02;
 }
 
 .cwb-fc-unit {
-  font-size: 20rpx;
+  font-size: 23rpx;
   color: var(--rgm-text-3, #8e8e93);
 }
 
@@ -4075,9 +4125,9 @@ function navigateSub(url: string) {
 }
 
 .cwb-fcm-pill {
-  padding: 6rpx 14rpx;
-  border-radius: 10rpx;
-  font-size: 20rpx;
+  padding: 10rpx 16rpx;
+  border-radius: 12rpx;
+  font-size: 24rpx;
   font-weight: 600;
   background: var(--rgm-card-2, rgba(255, 255, 255, 0.04));
   color: var(--rgm-text-2, #d4d4d8);
@@ -4085,7 +4135,7 @@ function navigateSub(url: string) {
 
 .cwb-fc-canova {
   margin-top: 14rpx;
-  padding: 16rpx;
+  padding: 18rpx;
   border-radius: 16rpx;
   background: rgba(191, 90, 242, 0.1);
   border: 1rpx solid rgba(191, 90, 242, 0.28);
@@ -4101,22 +4151,22 @@ function navigateSub(url: string) {
 }
 
 .cwb-fcc-label {
-  font-size: 21rpx;
+  font-size: 24rpx;
   font-weight: 800;
   color: #c084fc;
   display: block;
-  margin-bottom: 4rpx;
+  margin-bottom: 6rpx;
 }
 
 .cwb-fcc-text {
-  font-size: 22rpx;
+  font-size: 26rpx;
   color: var(--rgm-text-2, #e4e4e7);
-  line-height: 1.5;
+  line-height: 1.55;
 }
 
 .cwb-fc-comments {
   margin-top: 14rpx;
-  padding: 12rpx 16rpx;
+  padding: 14rpx 18rpx;
   border-radius: 14rpx;
   background: var(--rgm-card-2, rgba(0, 0, 0, 0.25));
   display: flex;
@@ -4125,8 +4175,8 @@ function navigateSub(url: string) {
 }
 
 .cwb-fcc-item {
-  font-size: 22rpx;
-  line-height: 1.4;
+  font-size: 25rpx;
+  line-height: 1.45;
 }
 
 .cwb-fcc-author {
@@ -4146,9 +4196,9 @@ function navigateSub(url: string) {
 }
 
 .cwb-preset-chip {
-  padding: 6rpx 14rpx;
+  padding: 8rpx 16rpx;
   border-radius: 999rpx;
-  font-size: 20rpx;
+  font-size: 24rpx;
   font-weight: 700;
   background: rgba(245, 158, 11, 0.14);
   color: #fbbf24;
@@ -4159,15 +4209,15 @@ function navigateSub(url: string) {
   display: flex;
   align-items: center;
   gap: 12rpx;
-  margin-top: 14rpx;
+  margin-top: 16rpx;
 }
 
 .cwb-like-btn {
-  padding: 0 18rpx;
-  height: 64rpx;
-  line-height: 64rpx;
+  padding: 0 20rpx;
+  height: 76rpx;
+  line-height: 76rpx;
   border-radius: 14rpx;
-  font-size: 22rpx;
+  font-size: 25rpx;
   font-weight: 700;
   background: var(--rgm-card-2, rgba(255, 255, 255, 0.05));
   color: var(--rgm-text-2, #a1a1aa);
@@ -4180,21 +4230,21 @@ function navigateSub(url: string) {
 
 .cwb-comment-input {
   flex: 1;
-  height: 64rpx;
-  padding: 0 18rpx;
+  height: 76rpx;
+  padding: 0 20rpx;
   border-radius: 14rpx;
-  font-size: 22rpx;
+  font-size: 25rpx;
   background: var(--rgm-card-2, #0e0e12);
   color: var(--rgm-text, #ffffff);
   border: 1rpx solid var(--rgm-line, rgba(255, 255, 255, 0.1));
 }
 
 .cwb-send-btn {
-  height: 64rpx;
-  line-height: 64rpx;
-  padding: 0 24rpx;
+  height: 76rpx;
+  line-height: 76rpx;
+  padding: 0 26rpx;
   border-radius: 14rpx;
-  font-size: 22rpx;
+  font-size: 25rpx;
   font-weight: 800;
   background: #fc4c02;
   color: #ffffff;
@@ -4675,12 +4725,12 @@ function navigateSub(url: string) {
 }
 
 .sort-chip {
-  background-color: rgba(255, 255, 255, 0.06);
-  border: 1rpx solid rgba(255, 255, 255, 0.1);
+  background-color: var(--rgm-card-2, rgba(255, 255, 255, 0.06));
+  border: 1rpx solid var(--rgm-line, rgba(255, 255, 255, 0.1));
   color: var(--rgm-text-2, #a1a1aa);
-  font-size: 20rpx;
-  padding: 10rpx 14rpx;
-  border-radius: 12rpx;
+  font-size: 24rpx;
+  padding: 12rpx 18rpx;
+  border-radius: 14rpx;
   font-weight: 700;
   white-space: nowrap;
   transition: all 0.2s ease;
@@ -4779,7 +4829,7 @@ function navigateSub(url: string) {
 }
 
 .student-month-km {
-  font-size: 20rpx;
+  font-size: 24rpx;
   color: var(--rgm-text-3, #8e8e93);
   margin-top: 4rpx;
 }
@@ -4807,10 +4857,10 @@ function navigateSub(url: string) {
 .metrics-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 12rpx;
+  gap: 16rpx;
   background-color: var(--rgm-card-2, #1c1c20);
   border-radius: 18rpx;
-  padding: 16rpx;
+  padding: 20rpx;
   margin-bottom: 16rpx;
   --rgm-text: var(--rgm-ink); --rgm-text-2: var(--rgm-ink-2); --rgm-text-3: var(--rgm-ink-3);
 }
@@ -4822,19 +4872,19 @@ function navigateSub(url: string) {
 }
 
 .m-label {
-  font-size: 18rpx;
+  font-size: 23rpx;
   color: var(--rgm-text-3, #8e8e93);
 }
 
 .m-val {
-  font-size: 26rpx;
+  font-size: 30rpx;
   font-weight: 900;
-  margin-top: 4rpx;
+  margin-top: 6rpx;
   font-family: monospace;
 }
 
 .m-unit {
-  font-size: 16rpx;
+  font-size: 20rpx;
   font-weight: normal;
   color: var(--rgm-text-3, #8e8e93);
 }
@@ -4852,17 +4902,17 @@ function navigateSub(url: string) {
   gap: 12rpx;
   background: var(--rgm-tint, rgba(255, 255, 255, 0.03));
   border-radius: 14rpx;
-  padding: 14rpx 16rpx;
+  padding: 18rpx 20rpx;
 }
 
 .advice-icon {
-  font-size: 22rpx;
+  font-size: 24rpx;
 }
 
 .advice-text {
-  font-size: 20rpx;
+  font-size: 25rpx;
   color: var(--rgm-text-2, #d1d1d6);
-  line-height: 1.4;
+  line-height: 1.55;
   flex: 1;
 }
 
@@ -4980,16 +5030,16 @@ function navigateSub(url: string) {
 }
 
 .cph-filter-chip {
-  flex: 1;
+  flex: none;
   text-align: center;
   white-space: nowrap;
-  font-size: 20rpx;
+  font-size: 24rpx;
   font-weight: 700;
-  padding: 10rpx 6rpx;
-  border-radius: 12rpx;
-  background: rgba(255, 255, 255, 0.06);
+  padding: 12rpx 18rpx;
+  border-radius: 14rpx;
+  background: var(--rgm-card-2, rgba(255, 255, 255, 0.06));
   color: var(--rgm-text-2, #a1a1aa);
-  border: 1rpx solid rgba(255, 255, 255, 0.1);
+  border: 1rpx solid var(--rgm-line, rgba(255, 255, 255, 0.1));
 }
 
 .cph-filter-chip.active {
@@ -5042,11 +5092,11 @@ function navigateSub(url: string) {
 }
 
 .student-race-pill {
-  font-size: 18rpx;
+  font-size: 22rpx;
   font-weight: 700;
   color: #fc4c02;
   background: rgba(252, 76, 2, 0.15);
-  padding: 2rpx 10rpx;
+  padding: 4rpx 14rpx;
   border-radius: 8rpx;
 }
 
@@ -5134,11 +5184,11 @@ function navigateSub(url: string) {
   background: rgba(255, 255, 255, 0.04);
   border: 1rpx solid rgba(255, 255, 255, 0.06);
   border-radius: 12rpx;
-  padding: 8rpx 4rpx;
+  padding: 12rpx 4rpx;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2rpx;
+  gap: 4rpx;
 }
 
 .spe-day-cell.day-completed {
@@ -5156,16 +5206,16 @@ function navigateSub(url: string) {
 }
 
 .spe-day-name {
-  font-size: 16rpx;
+  font-size: 21rpx;
   color: var(--rgm-text-3, #8e8e93);
 }
 
 .spe-day-icon {
-  font-size: 18rpx;
+  font-size: 22rpx;
 }
 
 .spe-day-km {
-  font-size: 16rpx;
+  font-size: 22rpx;
   font-weight: 700;
   color: var(--rgm-text, #ffffff);
   font-family: monospace;
@@ -5205,10 +5255,10 @@ function navigateSub(url: string) {
 .coach-plan-action-btn {
   flex: 1;
   margin: 0;
-  height: 68rpx;
-  line-height: 68rpx;
+  height: 78rpx;
+  line-height: 78rpx;
   border-radius: 16rpx;
-  font-size: 24rpx;
+  font-size: 26rpx;
   font-weight: 800;
   border: none;
 }
@@ -6978,73 +7028,117 @@ function navigateSub(url: string) {
   color: var(--rgm-text-3, #71717a);
 }
 
-/* ── Minimalist Cockpit Styles (Obsidian + Volt Light) ── */
-.cw-topbar {
+/* ── Redesigned Cockpit Styles (Obsidian + Volt Light) ── */
+.cw-hero-card {
+  padding: 28rpx 30rpx;
+  margin-bottom: 24rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 20rpx;
+}
+.cw-hero-top {
   display: flex;
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
   gap: 14rpx;
-  margin-bottom: 18rpx;
 }
 .cw-club-left {
   display: flex;
   flex-direction: row;
   align-items: center;
-  gap: 10rpx;
+  flex-wrap: wrap;
+  gap: 12rpx;
   min-width: 0;
   flex: 1;
 }
 .cw-club-name {
-  font-size: 32rpx;
+  font-size: 36rpx;
   font-weight: 800;
+  line-height: 1.3;
   color: var(--rgm-ink);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  word-break: break-all;
 }
 .cw-role-pill {
-  font-size: 19rpx;
+  font-size: 23rpx;
   font-weight: 700;
-  padding: 4rpx 14rpx;
+  padding: 6rpx 16rpx;
   border-radius: 999rpx;
   background: var(--rgm-brand-tint);
   color: var(--rgm-brand-text);
   border: 1rpx solid var(--rgm-brand-line);
   flex-shrink: 0;
 }
-.cw-top-icons {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 10rpx;
+.cw-switch-pill {
   flex-shrink: 0;
+  padding: 10rpx 20rpx;
+  border-radius: 999rpx;
+  background: var(--rgm-card-2);
+  border: 1rpx solid var(--rgm-line);
 }
-.cw-top-icons .is-active-icon {
-  border-color: var(--rgm-brand-line);
+.cw-switch-pill-txt {
+  font-size: 24rpx;
+  font-weight: 700;
+  color: var(--rgm-ink);
+  white-space: nowrap;
+}
+.cw-hero-actions {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12rpx;
+}
+.cw-qa-btn {
+  height: 76rpx;
+  border-radius: 18rpx;
+  background: var(--rgm-card-2);
+  border: 1rpx solid var(--rgm-line);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.cw-qa-btn.is-active {
   background: var(--rgm-brand-tint);
+  border-color: var(--rgm-brand-line);
 }
-.cw-seg-bar { margin-bottom: 20rpx; }
+.cw-qa-txt {
+  font-size: 25rpx;
+  font-weight: 700;
+  color: var(--rgm-ink);
+  white-space: nowrap;
+}
+.cw-qa-btn.is-active .cw-qa-txt {
+  color: var(--rgm-brand-text);
+}
+.cw-seg-bar { margin-bottom: 24rpx; }
+.cw-seg-bar .rgm-seg-item {
+  height: 72rpx;
+  font-size: 26rpx;
+  font-weight: 700;
+}
 
-.cw-ratio-card { margin-bottom: 16rpx; padding: 22rpx 24rpx; }
+.cw-ratio-card { margin-bottom: 24rpx; padding: 28rpx 30rpx; }
 .cw-ratio-head {
   display: flex;
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 14rpx;
+  margin-bottom: 18rpx;
 }
 .cw-ratio-title-row { display: flex; flex-direction: row; align-items: center; gap: 8rpx; }
-.cw-ratio-title { font-size: 25rpx; font-weight: 800; color: var(--rgm-ink); }
-.cw-ratio-comp { font-size: 22rpx; font-weight: 700; color: var(--rgm-brand-text); font-variant-numeric: tabular-nums; }
+.cw-ratio-title { font-size: 32rpx; font-weight: 800; color: var(--rgm-ink); }
+.cw-ratio-comp { font-size: 26rpx; font-weight: 700; color: var(--rgm-brand-text); font-variant-numeric: tabular-nums; }
 .cw-ratio-track {
   display: flex;
   flex-direction: row;
-  height: 14rpx;
+  height: 18rpx;
   border-radius: 999rpx;
   overflow: hidden;
   background: var(--rgm-track);
-  margin-bottom: 16rpx;
+  margin-bottom: 20rpx;
 }
 .cw-ratio-seg { height: 100%; }
 .cw-ratio-seg.is-green { background: var(--rgm-green); }
@@ -7064,8 +7158,8 @@ function navigateSub(url: string) {
   align-items: center;
   justify-content: center;
   gap: 6rpx;
-  height: 54rpx;
-  border-radius: 14rpx;
+  height: 68rpx;
+  border-radius: 16rpx;
   background: var(--rgm-card-2);
   border: 1rpx solid var(--rgm-line);
 }
@@ -7078,36 +7172,41 @@ function navigateSub(url: string) {
 .cw-dot.is-blue { background: var(--rgm-blue); }
 .cw-dot.is-amber { background: var(--rgm-amber); }
 .cw-dot.is-red { background: var(--rgm-red); }
-.cw-st-txt { font-size: 21rpx; font-weight: 700; color: var(--rgm-ink); }
+.cw-st-txt { font-size: 24rpx; font-weight: 700; color: var(--rgm-ink); }
 
 .cw-draft-banner {
   display: flex;
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
-  padding: 16rpx 22rpx;
-  margin-bottom: 16rpx;
+  padding: 20rpx 24rpx;
+  margin-bottom: 24rpx;
   border-radius: 18rpx;
   background: var(--rgm-amber-tint);
   border: 1rpx solid var(--rgm-amber-line);
 }
 .cw-db-left { display: flex; flex-direction: row; align-items: center; gap: 10rpx; }
-.cw-db-txt { font-size: 23rpx; font-weight: 700; color: var(--rgm-ink); }
-.cw-db-action { font-size: 22rpx; font-weight: 800; color: var(--rgm-amber); white-space: nowrap; }
+.cw-db-txt { font-size: 26rpx; font-weight: 700; color: var(--rgm-ink); }
+.cw-db-action { font-size: 25rpx; font-weight: 800; color: var(--rgm-amber); white-space: nowrap; }
 
-.cw-search-wrap { margin-bottom: 14rpx; }
-.cw-hub-compact { margin-bottom: 18rpx; padding: 18rpx 20rpx; }
-.cw-batch-strip { display: flex; flex-direction: row; gap: 10rpx; margin-bottom: 14rpx; }
+.cw-search-wrap { margin-bottom: 16rpx; }
+.cw-hub-compact { margin-bottom: 24rpx; padding: 24rpx 26rpx; }
+.cw-batch-strip {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12rpx;
+  margin-bottom: 18rpx;
+}
 .cw-batch-pill {
-  flex: 1;
+  width: 100%;
   min-width: 0;
   margin: 0;
-  padding: 0 8rpx;
-  height: 60rpx;
-  line-height: 60rpx;
-  font-size: 21rpx;
+  padding: 0 10rpx;
+  height: 76rpx;
+  line-height: 76rpx;
+  font-size: 25rpx;
   font-weight: 700;
-  border-radius: 14rpx;
+  border-radius: 16rpx;
   background: var(--rgm-card-2);
   color: var(--rgm-ink);
   border: 1rpx solid var(--rgm-line);
@@ -7123,22 +7222,22 @@ function navigateSub(url: string) {
   display: flex;
   flex-direction: row;
   flex-wrap: wrap;
-  gap: 8rpx;
+  gap: 10rpx;
   align-items: center;
 }
 
 .cw-students-list {
   display: flex;
   flex-direction: column;
-  gap: 12rpx;
-  margin-top: 14rpx;
+  gap: 16rpx;
+  margin-top: 16rpx;
 }
 .cw-stu-row-card {
   background: var(--rgm-card);
   border: 1rpx solid var(--rgm-line);
   border-left: 6rpx solid var(--rgm-blue);
-  border-radius: 22rpx;
-  padding: 18rpx 20rpx;
+  border-radius: 24rpx;
+  padding: 24rpx 26rpx;
 }
 .cw-stu-row-card.border-peak { border-left-color: var(--rgm-green); }
 .cw-stu-row-card.border-optimal { border-left-color: var(--rgm-blue); }
@@ -7151,24 +7250,24 @@ function navigateSub(url: string) {
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
-  gap: 12rpx;
+  gap: 14rpx;
 }
 .cw-stu-left {
   display: flex;
   flex-direction: row;
   align-items: center;
-  gap: 14rpx;
+  gap: 16rpx;
   flex: 1;
   min-width: 0;
 }
-.cw-stu-avatar-wrap { position: relative; width: 68rpx; height: 68rpx; flex-shrink: 0; }
-.cw-stu-avatar { width: 68rpx; height: 68rpx; border-radius: 50%; background: var(--rgm-card-2); }
+.cw-stu-avatar-wrap { position: relative; width: 78rpx; height: 78rpx; flex-shrink: 0; }
+.cw-stu-avatar { width: 78rpx; height: 78rpx; border-radius: 50%; background: var(--rgm-card-2); }
 .cw-stu-status-dot {
   position: absolute;
   right: 0;
   bottom: 0;
-  width: 18rpx;
-  height: 18rpx;
+  width: 20rpx;
+  height: 20rpx;
   border-radius: 50%;
   border: 3rpx solid var(--rgm-card);
   background: var(--rgm-blue);
@@ -7186,7 +7285,7 @@ function navigateSub(url: string) {
 }
 .cw-stu-name-line { display: flex; flex-direction: row; align-items: center; gap: 8rpx; min-width: 0; }
 .cw-stu-name {
-  font-size: 27rpx;
+  font-size: 30rpx;
   font-weight: 800;
   color: var(--rgm-ink);
   overflow: hidden;
@@ -7194,9 +7293,9 @@ function navigateSub(url: string) {
   white-space: nowrap;
 }
 .cw-grp-tag {
-  font-size: 18rpx;
+  font-size: 22rpx;
   font-weight: 700;
-  padding: 2rpx 10rpx;
+  padding: 4rpx 12rpx;
   border-radius: 8rpx;
   background: var(--rgm-tint-2);
   color: var(--rgm-ink-2);
@@ -7205,20 +7304,20 @@ function navigateSub(url: string) {
 .cw-grp-tag.is-draft { background: var(--rgm-amber-tint); color: var(--rgm-amber); }
 .cw-stu-sub { display: flex; flex-direction: row; align-items: center; gap: 10rpx; }
 .cw-mini-prog {
-  width: 96rpx;
-  height: 8rpx;
+  width: 108rpx;
+  height: 10rpx;
   border-radius: 999rpx;
   background: var(--rgm-track);
   overflow: hidden;
   flex-shrink: 0;
 }
 .cw-mini-fill { height: 100%; border-radius: 999rpx; background: var(--rgm-brand); }
-.cw-stu-sub-txt { font-size: 20rpx; color: var(--rgm-ink-2); font-variant-numeric: tabular-nums; }
+.cw-stu-sub-txt { font-size: 24rpx; color: var(--rgm-ink-2); font-variant-numeric: tabular-nums; }
 .cw-stu-right { display: flex; flex-direction: row; align-items: center; gap: 10rpx; flex-shrink: 0; }
 .cw-plan-pill {
-  padding: 8rpx 18rpx;
+  padding: 12rpx 22rpx;
   border-radius: 999rpx;
-  font-size: 21rpx;
+  font-size: 25rpx;
   font-weight: 700;
   background: var(--rgm-card-2);
   color: var(--rgm-ink);
@@ -7228,14 +7327,14 @@ function navigateSub(url: string) {
 .cw-plan-pill.is-pub { background: var(--rgm-green-tint); border-color: var(--rgm-green-line); color: var(--rgm-green); }
 
 .cw-stu-expand {
-  margin-top: 16rpx;
-  padding-top: 16rpx;
+  margin-top: 18rpx;
+  padding-top: 18rpx;
   border-top: 1rpx solid var(--rgm-line);
 }
 .cw-wear-warn {
-  margin-top: 10rpx;
-  padding: 10rpx 16rpx;
-  border-radius: 12rpx;
+  margin-top: 12rpx;
+  padding: 14rpx 18rpx;
+  border-radius: 14rpx;
   background: var(--rgm-amber-tint);
   border: 1rpx solid var(--rgm-amber-line);
   display: flex;
@@ -7243,15 +7342,15 @@ function navigateSub(url: string) {
   align-items: center;
   justify-content: space-between;
 }
-.cw-wear-warn-txt { font-size: 21rpx; font-weight: 700; color: var(--rgm-amber); }
-.cw-wear-warn-sub { display: block; font-size: 20rpx; line-height: 1.45; color: var(--rgm-ink-2); }
+.cw-wear-warn-txt { font-size: 24rpx; font-weight: 700; color: var(--rgm-amber); }
+.cw-wear-warn-sub { display: block; font-size: 23rpx; line-height: 1.45; color: var(--rgm-ink-2); }
 .cw-vdot-btn {
   flex: 1;
   margin: 0;
-  height: 70rpx;
-  line-height: 70rpx;
+  height: 78rpx;
+  line-height: 78rpx;
   border-radius: 16rpx;
-  font-size: 23rpx;
+  font-size: 26rpx;
   font-weight: 700;
   background: var(--rgm-blue-tint);
   border: 1rpx solid var(--rgm-blue-line);
@@ -7262,19 +7361,19 @@ function navigateSub(url: string) {
 /* B5 Feed Focus Desk */
 .cw-feed-pager { display: flex; flex-direction: row; align-items: center; gap: 10rpx; }
 .cw-feed-idx {
-  font-size: 20rpx;
+  font-size: 24rpx;
   font-weight: 700;
-  padding: 2rpx 12rpx;
+  padding: 4rpx 14rpx;
   border-radius: 999rpx;
   background: var(--rgm-tint-2);
   color: var(--rgm-ink-2);
   font-variant-numeric: tabular-nums;
 }
-.cw-feed-nav-btns { display: flex; flex-direction: row; align-items: center; gap: 8rpx; }
+.cw-feed-nav-btns { display: flex; flex-direction: row; align-items: center; gap: 10rpx; }
 .cw-nav-chip {
-  padding: 8rpx 16rpx;
+  padding: 12rpx 20rpx;
   border-radius: 999rpx;
-  font-size: 21rpx;
+  font-size: 24rpx;
   font-weight: 700;
   background: var(--rgm-card);
   border: 1rpx solid var(--rgm-line);
@@ -7284,14 +7383,14 @@ function navigateSub(url: string) {
 .cw-preset-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 10rpx;
-  margin: 14rpx 0;
+  gap: 12rpx;
+  margin: 18rpx 0;
 }
 .cw-preset-chip {
   text-align: center;
-  padding: 12rpx 8rpx;
+  padding: 16rpx 10rpx;
   border-radius: 14rpx;
-  font-size: 20rpx;
+  font-size: 24rpx;
   font-weight: 700;
   background: var(--rgm-card-2);
   border: 1rpx solid var(--rgm-line);

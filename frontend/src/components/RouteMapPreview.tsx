@@ -15,14 +15,6 @@ interface RouteMapPreviewProps {
   eagerFetch?: boolean;
   isSegmentHiddenHint?: boolean;
   clubId?: string;
-  captainCheer?: string | null;
-  captainCheerMeta?: {
-    club_id?: string;
-    club_name?: string;
-    captain_name?: string;
-    captain_title?: string;
-    scenario?: string;
-  } | null;
 }
 
 function resolveClientViewerUid(): string {
@@ -49,8 +41,6 @@ export default function RouteMapPreview({
   eagerFetch = false,
   isSegmentHiddenHint = false,
   clubId,
-  captainCheer,
-  captainCheerMeta,
 }: RouteMapPreviewProps) {
   const [activeTab, setActiveTab] = useState<"map" | "segments" | "elevation">("map");
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -58,8 +48,6 @@ export default function RouteMapPreview({
   const [segmentAnalysis, setSegmentAnalysis] = useState<any>(null);
   const [isSegmentHidden, setIsSegmentHidden] = useState<boolean>(Boolean(isSegmentHiddenHint));
   const [segmentHiddenMessage, setSegmentHiddenMessage] = useState<string>("");
-  const [fetchedCaptainCheer, setFetchedCaptainCheer] = useState<string | null>(null);
-  const [fetchedCaptainMeta, setFetchedCaptainMeta] = useState<any>(null);
   const [hasFetchedDetail, setHasFetchedDetail] = useState(false);
   const [isLoadingTrack, setIsLoadingTrack] = useState(false);
 
@@ -93,10 +81,6 @@ export default function RouteMapPreview({
         }
         setIsSegmentHidden(Boolean(res.data?.is_segment_hidden));
         setSegmentHiddenMessage(res.data?.segment_hidden_message || res.data?.message || "");
-        if (res.data?.captain_cheer !== undefined) {
-          setFetchedCaptainCheer(res.data.captain_cheer);
-          setFetchedCaptainMeta(res.data.captain_cheer_meta || null);
-        }
         if (res.data?.segment_analysis) {
           setSegmentAnalysis(res.data.segment_analysis);
           const hasPts = (res.data?.track?.points?.length || track?.points?.length || 0) > 1;
@@ -802,18 +786,6 @@ export default function RouteMapPreview({
               <div className="rounded-2xl overflow-hidden border border-white/10 bg-[#121216] p-5">
                 {renderSegmentDiagnosisBlock(false)}
               </div>
-
-              {/* Public Club Captain Cheer */}
-              {(fetchedCaptainCheer ?? captainCheer) && (
-                <div className="rounded-2xl border border-white/10 bg-[#121216] p-4 space-y-1">
-                  <div className="text-[11px] font-bold text-[#FC4C02]">
-                    📣 {(fetchedCaptainMeta ?? captainCheerMeta)?.captain_title || "团长加油"}
-                  </div>
-                  <p className="text-xs text-zinc-200 leading-relaxed">
-                    {fetchedCaptainCheer ?? captainCheer}
-                  </p>
-                </div>
-              )}
 
               {/* Elevation Section */}
               {elevationProfile && elevationProfile.length > 1 && (

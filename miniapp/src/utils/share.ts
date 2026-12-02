@@ -17,7 +17,7 @@ export interface ShareTimelineResult {
 }
 
 /** 统一对外分享主标题 (适合跑步群群发与朋友圈) */
-export const UNIFIED_SHARE_TITLE = "万跑跑团助手｜佳明·高驰·苹果·华为·颂拓同步 · 科学教练 · 自建跑团与约跑";
+export const UNIFIED_SHARE_TITLE = "万跑团｜佳明·高驰·苹果·华为·颂拓同步 · 科学教练 · 自建跑团与约跑";
 
 /** 统一对外落地页 (所有分享均统一落地至小程序主页，不携带任何个人 ID 或跑团信息) */
 export const UNIFIED_SHARE_PATH = "/pages/index/index";
@@ -61,7 +61,7 @@ export function getInviteNewRunnerShareMessage(user?: any): ShareMessageResult {
     ? `${inviteLandingPath}?inviter_uid=${encodeURIComponent(uid)}&from=create_club`
     : inviteLandingPath;
   return {
-    title: `🏃‍♂️ ${name} 邀你加入万跑跑团助手｜支持佳明/高驰/苹果/华为/颂拓同步，一键组建专属跑团！`,
+    title: `🏃‍♂️ ${name} 邀你加入万跑团｜支持佳明/高驰/苹果/华为/颂拓同步，一键组建专属跑团！`,
     path,
     imageUrl: "/static/logo-square.png",
   };
@@ -77,10 +77,42 @@ function resolveShareImageUrl(rawUrl?: string | null): string {
 }
 
 /**
+ * 获取限时赛事参加者团专属微信邀请卡片配置
+ */
+export function getRaceSquadShareAppMessage(
+  club: any,
+  inviterName?: string,
+  inviterUid?: string
+): ShareMessageResult {
+  if (!club) return getUnifiedShareAppMessage(inviterUid);
+  const name = club.race_name || club.name || "赛事参加者团";
+  const clubId = club.id || club.club_id || "";
+  const uid = getCurrentInviterUid(inviterUid);
+  const uidParam = uid ? `&inviter_uid=${encodeURIComponent(uid)}` : "";
+  const datePart = club.race_date ? `${club.race_date} · ` : "";
+  const prefix = inviterName ? `${inviterName}邀你加入` : "同赛共跑";
+  const title = `🏁 赛事参加者团 · 不限所在地 · 赛后1周关闭｜${prefix}【${name}】（${datePart}无大群）`;
+  const bestImg =
+    club.share_card_image_url ||
+    club.hero_cover_url ||
+    (Array.isArray(club.photos) && club.photos[0]?.photo_url) ||
+    club.logo_url ||
+    "/static/logo-square.png";
+  return {
+    title,
+    path: `/pages/team/team?club_id=${encodeURIComponent(clubId)}&action=join_club${uidParam}`,
+    imageUrl: resolveShareImageUrl(bestImg),
+  };
+}
+
+/**
  * 获取跑团专属微信邀请卡片配置（综合跑团主要信息与封面/实拍大图，支持点击卡片直接进跑团）
  */
 export function getClubShareAppMessage(club: any, inviterName?: string, inviterUid?: string): ShareMessageResult {
   if (!club) return getUnifiedShareAppMessage(inviterUid);
+  if (club.club_type === "race_squad") {
+    return getRaceSquadShareAppMessage(club, inviterName, inviterUid);
+  }
   const name = club.name || "跑团";
   const clubId = club.id || club.club_id || "";
   const inviteCode = club.invite_code || "";
@@ -165,6 +197,14 @@ export function getClubShareTimeline(club: any, inviterUid?: string): ShareTimel
     (Array.isArray(club.photos) && club.photos[0]?.photo_url) ||
     club.logo_url ||
     "/static/logo-square.png";
+  if (club.club_type === "race_squad") {
+    const raceTitle = club.race_name || club.name || "赛事参加者团";
+    return {
+      title: `🏁 赛事参加者团 · 不限所在地 · 赛后1周关闭｜加入【${raceTitle}】同赛备战`,
+      query: `club_id=${encodeURIComponent(clubId)}&action=join_club${uidParam}`,
+      imageUrl: resolveShareImageUrl(bestImg),
+    };
+  }
   return {
     title: `🏃‍♂️ 加入【${club.name || '跑团'}】，点击直接进跑团与队友科学合练！`,
     query: `club_id=${encodeURIComponent(clubId)}&invite_code=${encodeURIComponent(inviteCode)}&action=join_club&auto_join=1${uidParam}`,

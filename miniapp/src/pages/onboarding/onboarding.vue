@@ -38,6 +38,7 @@
         <text class="step-title">建立跑者名片</text>
       </view>
 
+      <form @submit="onStep1FormSubmit">
       <view class="form-card">
         <!-- 微信头像 + 微信昵称一键获取行 -->
         <view class="avatar-nick-row">
@@ -59,6 +60,7 @@
             <input
               class="text-input"
               type="nickname"
+              name="nickname"
               placeholder="点击输入或选择微信昵称"
               placeholder-class="input-placeholder-class"
               v-model="profileForm.display_name"
@@ -139,10 +141,14 @@
         <button v-if="isAlreadyCompleted" class="save-only-btn" :loading="savingStep1" @click="handleSaveStep1(false)">
           💾 仅保存本页修改
         </button>
-        <button class="primary-step-btn" :loading="savingStep1" @click="handleSaveStep1(true)">
+        <button class="primary-step-btn" form-type="submit" :loading="savingStep1">
           下一步 ›
         </button>
       </view>
+      <button class="quick-watch-link-btn" form-type="submit" data-quick="1" :disabled="savingStep1">
+        已有跑力？保存名片并直接去绑手表 ›
+      </button>
+      </form>
     </view>
 
     <!-- ── 步骤 2: ⚡ 跑力基线与心率 (Running Ability & Heart Rate) ── -->
@@ -262,6 +268,15 @@
         <text class="step-title">连接手表与隐私设定</text>
       </view>
 
+      <view
+        v-if="joinContextClubName"
+        style="background: rgba(16, 185, 129, 0.12); border: 1rpx solid rgba(16, 185, 129, 0.35); border-radius: 16rpx; padding: 16rpx 22rpx; margin-bottom: 18rpx;"
+      >
+        <text style="font-size: 24rpx; font-weight: 700; color: #10b981; display: block;">
+          🎉 已加入【{{ joinContextClubName }}】· 绑定手表同步跑量到跑团榜单
+        </text>
+      </view>
+
       <!-- 24小时全天佩戴手表重要提示 -->
       <view style="background: rgba(245, 158, 11, 0.14); border: 1rpx solid rgba(245, 158, 11, 0.45); border-radius: 16rpx; padding: 18rpx 22rpx; margin-bottom: 22rpx;">
         <text style="display: block; font-size: 25rpx; font-weight: 700; color: #b45309; margin-bottom: 6rpx;">
@@ -272,7 +287,7 @@
         </text>
       </view>
 
-      <!-- ── Part A: 5 大运动手表品牌胶囊选择器（点选哪一个才展开对应卡片） ── -->
+      <!-- ── Part A: 运动手表品牌选择器（佳明 / 高驰 / Apple Watch / 华为&颂拓） ── -->
       <view class="watch-selector-card">
         <text class="wsc-title">⌚ 选择手表品牌（选填）</text>
         <view class="watch-brand-grid">
@@ -284,7 +299,7 @@
             @click="selectedWatchBrand = wb.key"
           >
             <text class="wbp-name">{{ wb.label }}</text>
-            <text v-if="isBrandConnected(wb.key)" class="wbp-sub">✓ 已连接</text>
+            <text class="wbp-sub">{{ isBrandConnected(wb.key) ? '✓ 已连接' : wb.sub }}</text>
           </view>
         </view>
       </view>
@@ -303,7 +318,7 @@
 
         <view v-if="!isGarminConnected" class="dbc-body">
           <view class="form-group">
-            <text class="input-label">佳明服务器区域</text>
+            <text class="input-label">佳明服务器区域（支持自动识别中国区/国际区）</text>
             <view class="segmented-control mini">
               <view
                 class="seg-item"
@@ -338,7 +353,7 @@
           </button>
         </view>
         <view v-else class="dbc-connected-tip">
-          <text class="tip-txt">✓ 已直连，数据将自动同步</text>
+          <text class="tip-txt">✓ 已直连，数据将自动同步（建议保持 24 小时佩戴以采集夜间 HRV）</text>
         </view>
       </view>
 
@@ -356,7 +371,7 @@
 
         <view v-if="!isCorosConnected" class="dbc-body">
           <view class="form-group">
-            <text class="input-label">高驰服务器区域</text>
+            <text class="input-label">高驰服务器区域（支持自动识别中/国际版）</text>
             <view class="segmented-control mini">
               <view
                 class="seg-item"
@@ -375,7 +390,7 @@
             </view>
           </view>
           <view class="form-group">
-            <text class="input-label">高驰账号 (手机号或邮箱)</text>
+            <text class="input-label">高驰账号 (手机号或邮箱，自动兼容 +86)</text>
             <input class="text-input" type="text" placeholder="请输入高驰账号" placeholder-class="input-placeholder-class" v-model="corosAccount" />
           </view>
           <view class="form-group">
@@ -383,7 +398,15 @@
             <input class="text-input" password type="text" placeholder="请输入密码" placeholder-class="input-placeholder-class" v-model="corosPassword" />
           </view>
           <view v-if="needsCoros2fa" class="form-group">
-            <text class="input-label">高驰手机短信 6 位安全验证码</text>
+            <view class="label-row">
+              <text class="input-label">高驰手机短信 6 位安全验证码</text>
+              <text
+                style="font-size: 22rpx; color: #fc4c02; font-weight: 700;"
+                @click="handleResendCorosCode"
+              >
+                {{ corosResendCountdown > 0 ? `${corosResendCountdown}s 后重发` : '重新发送验证码' }}
+              </text>
+            </view>
             <input class="text-input" type="number" maxlength="8" placeholder="请输入短信验证码" placeholder-class="input-placeholder-class" v-model="coros2faCode" />
           </view>
           <button class="dbc-bind-btn coros-btn" :loading="bindingCoros" @click="handleBindCoros">
@@ -391,46 +414,106 @@
           </button>
         </view>
         <view v-else class="dbc-connected-tip">
-          <text class="tip-txt">✓ 已直连，数据将自动同步</text>
+          <text class="tip-txt">✓ 已直连，数据将自动同步（建议保持 24 小时佩戴以采集夜间 HRV）</text>
         </view>
       </view>
 
-      <!-- 3. 苹果 / 华为 / 颂拓（非直连 · 截图或轨迹导入） -->
-      <view v-else class="device-bind-card">
+      <!-- 3. Apple Watch 专属接入卡片 -->
+      <view v-else-if="selectedWatchBrand === 'apple_watch'" class="device-bind-card">
         <view class="dbc-header">
           <view class="dbc-left">
-            <text class="device-brand-badge apple">苹果 / 华为 / 颂拓</text>
-            <text class="dbc-title">截图或轨迹导入</text>
+            <text class="device-brand-badge apple"> Apple Watch</text>
+            <text class="dbc-title">苹果健康与轨迹导入</text>
           </view>
-          <text class="dbc-status" :class="{ connected: isAppleWatchConnected || isHuaweiConnected || isSuuntoConnected }">
-            {{ (isAppleWatchConnected || isHuaweiConnected || isSuuntoConnected) ? '✓ 已连接' : '未连接' }}
+          <text class="dbc-status" :class="{ connected: isAppleWatchConnected }">
+            {{ isAppleWatchConnected ? '✓ 已连接' : '未连接' }}
           </text>
         </view>
 
-        <view v-if="!(isAppleWatchConnected || isHuaweiConnected || isSuuntoConnected)" class="dbc-body">
+        <view class="dbc-body">
+          <text style="font-size: 22rpx; line-height: 1.5; color: var(--rgm-text-2, #a1a1aa);">
+            📱 苹果「健康 → 步行+跑步距离 → 所有已记录的数据」列表截图可一键导入多日记录；也支持从健身/WorkOutDoors 等导出 FIT/GPX/TCX 到微信导入。
+          </text>
           <button
             class="dbc-bind-btn apple-btn"
-            style="width: 100%; margin-bottom: 14rpx;"
+            style="width: 100%; margin-bottom: 4rpx;"
             :loading="!!importingScreenshotBrand"
             @click="handleImportWatchScreenshot('apple_watch')"
+          >
+            📸 选苹果健康 / 运动截图一键导入
+          </button>
+          <view class="dbc-action-row">
+            <button class="dbc-bind-btn secondary-btn flex-1" :loading="!!importingTrackBrand" @click="handleImportWatchTrack('apple_watch')">
+              📂 微信导入 FIT/GPX/TCX
+            </button>
+            <button
+              v-if="!isAppleWatchConnected"
+              class="dbc-bind-btn secondary-btn flex-1"
+              :loading="bindingHealthWatch === 'apple_watch'"
+              @click="handleBindHealthWatch('apple_watch')"
+            >
+              ⌚ 先标记已连接
+            </button>
+          </view>
+          <view v-if="isAppleWatchConnected" class="dbc-connected-tip">
+            <text class="tip-txt">✓ Apple Watch 已激活，可随时选截图或导入轨迹同步跑量</text>
+          </view>
+        </view>
+      </view>
+
+      <!-- 4. 华为 / 颂拓（截图或轨迹导入） -->
+      <view v-else class="device-bind-card">
+        <view class="dbc-header">
+          <view class="dbc-left">
+            <text class="device-brand-badge" :class="otherHealthBrand">{{ otherHealthBrand === 'suunto' ? 'SUUNTO' : 'HUAWEI' }}</text>
+            <text class="dbc-title">华为 / 颂拓导入</text>
+          </view>
+          <text class="dbc-status" :class="{ connected: isHuaweiConnected || isSuuntoConnected }">
+            {{ (isHuaweiConnected || isSuuntoConnected) ? '✓ 已连接' : '未连接' }}
+          </text>
+        </view>
+
+        <view class="dbc-body">
+          <view class="segmented-control mini">
+            <view
+              class="seg-item"
+              :class="{ active: otherHealthBrand === 'huawei' }"
+              @click="otherHealthBrand = 'huawei'"
+            >
+              <text class="seg-txt">华为手表</text>
+            </view>
+            <view
+              class="seg-item"
+              :class="{ active: otherHealthBrand === 'suunto' }"
+              @click="otherHealthBrand = 'suunto'"
+            >
+              <text class="seg-txt">颂拓 Suunto</text>
+            </view>
+          </view>
+          <button
+            class="dbc-bind-btn"
+            :class="otherHealthBrand === 'suunto' ? 'suunto-btn' : 'huawei-btn'"
+            style="width: 100%; margin-bottom: 4rpx;"
+            :loading="!!importingScreenshotBrand"
+            @click="handleImportWatchScreenshot(otherHealthBrand)"
           >
             📸 选运动截图一键导入
           </button>
           <view class="dbc-action-row">
-            <button class="dbc-bind-btn secondary-btn flex-1" :loading="!!bindingHealthWatch" @click="handleBindHealthWatch('apple_watch')">
-              ⌚ 标记连接
-            </button>
-            <button class="dbc-bind-btn secondary-btn flex-1" :loading="!!importingTrackBrand" @click="handleImportWatchTrack('apple_watch')">
+            <button class="dbc-bind-btn secondary-btn flex-1" :loading="!!importingTrackBrand" @click="handleImportWatchTrack(otherHealthBrand)">
               📂 微信导入 FIT/GPX/TCX
             </button>
-          </view>
-        </view>
-        <view v-else class="dbc-connected-tip">
-          <view class="dbc-tip-row">
-            <text class="tip-txt">✓ 已激活</text>
-            <button class="dbc-mini-import-btn" :loading="!!importingScreenshotBrand" @click="handleImportWatchScreenshot('apple_watch')">
-              📸 选截图导入
+            <button
+              v-if="!(isHuaweiConnected || isSuuntoConnected)"
+              class="dbc-bind-btn secondary-btn flex-1"
+              :loading="bindingHealthWatch === otherHealthBrand"
+              @click="handleBindHealthWatch(otherHealthBrand)"
+            >
+              ⌚ 先标记已连接
             </button>
+          </view>
+          <view v-if="isHuaweiConnected || isSuuntoConnected" class="dbc-connected-tip">
+            <text class="tip-txt">✓ 已激活，可随时选截图或导入轨迹文件</text>
           </view>
         </view>
       </view>
@@ -507,7 +590,14 @@
 
       <view class="bottom-nav-row">
         <button class="nav-prev-btn" @click="currentStep = 2">‹ 上一步</button>
-        <button class="nav-next-btn" @click="handleFinishDeviceStep">
+        <button
+          v-if="joinContextClubName && isAnyWatchConnected"
+          class="nav-next-btn"
+          @click="finishWatchSetupToTeam"
+        >
+          ✓ 完成并返回跑团
+        </button>
+        <button v-else class="nav-next-btn" @click="handleFinishDeviceStep">
           下一步 ›
         </button>
       </view>
@@ -524,12 +614,12 @@
         <!-- 月度跑量目标 -->
         <view class="form-group">
           <view class="label-row">
-            <text class="input-label">月度跑量目标 (km) *</text>
-            <text class="target-highlight">{{ targetKm }} km / 月</text>
+            <text class="input-label">月度跑量目标 (km，选填)</text>
+            <text class="target-highlight">{{ targetKm > 0 ? `${targetKm} km / 月` : "暂不设定 (0 km)" }}</text>
           </view>
           <slider
             :value="targetKm"
-            :min="50"
+            :min="0"
             :max="600"
             :step="10"
             activeColor="#FC4C02"
@@ -648,7 +738,7 @@
           </view>
           <view class="summary-item">
             <text class="si-label">月跑量目标</text>
-            <text class="si-val highlight">{{ targetKm }} km / 月</text>
+            <text class="si-val highlight">{{ targetKm > 0 ? `${targetKm} km / 月` : "暂不设定" }}</text>
           </view>
         </view>
 
@@ -962,6 +1052,30 @@ async function onChooseWechatAvatar(e: any) {
   }
 }
 
+async function onStep1FormSubmit(e?: any) {
+  const fromForm = String(e?.detail?.value?.nickname ?? "").trim();
+  if (fromForm) {
+    profileForm.value.display_name = fromForm;
+  }
+  const isQuick = String(e?.detail?.target?.dataset?.quick || "") === "1";
+  if (isQuick) {
+    await handleQuickToWatch();
+  } else {
+    await handleSaveStep1(true);
+  }
+}
+
+async function handleQuickToWatch() {
+  if (!profileForm.value.display_name.trim()) {
+    uni.showToast({ title: "请先填写跑者昵称", icon: "none" });
+    return;
+  }
+  await handleSaveStep1(false);
+  if (onboardingStepsState.value.profile) {
+    currentStep.value = 3;
+  }
+}
+
 async function handleSaveStep1(advance: boolean = true) {
   if (!profileForm.value.display_name.trim()) {
     uni.showToast({ title: "请填写跑者昵称", icon: "none" });
@@ -1051,15 +1165,20 @@ const joinedClubName = ref<string>("");
 const watchBrandTabs = [
   { key: "garmin", label: "Garmin 佳明", sub: "云端自动直连" },
   { key: "coros", label: "COROS 高驰", sub: "云端自动直连" },
-  { key: "apple_watch", label: "苹果 / 华为 / 颂拓", sub: "截图/轨迹导入" },
+  { key: "apple_watch", label: " Apple Watch", sub: "健康截图/轨迹" },
+  { key: "huawei", label: "华为 / 颂拓", sub: "截图/轨迹导入" },
 ];
 const selectedWatchBrand = ref<string>("garmin");
+const otherHealthBrand = ref<"huawei" | "suunto">("huawei");
+const joinContextClubName = ref("");
+const brandLockedFromQuery = ref(false);
 
 function isBrandConnected(brandKey: string): boolean {
   if (brandKey === "garmin") return isGarminConnected.value;
   if (brandKey === "coros") return isCorosConnected.value;
-  if (brandKey === "apple_watch" || brandKey === "huawei" || brandKey === "suunto") {
-    return isAppleWatchConnected.value || isHuaweiConnected.value || isSuuntoConnected.value;
+  if (brandKey === "apple_watch") return isAppleWatchConnected.value;
+  if (brandKey === "huawei" || brandKey === "suunto") {
+    return isHuaweiConnected.value || isSuuntoConnected.value;
   }
   return false;
 }
@@ -1079,6 +1198,65 @@ const corosPassword = ref("");
 const bindingCoros = ref(false);
 const needsCoros2fa = ref(false);
 const coros2faCode = ref("");
+const corosResendCountdown = ref(0);
+let corosResendTimer: any = null;
+
+function applyWatchBindSession(res: any, brand: "garmin" | "coros") {
+  if (res?.token) {
+    try {
+      uni.setStorageSync("rgm_token", res.token);
+    } catch (_) {}
+  }
+  const stored = getStoredUser() || {};
+  const merged = {
+    ...stored,
+    ...(user.value || {}),
+    id: res?.uid || user.value?.id || stored?.id,
+    display_name: res?.display_name || user.value?.display_name || stored?.display_name,
+    avatar_url: res?.avatar_url || user.value?.avatar_url || stored?.avatar_url || "",
+    garmin_connected: brand === "garmin" ? true : Boolean(res?.garmin_connected),
+    coros_connected: brand === "coros" ? true : Boolean(res?.coros_connected),
+    apple_watch_connected: Boolean(res?.apple_watch_connected),
+    huawei_connected: Boolean(res?.huawei_connected),
+    suunto_connected: Boolean(res?.suunto_connected),
+  };
+  user.value = merged;
+  try {
+    uni.setStorageSync("rgm_user", JSON.stringify(merged));
+    uni.setStorageSync("rgm_dashboard_dirty", 1);
+  } catch (_) {}
+}
+
+async function handleResendCorosCode() {
+  if (corosResendCountdown.value > 0) return;
+  if (!corosAccount.value.trim()) {
+    uni.showToast({ title: "请先填写高驰账号", icon: "none" });
+    return;
+  }
+  try {
+    const res = await request("/api/auth/coros/resend-code", "POST", {
+      uid: user.value?.id,
+      account: corosAccount.value.trim(),
+      password: corosPassword.value.trim(),
+      domain: corosDomain.value,
+    });
+    if (res?.domain) corosDomain.value = res.domain;
+    uni.showToast({ title: res?.message || "验证码已重新发送", icon: "success" });
+    corosResendCountdown.value = 60;
+    if (corosResendTimer) clearInterval(corosResendTimer);
+    corosResendTimer = setInterval(() => {
+      if (corosResendCountdown.value <= 1) {
+        corosResendCountdown.value = 0;
+        clearInterval(corosResendTimer);
+        corosResendTimer = null;
+      } else {
+        corosResendCountdown.value -= 1;
+      }
+    }, 1000);
+  } catch (e: any) {
+    uni.showToast({ title: e?.message || e?.detail || "重发失败，请稍后重试", icon: "none" });
+  }
+}
 
 const isAppleWatchConnected = ref(false);
 const isHuaweiConnected = ref(false);
@@ -1142,13 +1320,9 @@ async function handleBindGarmin() {
       garminMfaCode.value = "";
       if (res?.domain) garminDomain.value = res.domain;
       onboardingStepsState.value.device = true;
+      applyWatchBindSession(res, "garmin");
       autoStartHistorySync();
-      uni.showModal({
-        title: "⌚ 佳明直连成功 · 佩戴提醒",
-        content: "请保持 24 小时全天（含夜间睡眠）佩戴手表，以确保小程序获取夜间 HRV、晨起静息心率与睡眠恢复等必要数据。若夜间不佩戴导致数据缺失，将无法给出正确的训练建议。",
-        showCancel: false,
-        confirmText: "我知道了",
-      });
+      uni.showToast({ title: "✓ 佳明直连成功，正在后台同步历史记录", icon: "none", duration: 2400 });
     } else {
       uni.showToast({ title: res?.error || "佳明连接失败，请检查账号密码", icon: "none" });
     }
@@ -1193,13 +1367,9 @@ async function handleBindCoros() {
       coros2faCode.value = "";
       if (res?.domain) corosDomain.value = res.domain;
       onboardingStepsState.value.device = true;
+      applyWatchBindSession(res, "coros");
       autoStartHistorySync();
-      uni.showModal({
-        title: "⌚ 高驰直连成功 · 佩戴提醒",
-        content: "请保持 24 小时全天（含夜间睡眠）佩戴手表，以确保小程序获取夜间 HRV、晨起静息心率与睡眠恢复等必要数据。若夜间不佩戴导致数据缺失，将无法给出正确的训练建议。",
-        showCancel: false,
-        confirmText: "我知道了",
-      });
+      uni.showToast({ title: "✓ 高驰直连成功，正在后台同步历史记录", icon: "none", duration: 2400 });
     } else {
       uni.showToast({ title: res?.error || "高驰连接失败", icon: "none" });
     }
@@ -1369,7 +1539,25 @@ const syncedCount = ref<number | null>(null);
 let onboardingUnmounted = false;
 onUnmounted(() => {
   onboardingUnmounted = true;
+  if (corosResendTimer) {
+    clearInterval(corosResendTimer);
+    corosResendTimer = null;
+  }
 });
+
+async function finishWatchSetupToTeam() {
+  const uid = user.value?.id;
+  if (uid) {
+    request(`/api/profile/${uid}`, "PUT", {
+      hide_gps_route: Boolean(profileForm.value.hide_gps_route),
+      hide_biometrics: Boolean(profileForm.value.hide_biometrics),
+    }).catch(() => {});
+  }
+  try {
+    uni.setStorageSync("rgm_dashboard_dirty", 1);
+  } catch (_) {}
+  uni.switchTab({ url: "/pages/team/team" });
+}
 
 async function handleStartHistorySync() {
   syncingHistory.value = true;
@@ -1421,7 +1609,7 @@ function autoStartHistorySync() {
 }
 
 // ── Step 4: Goals & Target Race ──
-const targetKm = ref(200);
+const targetKm = ref(0);
 const raceName = ref("");
 const raceDate = ref("");
 const raceTargetTime = ref("");
@@ -1453,11 +1641,13 @@ async function handleFinishAll() {
         hide_biometrics: Boolean(profileForm.value.hide_biometrics)
       });
 
-      // Save Goal
-      await request(`/api/profile/${encodeURIComponent(uid)}/goal`, "PUT", {
-        target_distance: targetKm.value,
-        monthly_targets: Array(12).fill(Math.round(targetKm.value))
-      });
+      // Save Goal only if user set a positive target
+      if (Number(targetKm.value) > 0) {
+        await request(`/api/profile/${encodeURIComponent(uid)}/goal`, "PUT", {
+          target_distance: targetKm.value,
+          monthly_targets: Array(12).fill(Math.round(targetKm.value))
+        });
+      }
 
       // Save Race if filled
       const raceKey = `${raceName.value.trim()}|${raceDate.value}`;
@@ -1650,11 +1840,15 @@ async function loadUserData() {
       suuntoAccount.value = p.suunto_account || details.suunto_account;
     }
 
-    // Automatically focus the connected brand tab if any
-    if (isGarminConnected.value) selectedWatchBrand.value = "garmin";
-    else if (isCorosConnected.value) selectedWatchBrand.value = "coros";
-    else if (isAppleWatchConnected.value || isHuaweiConnected.value || isSuuntoConnected.value) {
-      selectedWatchBrand.value = "apple_watch";
+    // Automatically focus the connected brand tab unless caller explicitly chose a brand
+    if (!brandLockedFromQuery.value) {
+      if (isGarminConnected.value) selectedWatchBrand.value = "garmin";
+      else if (isCorosConnected.value) selectedWatchBrand.value = "coros";
+      else if (isAppleWatchConnected.value) selectedWatchBrand.value = "apple_watch";
+      else if (isHuaweiConnected.value || isSuuntoConnected.value) {
+        selectedWatchBrand.value = "huawei";
+        otherHealthBrand.value = isSuuntoConnected.value && !isHuaweiConnected.value ? "suunto" : "huawei";
+      }
     }
 
     if (isAnyWatchConnected.value) {
@@ -1688,6 +1882,26 @@ onLoad((query: any) => {
       currentStep.value = s;
     }
   }
+  if (query?.club_name) {
+    try {
+      joinContextClubName.value = decodeURIComponent(String(query.club_name));
+    } catch (_) {
+      joinContextClubName.value = String(query.club_name || "");
+    }
+  }
+  if (query?.brand) {
+    const b = String(query.brand).toLowerCase();
+    brandLockedFromQuery.value = true;
+    if (b === "suunto") {
+      selectedWatchBrand.value = "huawei";
+      otherHealthBrand.value = "suunto";
+    } else if (b === "huawei") {
+      selectedWatchBrand.value = "huawei";
+      otherHealthBrand.value = "huawei";
+    } else if (b === "garmin" || b === "coros" || b === "apple_watch") {
+      selectedWatchBrand.value = b;
+    }
+  }
   loadUserData();
 });
 
@@ -1709,6 +1923,18 @@ onMounted(async () => {
 .optional-toggle-text {
   font-size: 24rpx;
   color: var(--rgm-brand-text, #ff8533);
+}
+.quick-watch-link-btn {
+  background: transparent;
+  border: none;
+  padding: 14rpx 0 0;
+  margin: 0 auto;
+  font-size: 24rpx;
+  color: var(--rgm-brand-text, #ff8533);
+  line-height: 1.4;
+}
+.quick-watch-link-btn::after {
+  border: none;
 }
 /* 连接手表步骤内的「导入历史记录」小标题 */
 .history-inline-title {

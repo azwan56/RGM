@@ -33,12 +33,15 @@ PUBLIC_EXACT_PATHS = {
     "/api/assistant/navigate",
     "/api/assistant/transcribe",
     "/api/notifications/subscribe-config",
+    "/api/points/rules",
 }
 
 PUBLIC_PREFIX_PATHS = (
     "/api/avatars/",
+    "/api/race-logos/",
     "/api/race-photos/",
     "/api/showcase-photos/",
+    "/api/poster-assets/",
     "/api/auth/wechat/web-qr/status/",
 )
 
@@ -47,6 +50,9 @@ PUBLIC_GET_PATTERNS = (
     re.compile(r"^/api/community/showcase/(?:plaza|clubs/[^/]+|coaches/[^/]+)$"),
     re.compile(r"^/api/team/[^/]+/events/[^/]+$"),
     re.compile(r"^/api/team/[^/]+/share-info$"),
+    re.compile(r"^/api/races/calendar(?:/[^/]+)?$"),
+    re.compile(r"^/api/races/squads(?:/[^/]+)?$"),
+    re.compile(r"^/api/races/open-runs(?:/[^/]+)?$"),
 )
 
 

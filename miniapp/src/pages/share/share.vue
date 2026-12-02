@@ -8,7 +8,7 @@
       <view class="hero-logo-box" style="width: 140rpx; height: 140rpx;">
         <image class="hero-logo-img" src="/static/logo-square.png" mode="aspectFit" />
       </view>
-      <text class="hero-brand-title" style="font-size: 38rpx;">登录万跑跑团助手网页版</text>
+      <text class="hero-brand-title" style="font-size: 38rpx;">登录万跑团网页版</text>
 
       <view
         v-if="webLoginUser"
@@ -86,7 +86,7 @@
       <view class="hero-logo-box">
         <image class="hero-logo-img" src="/static/logo-square.png" mode="aspectFit" />
       </view>
-      <text class="hero-brand-title">万跑跑团助手</text>
+      <text class="hero-brand-title">万跑团</text>
 
       <!-- 支持的四大运动手表品牌展示条 -->
       <view class="watch-brands-strip" @click="goToProfile">

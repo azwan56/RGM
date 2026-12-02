@@ -143,7 +143,7 @@
                 @change="(e: any) => planWeeksCount = planWeekOptions[Number(e.detail.value)] || 8"
               >
                 <view class="ws-picker-val-wrap">
-                  <text class="ws-picker-val">{{ planWeeksCount }} 周</text>
+                  <text class="ws-picker-val">{{ planWeeksCount }} 周 ({{ getPlanPointsCost(planWeeksCount) }}分)</text>
                   <text class="ws-picker-caret">▾</text>
                 </view>
               </picker>
@@ -179,17 +179,12 @@
         </view>
 
         <button class="primary-btn" :loading="generatingPlan" @click="handleGeneratePlan">
-          <text class="btn-text">{{ generatingPlan ? '推演中...' : '生成新课表预览（AI生成）' }}</text>
+          <text class="btn-text">{{ generatingPlan ? '排课计算中...' : '按目标匹配周期课表' }}</text>
         </button>
-        <text class="ai-compliance-banner">✨ 提示：训练课表由 AI 生成（人工智能生成），仅供参考，请结合自身状态调整。</text>
       </view>
 
       <!-- Active Plan Body (L1 Tabs-1: 首卡目标微环 + 次卡8周阶梯柱 + 7日紧凑课表) -->
       <view v-if="plan && plan.schedule_data" class="c3-plan-body">
-        <view class="ai-notice-strip">
-          <text class="ai-notice-tag">AI生成</text>
-          <text class="ai-notice-txt">本训练课表及复盘建议由人工智能（AI）生成，仅供参考</text>
-        </view>
         <!-- 首卡：备赛目标 + 右侧空心进度环 -->
         <view class="rgm-card c3-goal-hero">
           <view class="c3-gh-left">
@@ -217,7 +212,10 @@
         <!-- 次卡：8 周周期负荷阶梯柱（点选周次） -->
         <view class="rgm-card c3-ladder-card">
           <view class="c3-ladder-head">
-            <text class="c3-ladder-title">周期负荷阶梯</text>
+            <view style="display: flex; align-items: center; gap: 8rpx;">
+              <text class="c3-ladder-title">周期负荷阶梯</text>
+              <text class="term-info" @click.stop="explainTerm('coach_schedule_terms')">ⓘ</text>
+            </view>
             <view class="c3-ladder-right">
               <text class="c3-ladder-km">W{{ selectedWeekIdx }} · {{ activeMiniWeek?.weekly_mileage_km || 0 }} km</text>
               <text class="c3-sync-chip" @click="handleSyncToGoals">{{ syncingGoal ? '同步中' : '同步目标' }}</text>
@@ -242,14 +240,14 @@
             </view>
           </view>
 
-          <!-- 1 行教练叮嘱 / 复盘高亮条（若有） -->
+          <!-- 1 行教练叮嘱 / 周描述 / 复盘高亮条（若有） -->
           <view
-            v-if="activeMiniWeek?.coach_weekly_diagnosis || plan.coach_review_note"
+            v-if="activeMiniWeek?.coach_weekly_diagnosis || activeMiniWeek?.week_description || plan.coach_review_note"
             class="rgm-coach-box c3-coach-line"
           >
-            <text class="ai-notice-tag">AI生成</text>
+            <text class="plan-note-tag">{{ activeMiniWeek?.week_description ? '周描述' : '周期建议' }}</text>
             <text class="c3-coach-line-txt">
-              {{ activeMiniWeek?.coach_weekly_diagnosis || plan.coach_review_note }}
+              {{ activeMiniWeek?.coach_weekly_diagnosis || activeMiniWeek?.week_description || plan.coach_review_note }}
             </text>
           </view>
         </view>
@@ -266,13 +264,13 @@
             >
               <view class="c3-dt-left">
                 <view class="c3-dt-top">
-                  <text class="c3-dt-badge">{{ day.day_of_week }} · {{ getWorkoutTypeLabel(day.workout_type) }}</text>
+                  <text class="c3-dt-badge">{{ day.day_of_week }} · {{ getWorkoutTypeLabel(day.workout_type) }}{{ day.intensity_code ? ` (${day.intensity_code})` : '' }}</text>
                   <text v-if="day.target_pace && day.target_pace !== '—'" class="c3-dt-pace">
                     {{ day.target_pace }}{{ day.target_hr_zone && day.target_hr_zone !== '—' ? ` · ${day.target_hr_zone}` : '' }}
                   </text>
                 </view>
                 <text class="c3-dt-km">
-                  {{ day.workout_type === 'rest' ? day.title : `${day.distance_km || 0} km` }}
+                  {{ day.workout_type === 'rest' ? day.title : (day.distance_display || `${day.distance_km || 0} km`) }}
                 </text>
                 <text class="c3-dt-sub">{{ day.title }}</text>
               </view>
@@ -297,7 +295,7 @@
                 <view class="c3-dr-dot" :class="getWorkoutBadgeClass(day.workout_type)" />
                 <text class="c3-dr-type" :class="getWorkoutBadgeClass(day.workout_type)">{{ getWorkoutTypeLabel(day.workout_type) }}</text>
                 <text class="c3-dr-title">
-                  {{ day.workout_type === 'rest' ? day.title : `${day.distance_km || 0} km${day.target_pace && day.target_pace !== '—' ? ' · ' + day.target_pace : ''}` }}
+                  {{ day.workout_type === 'rest' ? day.title : `${day.distance_display || ((day.distance_km || 0) + ' km')}${day.target_pace && day.target_pace !== '—' ? ' · ' + day.target_pace : ''}` }}
                 </text>
               </view>
               <view class="c3-dr-right">
@@ -397,11 +395,11 @@
           <view class="c3-rs-left">
             <text class="card-title">诊断目标：{{ targetRace || '未设定' }}</text>
             <text class="c3-rs-sub">
-              目标 {{ targetTime || '—' }} · {{ raceType === 'half' ? '半马' : raceType === 'trail' ? '越野' : raceType === '10k' ? '10K' : '全马' }}
+              目标 {{ targetTime || '—' }} · {{ raceType === 'half' ? '半马' : raceType === 'trail' ? '越野' : raceType === 'gobi' ? '戈壁' : raceType === 'relay' ? '接力' : raceType === '10k' ? '10K' : '全马' }}
             </text>
           </view>
           <view class="c3-rs-right">
-            <text class="c3-reanalyze-pill" @click.stop="handleReAnalyze">{{ loading ? '测算中...' : '重算' }}</text>
+            <text class="c3-reanalyze-pill" @click.stop="handleReAnalyze">{{ loading ? '测算中...' : '刷新' }}</text>
             <text class="c3-switch-pill">{{ showAnalysisRaceSetup ? '收起 ▴' : '切换 ▾' }}</text>
           </view>
         </view>
@@ -443,6 +441,8 @@
               <view class="type-pill" :class="{ active: raceType === 'marathon' }" @click="setCategory('marathon')"><text class="pill-text">全马</text></view>
               <view class="type-pill" :class="{ active: raceType === 'half' }" @click="setCategory('half')"><text class="pill-text">半马</text></view>
               <view class="type-pill" :class="{ active: raceType === 'trail' }" @click="setCategory('trail')"><text class="pill-text">越野</text></view>
+              <view class="type-pill" :class="{ active: raceType === 'gobi' }" @click="setCategory('gobi')"><text class="pill-text">戈壁</text></view>
+              <view class="type-pill" :class="{ active: raceType === 'relay' }" @click="setCategory('relay')"><text class="pill-text">接力</text></view>
               <view class="type-pill" :class="{ active: raceType === '10k' || raceType === '5k' }" @click="setCategory('10k')"><text class="pill-text">10K</text></view>
             </view>
           </view>
@@ -451,13 +451,9 @@
 
       <!-- Main Diagnosis Cards -->
       <view v-if="analysis" class="content-box">
-        <view class="ai-notice-strip">
-          <text class="ai-notice-tag">AI生成</text>
-          <text class="ai-notice-txt">以下训练诊断、备赛战术、关键课与恢复指导由人工智能（AI）生成，仅供参考</text>
-        </view>
         <view class="hero-card">
           <view class="phase-badge" @click.stop="explainTerm('canova_model')">
-            <text class="phase-text">阶段：{{ analysis.periodization_phase || "专项准备期" }} · AI生成 ⓘ</text>
+            <text class="phase-text">阶段：{{ analysis.periodization_phase || "专项准备期" }} ⓘ</text>
           </view>
           <text class="summary-title">{{ analysis.summary }}</text>
           <text class="fitness-detail">{{ analysis.fitness_status }}</text>
@@ -566,8 +562,8 @@
       <view v-else class="empty-card">
         <RgmIcon name="zap" :size="48" color="brand" />
         <text class="empty-title">Canova 教练就绪</text>
-        <text class="empty-desc">配置目标赛事后即可生成训练诊断（AI生成，人工智能生成仅供参考）</text>
-        <button class="primary-btn" :loading="loading" @click="handleReAnalyze">生成训练诊断（AI生成）</button>
+        <text class="empty-desc">配置目标赛事后按 VDOT 与负荷公式测算备赛配速区间（仅供参考）</text>
+        <button class="primary-btn" :loading="loading" @click="handleReAnalyze">查看备赛配速与负荷</button>
       </view>
     </view>
 
@@ -716,7 +712,7 @@
           </view>
           <view class="modal-input-group">
             <text class="modal-label">课表说明</text>
-            <textarea v-model="editDescription" :disabled="isEditingStartedWeek" class="modal-textarea" :class="{ disabled: isEditingStartedWeek }" maxlength="300" />
+            <textarea v-model="editDescription" :disabled="isEditingStartedWeek" class="modal-textarea" :class="{ disabled: isEditingStartedWeek }" maxlength="1000" />
           </view>
         </scroll-view>
 
@@ -727,8 +723,8 @@
       </view>
     </view>
 
-    <view class="ai-legal-disclaimer">
-      <text class="ai-legal-text">基于运动生理模型推算，仅供参考，不作医疗诊断依据。</text>
+    <view class="coach-disclaimer">
+      <text class="coach-disclaimer-text">基于运动生理模型推算，仅供参考，不作医疗诊断依据。</text>
     </view>
 
     <PersonalShareCardModal
@@ -912,13 +908,20 @@ const planMaintenanceFocus = ref("aerobic_base");
 const planWeeksCount = ref(8);
 const planDaysPerWeek = ref(4);
 const planWeekOptions = [4, 6, 8, 10, 12, 16];
+function getPlanPointsCost(weeks: number): number {
+  if (weeks <= 4) return 100;
+  if (weeks <= 6) return 150;
+  if (weeks <= 8) return 200;
+  if (weeks <= 12) return 250;
+  return 300;
+}
 const planWeekOptionLabels = [
-  "4 周 · 冲刺微周期",
-  "6 周 · 标准进阶",
-  "8 周 · 经典备战",
-  "10 周 · 进阶周期",
-  "12 周 · 完整周期",
-  "16 周 · 长线备赛",
+  "4 周 · 冲刺微周期（100积分）",
+  "6 周 · 标准进阶（150积分）",
+  "8 周 · 经典备战（200积分）",
+  "10 周 · 进阶周期（250积分）",
+  "12 周 · 完整周期（250积分）",
+  "16 周 · 长线备赛（300积分）",
 ];
 const planDayOptions = [3, 4, 5, 6];
 const planDayOptionLabels = [
@@ -1376,7 +1379,7 @@ async function handleSyncToGoals() {
 }
 
 async function handleGeneratePlan() {
-  trackClick("coach_generate_plan", "点击「生成周期训练课表」", {
+  trackClick("coach_generate_plan", "点击「按目标匹配周期课表」", {
     goal_type: planGoalType.value,
     weeks: planWeeksCount.value,
   });
@@ -1385,6 +1388,31 @@ async function handleGeneratePlan() {
     user.value = await checkAndAutoLogin();
   }
   if (!user.value || !user.value.id) return;
+
+  const cost = getPlanPointsCost(planWeeksCount.value);
+  let availablePts: number | null = null;
+  try {
+    const ptsRes: any = await request(`/api/points/me?uid=${encodeURIComponent(user.value.id)}&limit=1`);
+    availablePts = Number(ptsRes?.available_points ?? 0);
+  } catch {}
+  if (availablePts !== null && availablePts < cost) {
+    uni.showToast({ title: `可用积分不足 ${cost} 分（当前 ${availablePts} 分）`, icon: "none", duration: 2800 });
+    return;
+  }
+
+  const confirmed = await new Promise<boolean>((resolve) => {
+    uni.showModal({
+      title: "确认定制周期训练计划",
+      content: `定制 ${planWeeksCount.value} 周周期训练计划将扣除 ${cost} 可用积分${availablePts !== null ? `（当前可用 ${availablePts} 分）` : ""}，累计积分排行榜不受影响。每次重制都会重新扣分，模版/识图导入免费。是否继续？`,
+      confirmText: `确认消费 ${cost} 分`,
+      cancelText: "取消",
+      confirmColor: "#FC4C02",
+      success: (res) => resolve(Boolean(res.confirm)),
+      fail: () => resolve(false),
+    });
+  });
+  if (!confirmed) return;
+
   generatingPlan.value = true;
   try {
     if (!isPreviewPlan.value && plan.value) {
@@ -1404,7 +1432,7 @@ async function handleGeneratePlan() {
     };
     const res = await request("/api/coach/plan/generate", "POST", payload);
     if (res?.success && res?.plan) {
-      trackFunnelStep("coach_generate_plan_preview", "生成新训练课表预览", {
+      trackFunnelStep("coach_generate_plan_preview", "匹配新训练课表预览", {
         weeks_count: planWeeksCount.value,
         days_per_week: planDaysPerWeek.value,
       });
@@ -1414,14 +1442,14 @@ async function handleGeneratePlan() {
       selectedWeekIdx.value = curWk;
       showPlanConfig.value = false;
       uni.showToast({
-        title: "课表预览已生成，请在底部点击启用",
+        title: `周期课表已就绪（已扣 ${res.points_spent ?? cost} 积分），请点击启用`,
         icon: "none",
-        duration: 2400,
+        duration: 2800,
       });
     }
-  } catch (err) {
+  } catch (err: any) {
     console.error("Generate plan error:", err);
-    uni.showToast({ title: "生成课表失败", icon: "none" });
+    uni.showToast({ title: err?.message || "匹配课表失败", icon: "none" });
   } finally {
     generatingPlan.value = false;
   }
@@ -1496,7 +1524,7 @@ function handleConfirmGeneratedPlan() {
 function handleDiscardGeneratedPlan() {
   uni.showModal({
     title: "放弃此次排课预览",
-    content: "放弃后本次生成的预览课表将不会写入，保持原训练计划不变。确认放弃吗？",
+    content: "放弃后本次预览课表将不会写入，保持原训练计划不变。确认放弃吗？",
     confirmText: "确认放弃",
     cancelText: "继续查看",
     confirmColor: "#ef4444",
@@ -1681,6 +1709,9 @@ async function handleToggleComplete(wIdx: number, dIdx: number, day: any) {
 }
 
 const racePresets = [
+  { label: "🏜️ 戈壁挑战", race: "玄奘之路商学院戈壁挑战赛", time: "14:00:00", type: "gobi" },
+  { label: "🤝 戈壁友谊", race: "商学院戈壁友谊赛", time: "11:00:00", type: "gobi" },
+  { label: "🚐 淀山湖接力", race: "2026第六届商学院环淀山湖人车接力赛", time: "6:00:00", type: "relay" },
   { label: "🏔️ 武功山 50K", race: "武功山 50K", time: "8:00:00", type: "trail" },
   { label: "🏅 无锡全马", race: "无锡马拉松", time: "3:15:00", type: "marathon" },
   { label: "⚡ 上海半马", race: "上海半程马拉松", time: "1:35:00", type: "half" },
@@ -1693,7 +1724,11 @@ const raceType = ref("trail");
 
 function autoDetectRaceType(name: string): string | null {
   const lower = (name || "").toLowerCase();
-  if (lower.includes("越野") || lower.includes("trail") || lower.includes("ultra") || lower.includes("50k") || lower.includes("100k") || lower.includes("武功山") || lower.includes("崇礼") || lower.includes("柴古") || lower.includes("utmb") || lower.includes("160")) {
+  if (lower.includes("接力") || lower.includes("relay") || lower.includes("淀山湖") || lower.includes("越山向海")) {
+    return "relay";
+  } else if (lower.includes("戈壁") || lower.includes("玄奘") || lower.includes("gobi")) {
+    return "gobi";
+  } else if (lower.includes("越野") || lower.includes("trail") || lower.includes("ultra") || lower.includes("50k") || lower.includes("100k") || lower.includes("武功山") || lower.includes("崇礼") || lower.includes("柴古") || lower.includes("utmb") || lower.includes("160")) {
     return "trail";
   } else if (lower.includes("半马") || lower.includes("半程") || lower.includes("half")) {
     return "half";
@@ -1725,8 +1760,8 @@ function applyPreset(p: any) {
 }
 
 const defaultAnalysis = {
-  summary: "欢迎来到 Canova教练专区！绑定 Garmin 或高驰手表后将自动生成您的专属报告。",
-  fitness_status: "系统将基于您的每日配速、静息心率与夜间 HRV 恢复状态，智能量化评估专项耐力与疲劳水平。",
+  summary: "欢迎来到 Canova教练专区！绑定 Garmin 或高驰手表后即可查看您的专属周期报告。",
+  fitness_status: "系统将基于您的每日配速、静息心率与夜间 HRV 恢复状态，量化评估专项耐力与疲劳水平。",
   periodization_phase: "准备启动期 (Preparation)",
   key_suggestions: [
     "在【我的】页面绑定您的 Garmin 或高驰账号，开启历史运动与每日生理指标同步。",
@@ -1860,7 +1895,10 @@ function handleSelectRegisteredRace(r: any) {
   }
   if (r.race_type) {
     const rt = (r.race_type || "").toLowerCase();
-    if (rt.includes("trail") || rt.includes("越野")) raceType.value = "trail";
+    const rn = (r.name || "").toLowerCase();
+    if (rt.includes("relay") || rt.includes("接力") || rn.includes("接力") || rn.includes("relay")) raceType.value = "relay";
+    else if (rt.includes("戈壁") || rt.includes("gobi") || rn.includes("戈壁") || rn.includes("玄奘") || rn.includes("gobi")) raceType.value = "gobi";
+    else if (rt.includes("trail") || rt.includes("越野")) raceType.value = "trail";
     else if (rt.includes("half") || rt.includes("半")) raceType.value = "half";
     else if (rt.includes("10k")) raceType.value = "10k";
     else raceType.value = "marathon";
@@ -1876,7 +1914,12 @@ function handleSelectTargetRace(r: any) {
     if (matching.target_time) targetTime.value = matching.target_time;
     if (matching.race_type) {
       const rt = String(matching.race_type).toLowerCase();
-      if (rt.includes("越野") || rt.includes("trail") || rt.includes("50k") || rt.includes("100k") || rt.includes("160")) {
+      const rn = String(raceName).toLowerCase();
+      if (rt.includes("接力") || rt.includes("relay") || rn.includes("接力") || rn.includes("relay")) {
+        raceType.value = "relay";
+      } else if (rt.includes("戈壁") || rt.includes("gobi") || rn.includes("戈壁") || rn.includes("玄奘") || rn.includes("gobi")) {
+        raceType.value = "gobi";
+      } else if (rt.includes("越野") || rt.includes("trail") || rt.includes("50k") || rt.includes("100k") || rt.includes("160")) {
         raceType.value = "trail";
       } else if (rt.includes("半")) {
         raceType.value = "half";
@@ -1901,7 +1944,7 @@ async function handleUpdatePriority(raceIdentifier: string, priority: string) {
   const uid = user.value.id;
 
   updatingPriority.value = raceIdentifier;
-  uni.showLoading({ title: "战术重排推演中..." });
+  uni.showLoading({ title: "备赛计划更新中..." });
   try {
     const res = await request("/api/coach/race-priority", "POST", {
       uid,
@@ -1919,7 +1962,7 @@ async function handleUpdatePriority(raceIdentifier: string, priority: string) {
       if (res.races) {
         userRaces.value = res.races;
       }
-      uni.showToast({ title: "战术推演已重排", icon: "success" });
+      uni.showToast({ title: "备赛计划已更新", icon: "success" });
     } else {
       uni.showToast({ title: "已更新赛事定位", icon: "success" });
     }
@@ -2043,54 +2086,12 @@ onShareTimeline(() => {
 </script>
 
 <style scoped>
-/* ── 微信审核合规：显著标注 AI 生成内容（符合《人工智能生成合成内容标识办法》规范） ── */
-.ai-prominent-notice-banner {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: center;
-  gap: 12rpx;
-  background: var(--rgm-tint, rgba(255, 255, 255, 0.05));
-  border: 1rpx solid var(--rgm-line, rgba(255, 255, 255, 0.12));
-  border-radius: 9999rpx;
-  padding: 12rpx 28rpx;
-  margin: 0 auto 28rpx;
-  width: fit-content;
-}
-
-.ai-notice-robot {
-  font-size: 26rpx;
-}
-
-.ai-notice-txt {
-  font-size: 24rpx;
-  color: var(--rgm-text-2, #a1a1aa);
-  font-weight: 500;
-  letter-spacing: 0.5rpx;
-}
-
-.ai-content-indicator {
-  display: inline-flex;
-  align-items: center;
-  background: var(--rgm-brand-tint, rgba(252, 76, 2, 0.12));
-  border: 1rpx solid var(--rgm-brand-line, rgba(252, 76, 2, 0.35));
-  border-radius: 9999rpx;
-  padding: 6rpx 20rpx;
-  margin-bottom: 20rpx;
-}
-
-.ai-indicator-text {
-  font-size: 22rpx;
-  color: var(--rgm-brand-text, #fc4c02);
-  font-weight: 600;
-}
-
-.ai-legal-disclaimer {
+.coach-disclaimer {
   padding: 32rpx 24rpx 60rpx;
   text-align: center;
 }
 
-.ai-legal-text {
+.coach-disclaimer-text {
   font-size: 22rpx;
   color: var(--rgm-text-3, #71717a);
   line-height: 1.6;
@@ -2099,8 +2100,8 @@ onShareTimeline(() => {
 .coach-page {
   min-height: 100vh;
   background-color: var(--rgm-bg, #0B0B0E);
-  padding: 24rpx 28rpx calc(130rpx + constant(safe-area-inset-bottom)) 28rpx;
-  padding: 24rpx 28rpx calc(130rpx + env(safe-area-inset-bottom)) 28rpx;
+  padding: 24rpx 28rpx calc(176rpx + constant(safe-area-inset-bottom)) 28rpx;
+  padding: 24rpx 28rpx calc(176rpx + env(safe-area-inset-bottom)) 28rpx;
   box-sizing: border-box;
   --rgm-text: var(--rgm-ink); --rgm-text-2: var(--rgm-ink-2); --rgm-text-3: var(--rgm-ink-3);
 }
@@ -2163,9 +2164,9 @@ onShareTimeline(() => {
 .profile-card {
   background-color: var(--rgm-card, #151518);
   border: 1rpx solid var(--rgm-line, rgba(255, 255, 255, 0.08));
-  border-radius: 24rpx;
-  padding: 28rpx 24rpx;
-  margin-bottom: 20rpx;
+  border-radius: 28rpx;
+  padding: 28rpx 30rpx;
+  margin-bottom: 24rpx;
   box-shadow: 0 4rpx 16rpx var(--rgm-shadow, rgba(0, 0, 0, 0.25));
   --rgm-text: var(--rgm-ink); --rgm-text-2: var(--rgm-ink-2); --rgm-text-3: var(--rgm-ink-3);
 }
@@ -2174,31 +2175,31 @@ onShareTimeline(() => {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 20rpx;
+  margin-bottom: 22rpx;
 }
 
 .profile-name {
-  font-size: 32rpx;
+  font-size: 36rpx;
   font-weight: 900;
   color: var(--rgm-text, #ffffff);
   display: block;
 }
 
 .profile-meta {
-  font-size: 22rpx;
+  font-size: 25rpx;
   color: var(--rgm-text-3, #8e8e93);
-  margin-top: 4rpx;
+  margin-top: 6rpx;
   display: block;
 }
 
 .tsb-badge {
-  padding: 6rpx 18rpx;
+  padding: 8rpx 20rpx;
   border-radius: 24rpx;
   border: 1rpx solid transparent;
 }
 
 .tsb-badge-text {
-  font-size: 20rpx;
+  font-size: 24rpx;
   font-weight: bold;
 }
 
@@ -2243,20 +2244,20 @@ onShareTimeline(() => {
   flex: 1;
   background-color: var(--rgm-card-2, #1a1a1e);
   border-radius: 18rpx;
-  padding: 16rpx 12rpx;
+  padding: 20rpx 12rpx;
   text-align: center;
   --rgm-text: var(--rgm-ink); --rgm-text-2: var(--rgm-ink-2); --rgm-text-3: var(--rgm-ink-3);
 }
 
 .tsb-label {
-  font-size: 20rpx;
+  font-size: 24rpx;
   color: var(--rgm-text-3, #8e8e93);
   display: block;
-  margin-bottom: 4rpx;
+  margin-bottom: 6rpx;
 }
 
 .tsb-val {
-  font-size: 28rpx;
+  font-size: 34rpx;
   font-weight: 900;
   display: block;
 }
@@ -2271,20 +2272,20 @@ onShareTimeline(() => {
   background-color: rgba(255, 69, 58, 0.1);
   border: 1rpx solid rgba(255, 69, 58, 0.25);
   border-radius: 18rpx;
-  padding: 16rpx;
+  padding: 18rpx 20rpx;
   display: flex;
   align-items: flex-start;
   gap: 12rpx;
 }
 
 .risk-icon {
-  font-size: 24rpx;
+  font-size: 26rpx;
 }
 
 .risk-text {
-  font-size: 22rpx;
+  font-size: 26rpx;
   color: var(--rgm-red, #ffb4ab);
-  line-height: 1.4;
+  line-height: 1.5;
   flex: 1;
 }
 
@@ -2292,9 +2293,9 @@ onShareTimeline(() => {
 .race-setup-card {
   background-color: var(--rgm-card, #151518);
   border: 1rpx solid var(--rgm-line, rgba(255, 255, 255, 0.08));
-  border-radius: 24rpx;
-  padding: 28rpx 24rpx;
-  margin-bottom: 20rpx;
+  border-radius: 28rpx;
+  padding: 28rpx 30rpx;
+  margin-bottom: 24rpx;
   box-shadow: 0 4rpx 16rpx var(--rgm-shadow, rgba(0, 0, 0, 0.25));
   --rgm-text: var(--rgm-ink); --rgm-text-2: var(--rgm-ink-2); --rgm-text-3: var(--rgm-ink-3);
 }
@@ -2395,10 +2396,10 @@ onShareTimeline(() => {
 }
 
 .registered-label {
-  font-size: 20rpx;
+  font-size: 24rpx;
   color: var(--rgm-text-2, #a1a1aa);
   display: block;
-  margin-bottom: 10rpx;
+  margin-bottom: 12rpx;
 }
 
 .registered-chips {
@@ -2461,7 +2462,7 @@ onShareTimeline(() => {
 }
 
 .reg-chip-name {
-  font-size: 22rpx;
+  font-size: 25rpx;
   color: var(--rgm-text, #f3f4f6);
 }
 
@@ -2471,7 +2472,7 @@ onShareTimeline(() => {
 }
 
 .reg-chip-days {
-  font-size: 18rpx;
+  font-size: 22rpx;
   color: var(--rgm-brand-text, #c084fc);
 }
 
@@ -2490,7 +2491,7 @@ onShareTimeline(() => {
 .flex-1 { flex: 1; }
 
 .input-label {
-  font-size: 20rpx;
+  font-size: 24rpx;
   color: var(--rgm-text-3, #8e8e93);
 }
 
@@ -2498,9 +2499,9 @@ onShareTimeline(() => {
   background-color: var(--rgm-card-2, #1a1a1e);
   border: 1rpx solid var(--rgm-line, rgba(255, 255, 255, 0.1));
   border-radius: 16rpx;
-  height: 64rpx;
-  padding: 0 16rpx;
-  font-size: 24rpx;
+  height: 76rpx;
+  padding: 0 18rpx;
+  font-size: 27rpx;
   color: var(--rgm-text, #ffffff);
   --rgm-text: var(--rgm-ink); --rgm-text-2: var(--rgm-ink-2); --rgm-text-3: var(--rgm-ink-3);
 }
@@ -2523,7 +2524,7 @@ onShareTimeline(() => {
   background-color: var(--rgm-card-2, #1a1a1e);
   border: 1rpx solid var(--rgm-line, rgba(255, 255, 255, 0.08));
   border-radius: 14rpx;
-  padding: 10rpx 0;
+  padding: 14rpx 0;
   text-align: center;
   transition: all 0.2s ease;
   --rgm-text: var(--rgm-ink); --rgm-text-2: var(--rgm-ink-2); --rgm-text-3: var(--rgm-ink-3);
@@ -2535,7 +2536,7 @@ onShareTimeline(() => {
 }
 
 .type-pill .pill-text {
-  font-size: 20rpx;
+  font-size: 24rpx;
   color: var(--rgm-text-2, #a1a1aa);
   font-weight: 500;
 }
@@ -2555,7 +2556,7 @@ onShareTimeline(() => {
 .zone-item {
   background-color: var(--rgm-card-2, #1a1a1e);
   border-radius: 18rpx;
-  padding: 18rpx;
+  padding: 22rpx;
   --rgm-text: var(--rgm-ink); --rgm-text-2: var(--rgm-ink-2); --rgm-text-3: var(--rgm-ink-3);
 }
 
@@ -2567,13 +2568,13 @@ onShareTimeline(() => {
 }
 
 .zone-name {
-  font-size: 24rpx;
+  font-size: 27rpx;
   font-weight: bold;
   color: var(--rgm-text, #e5e5ea);
 }
 
 .zone-range {
-  font-size: 24rpx;
+  font-size: 27rpx;
   font-weight: 900;
   color: var(--rgm-brand-text, #d084f7);
 }
@@ -2583,7 +2584,7 @@ onShareTimeline(() => {
   background: var(--rgm-card, linear-gradient(135deg, rgba(175, 82, 222, 0.2) 0%, #151518 100%));
   border: 1rpx solid var(--rgm-brand-line, rgba(175, 82, 222, 0.3));
   border-radius: 28rpx;
-  padding: 32rpx;
+  padding: 30rpx;
   box-shadow: 0 10rpx 30rpx var(--rgm-shadow, rgba(0, 0, 0, 0.5));
   --rgm-text: var(--rgm-ink); --rgm-text-2: var(--rgm-ink-2); --rgm-text-3: var(--rgm-ink-3);
 }
@@ -2594,34 +2595,34 @@ onShareTimeline(() => {
   gap: 8rpx;
   background-color: var(--rgm-brand-tint, rgba(175, 82, 222, 0.2));
   border: 1rpx solid var(--rgm-brand-line, rgba(175, 82, 222, 0.3));
-  padding: 6rpx 18rpx;
+  padding: 8rpx 20rpx;
   border-radius: 20rpx;
   margin-bottom: 20rpx;
 }
 
 .sparkle {
-  font-size: 20rpx;
+  font-size: 22rpx;
 }
 
 .phase-text {
-  font-size: 22rpx;
+  font-size: 24rpx;
   font-weight: bold;
   color: var(--rgm-brand-text, #d084f7);
 }
 
 .summary-title {
-  font-size: 32rpx;
+  font-size: 34rpx;
   font-weight: bold;
   color: var(--rgm-text, #ffffff);
-  line-height: 1.4;
+  line-height: 1.45;
   margin-bottom: 16rpx;
   display: block;
 }
 
 .fitness-detail {
-  font-size: 24rpx;
+  font-size: 27rpx;
   color: var(--rgm-text-2, #c7c7cc);
-  line-height: 1.6;
+  line-height: 1.65;
   display: block;
 }
 
@@ -2629,7 +2630,7 @@ onShareTimeline(() => {
   background-color: var(--rgm-card, #151518);
   border: 1rpx solid var(--rgm-line, rgba(255, 255, 255, 0.06));
   border-radius: 28rpx;
-  padding: 28rpx;
+  padding: 28rpx 30rpx;
   --rgm-text: var(--rgm-ink); --rgm-text-2: var(--rgm-ink-2); --rgm-text-3: var(--rgm-ink-3);
 }
 
@@ -2641,11 +2642,11 @@ onShareTimeline(() => {
 }
 
 .section-icon {
-  font-size: 28rpx;
+  font-size: 30rpx;
 }
 
 .card-title {
-  font-size: 28rpx;
+  font-size: 32rpx;
   font-weight: bold;
   color: var(--rgm-text, #ffffff);
 }
@@ -2654,26 +2655,26 @@ onShareTimeline(() => {
   background-color: var(--rgm-brand-tint, rgba(175, 82, 222, 0.1));
   border: 1rpx solid var(--rgm-brand-line, rgba(175, 82, 222, 0.2));
   border-radius: 20rpx;
-  padding: 22rpx;
+  padding: 24rpx;
 }
 
 .workout-text {
-  font-size: 26rpx;
+  font-size: 28rpx;
   color: var(--rgm-text-2, #e5c9f9);
-  line-height: 1.5;
+  line-height: 1.6;
 }
 
 .recovery-box {
   background-color: rgba(48, 209, 88, 0.1);
   border: 1rpx solid rgba(48, 209, 88, 0.2);
   border-radius: 20rpx;
-  padding: 22rpx;
+  padding: 24rpx;
 }
 
 .recovery-text {
-  font-size: 26rpx;
+  font-size: 28rpx;
   color: var(--rgm-text, #bdf2cc);
-  line-height: 1.5;
+  line-height: 1.6;
 }
 
 .tip-footnote {
@@ -2741,9 +2742,9 @@ onShareTimeline(() => {
 }
 
 .total-races-text {
-  font-size: 20rpx;
+  font-size: 24rpx;
   color: var(--rgm-brand-text, #d8b4fe);
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .macrocycle-box {
@@ -4204,8 +4205,8 @@ onShareTimeline(() => {
 
 /* ── Coach v3 Minimal Graphical System ── */
 .coach-v3 {
-  padding: 20rpx 28rpx calc(140rpx + constant(safe-area-inset-bottom)) 28rpx;
-  padding: 20rpx 28rpx calc(140rpx + env(safe-area-inset-bottom)) 28rpx;
+  padding: 20rpx 28rpx calc(176rpx + constant(safe-area-inset-bottom)) 28rpx;
+  padding: 20rpx 28rpx calc(176rpx + env(safe-area-inset-bottom)) 28rpx;
 }
 
 .c3-topbar {
@@ -4213,17 +4214,26 @@ onShareTimeline(() => {
   align-items: center;
   justify-content: space-between;
   gap: 16rpx;
-  margin-bottom: 22rpx;
+  margin-bottom: 24rpx;
 }
 
 .c3-seg {
-  width: 280rpx;
+  width: 340rpx;
+}
+.c3-seg .rgm-seg-item {
+  height: 72rpx;
+  font-size: 28rpx;
+  font-weight: 700;
 }
 
 .c3-top-actions {
   display: flex;
   align-items: center;
   gap: 14rpx;
+}
+.c3-top-actions .rgm-icon-btn {
+  width: 76rpx;
+  height: 76rpx;
 }
 
 .rgm-icon-btn.active {
@@ -4232,8 +4242,8 @@ onShareTimeline(() => {
 }
 
 .c3-wear-warn {
-  margin-bottom: 18rpx;
-  padding: 14rpx 20rpx;
+  margin-bottom: 24rpx;
+  padding: 20rpx 24rpx;
   border-radius: 20rpx;
   background: var(--rgm-amber-tint);
   border: 1rpx solid var(--rgm-amber-line);
@@ -4245,25 +4255,26 @@ onShareTimeline(() => {
 .c3-wear-left {
   display: flex;
   align-items: center;
-  gap: 10rpx;
+  gap: 12rpx;
   flex: 1;
   min-width: 0;
 }
 
 .c3-wear-txt {
-  font-size: 22rpx;
+  font-size: 25rpx;
   font-weight: 700;
   color: var(--rgm-amber);
 }
 
 .c3-wear-more {
-  font-size: 22rpx;
+  font-size: 25rpx;
+  font-weight: 700;
   color: var(--rgm-amber);
 }
 
 .c3-switch-banner {
-  margin-bottom: 18rpx;
-  padding: 16rpx 20rpx;
+  margin-bottom: 24rpx;
+  padding: 20rpx 24rpx;
   border-radius: 22rpx;
   background: var(--rgm-amber-tint);
   border: 1rpx solid var(--rgm-amber-line);
@@ -4277,7 +4288,7 @@ onShareTimeline(() => {
 }
 
 .c3-sb-title {
-  font-size: 24rpx;
+  font-size: 27rpx;
   font-weight: 800;
   color: var(--rgm-text);
 }
@@ -4289,38 +4300,39 @@ onShareTimeline(() => {
 }
 
 .c3-sb-link {
-  font-size: 22rpx;
+  font-size: 25rpx;
   font-weight: 700;
   color: var(--rgm-text-2);
 }
 
 .c3-sb-cta {
-  font-size: 22rpx;
+  font-size: 25rpx;
   font-weight: 800;
   color: var(--rgm-brand-text);
 }
 
 .c3-config-drawer {
-  padding: 24rpx;
-  margin-bottom: 22rpx;
+  padding: 28rpx 30rpx;
+  margin-bottom: 24rpx;
 }
 
 .c3-cd-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 12rpx;
-  margin-bottom: 18rpx;
+  margin-bottom: 20rpx;
 }
 
 .c3-cd-title-row {
   display: flex;
   align-items: center;
-  gap: 6rpx;
+  gap: 8rpx;
 }
 
 .c3-cd-title {
-  font-size: 28rpx;
+  font-size: 32rpx;
   font-weight: 800;
   color: var(--rgm-text);
 }
@@ -4328,13 +4340,14 @@ onShareTimeline(() => {
 .c3-cd-tools {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10rpx;
 }
 
 .c3-cd-pill {
-  font-size: 21rpx;
+  font-size: 24rpx;
   font-weight: 700;
-  padding: 6rpx 16rpx;
+  padding: 10rpx 18rpx;
   border-radius: 999rpx;
   background: var(--rgm-card-2);
   border: 1rpx solid var(--rgm-line-solid);
@@ -4343,7 +4356,7 @@ onShareTimeline(() => {
 
 .c3-anchor-edit {
   margin-left: auto;
-  font-size: 22rpx;
+  font-size: 25rpx;
   font-weight: 700;
   color: var(--rgm-brand);
 }
@@ -4351,15 +4364,15 @@ onShareTimeline(() => {
 .c3-plan-body {
   display: flex;
   flex-direction: column;
-  gap: 18rpx;
+  gap: 24rpx;
 }
 
 .c3-goal-hero {
-  padding: 24rpx 24rpx;
+  padding: 28rpx 30rpx;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 18rpx;
+  gap: 20rpx;
 }
 
 .c3-gh-left {
@@ -4367,20 +4380,20 @@ onShareTimeline(() => {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 10rpx;
+  gap: 12rpx;
 }
 
 .c3-gh-top {
   display: flex;
   align-items: center;
   gap: 10rpx;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
 }
 
 .c3-tier-tag {
-  font-size: 19rpx;
+  font-size: 23rpx;
   font-weight: 800;
-  padding: 4rpx 12rpx;
+  padding: 6rpx 14rpx;
   border-radius: 10rpx;
   background: var(--rgm-brand-tint);
   border: 1rpx solid var(--rgm-brand-line);
@@ -4389,16 +4402,16 @@ onShareTimeline(() => {
 }
 
 .c3-race-title {
-  font-size: 30rpx;
+  font-size: 36rpx;
   font-weight: 900;
+  line-height: 1.3;
   color: var(--rgm-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  word-break: break-all;
 }
 
 .c3-days-pill {
-  font-size: 20rpx;
+  font-size: 24rpx;
   font-weight: 800;
   color: var(--rgm-brand-text);
   flex-shrink: 0;
@@ -4411,15 +4424,15 @@ onShareTimeline(() => {
 }
 
 .c3-green-dot {
-  width: 10rpx;
-  height: 10rpx;
+  width: 12rpx;
+  height: 12rpx;
   border-radius: 50%;
   background: var(--rgm-green);
   flex-shrink: 0;
 }
 
 .c3-gh-sub {
-  font-size: 22rpx;
+  font-size: 25rpx;
   color: var(--rgm-text-2);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4427,8 +4440,8 @@ onShareTimeline(() => {
 }
 
 .c3-ring-outer {
-  width: 108rpx;
-  height: 108rpx;
+  width: 124rpx;
+  height: 124rpx;
   border-radius: 50%;
   display: flex;
   align-items: center;
@@ -4437,8 +4450,8 @@ onShareTimeline(() => {
 }
 
 .c3-ring-hole {
-  width: 86rpx;
-  height: 86rpx;
+  width: 98rpx;
+  height: 98rpx;
   border-radius: 50%;
   background: var(--rgm-card);
   display: flex;
@@ -4447,26 +4460,26 @@ onShareTimeline(() => {
 }
 
 .c3-ring-pct {
-  font-size: 24rpx;
+  font-size: 28rpx;
   font-weight: 900;
   color: var(--rgm-green);
 }
 
 .c3-ladder-card {
-  padding: 22rpx 22rpx 20rpx;
+  padding: 28rpx 30rpx;
 }
 
 .c3-ladder-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 18rpx;
+  margin-bottom: 22rpx;
 }
 
 .c3-ladder-title {
-  font-size: 23rpx;
-  font-weight: 700;
-  color: var(--rgm-text-2);
+  font-size: 32rpx;
+  font-weight: 800;
+  color: var(--rgm-ink);
 }
 
 .c3-ladder-right {
@@ -4476,15 +4489,15 @@ onShareTimeline(() => {
 }
 
 .c3-ladder-km {
-  font-size: 23rpx;
+  font-size: 26rpx;
   font-weight: 800;
   color: var(--rgm-brand-text);
 }
 
 .c3-sync-chip {
-  font-size: 20rpx;
+  font-size: 24rpx;
   font-weight: 700;
-  padding: 4rpx 14rpx;
+  padding: 8rpx 18rpx;
   border-radius: 999rpx;
   background: var(--rgm-brand-tint);
   border: 1rpx solid var(--rgm-brand-line);
@@ -4496,7 +4509,7 @@ onShareTimeline(() => {
   align-items: flex-end;
   justify-content: space-between;
   gap: 10rpx;
-  height: 116rpx;
+  height: 136rpx;
 }
 
 .c3-ladder-col {
@@ -4504,11 +4517,11 @@ onShareTimeline(() => {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8rpx;
+  gap: 10rpx;
 }
 
 .c3-ladder-stage {
-  height: 84rpx;
+  height: 96rpx;
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -4516,7 +4529,7 @@ onShareTimeline(() => {
 }
 
 .c3-ladder-bar {
-  width: 28rpx;
+  width: 32rpx;
   border-radius: 10rpx;
   background: var(--rgm-card-3);
 }
@@ -4535,8 +4548,8 @@ onShareTimeline(() => {
 }
 
 .c3-ladder-lbl {
-  font-size: 20rpx;
-  font-weight: 600;
+  font-size: 24rpx;
+  font-weight: 700;
   color: var(--rgm-text-3);
 }
 
@@ -4546,34 +4559,34 @@ onShareTimeline(() => {
 }
 
 .c3-coach-line {
-  margin-top: 16rpx;
+  margin-top: 18rpx;
   display: flex;
   align-items: center;
-  gap: 10rpx;
+  gap: 12rpx;
 }
 
 .c3-coach-line-txt {
-  font-size: 22rpx;
+  font-size: 26rpx;
   color: var(--rgm-text);
-  line-height: 1.4;
+  line-height: 1.5;
   flex: 1;
 }
 
 .c3-week-days {
   display: flex;
   flex-direction: column;
-  gap: 12rpx;
+  gap: 16rpx;
 }
 
 .c3-day-today {
   background: var(--rgm-green-tint);
   border: 1.5rpx solid var(--rgm-green);
   border-radius: 28rpx;
-  padding: 22rpx 24rpx;
+  padding: 28rpx 30rpx;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16rpx;
+  gap: 20rpx;
 }
 
 .c3-dt-left {
@@ -4581,48 +4594,48 @@ onShareTimeline(() => {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 6rpx;
+  gap: 10rpx;
 }
 
 .c3-dt-top {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 12rpx;
 }
 
 .c3-dt-badge {
-  font-size: 20rpx;
+  font-size: 24rpx;
   font-weight: 800;
-  padding: 4rpx 14rpx;
+  padding: 6rpx 16rpx;
   border-radius: 999rpx;
   background: var(--rgm-green);
   color: #ffffff;
 }
 
 .c3-dt-pace {
-  font-size: 22rpx;
+  font-size: 26rpx;
   color: var(--rgm-text-2);
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .c3-dt-km {
-  font-size: 40rpx;
+  font-size: 46rpx;
   font-weight: 900;
   color: var(--rgm-text);
-  line-height: 1.1;
+  line-height: 1.15;
 }
 
 .c3-dt-sub {
-  font-size: 22rpx;
+  font-size: 26rpx;
   color: var(--rgm-text-2);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.4;
+  white-space: normal;
 }
 
 .c3-dt-check {
-  width: 72rpx;
-  height: 72rpx;
+  width: 84rpx;
+  height: 84rpx;
   border-radius: 50%;
   background: var(--rgm-card);
   border: 3rpx solid var(--rgm-green);
@@ -4637,13 +4650,13 @@ onShareTimeline(() => {
 }
 
 .c3-day-row {
-  min-height: 82rpx;
-  padding: 14rpx 22rpx;
-  border-radius: 22rpx;
+  min-height: 98rpx;
+  padding: 20rpx 24rpx;
+  border-radius: 24rpx;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12rpx;
+  gap: 14rpx;
 }
 
 .c3-day-row.isrest {
@@ -4653,22 +4666,22 @@ onShareTimeline(() => {
 .c3-dr-left {
   display: flex;
   align-items: center;
-  gap: 12rpx;
+  gap: 14rpx;
   flex: 1;
   min-width: 0;
 }
 
 .c3-dr-day {
-  font-size: 23rpx;
+  font-size: 26rpx;
   font-weight: 700;
   color: var(--rgm-text-2);
-  width: 54rpx;
+  width: 64rpx;
   flex-shrink: 0;
 }
 
 .c3-dr-dot {
-  width: 10rpx;
-  height: 10rpx;
+  width: 12rpx;
+  height: 12rpx;
   border-radius: 50%;
   background: var(--rgm-text-3);
   flex-shrink: 0;
@@ -4681,16 +4694,16 @@ onShareTimeline(() => {
 .c3-dr-dot.badge-race { background: var(--rgm-red); }
 
 .c3-dr-type {
-  font-size: 20rpx;
+  font-size: 23rpx;
   font-weight: 800;
-  padding: 4rpx 12rpx;
+  padding: 6rpx 14rpx;
   border-radius: 10rpx;
   flex-shrink: 0;
 }
 
 .c3-dr-title {
-  font-size: 23rpx;
-  font-weight: 600;
+  font-size: 27rpx;
+  font-weight: 700;
   color: var(--rgm-text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4707,25 +4720,25 @@ onShareTimeline(() => {
 }
 
 .c3-dr-actual {
-  font-size: 23rpx;
+  font-size: 27rpx;
   font-weight: 800;
   color: var(--rgm-green);
 }
 
 .c3-dr-missed {
-  font-size: 21rpx;
+  font-size: 24rpx;
   font-weight: 700;
   color: var(--rgm-red);
 }
 
 .c3-dr-rpe {
-  font-size: 20rpx;
+  font-size: 23rpx;
   font-weight: 700;
   color: var(--rgm-brand-text);
 }
 
 .c3-feedback-box {
-  padding: 20rpx 22rpx;
+  padding: 26rpx 28rpx;
 }
 
 .c3-fb-head {
@@ -4735,17 +4748,17 @@ onShareTimeline(() => {
 }
 
 .c3-fb-title {
-  font-size: 25rpx;
+  font-size: 30rpx;
   font-weight: 800;
   color: var(--rgm-text);
 }
 
 .c3-fb-toggle {
-  font-size: 22rpx;
+  font-size: 25rpx;
   font-weight: 700;
   color: var(--rgm-brand-text);
   background: var(--rgm-brand-tint);
-  padding: 6rpx 18rpx;
+  padding: 10rpx 20rpx;
   border-radius: 999rpx;
 }
 
@@ -4759,18 +4772,18 @@ onShareTimeline(() => {
 }
 
 .c3-body-shortcut {
-  padding: 22rpx 24rpx;
-  margin-bottom: 18rpx;
+  padding: 26rpx 28rpx;
+  margin-bottom: 24rpx;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14rpx;
+  gap: 16rpx;
 }
 
 .c3-bs-left {
   display: flex;
   align-items: center;
-  gap: 16rpx;
+  gap: 18rpx;
   flex: 1;
   min-width: 0;
 }
@@ -4778,17 +4791,17 @@ onShareTimeline(() => {
 .c3-bs-text {
   display: flex;
   flex-direction: column;
-  gap: 4rpx;
+  gap: 6rpx;
 }
 
 .c3-bs-title {
-  font-size: 26rpx;
+  font-size: 30rpx;
   font-weight: 800;
   color: var(--rgm-text);
 }
 
 .c3-bs-sub {
-  font-size: 21rpx;
+  font-size: 25rpx;
   color: var(--rgm-text-3);
 }
 
@@ -4802,24 +4815,24 @@ onShareTimeline(() => {
 .c3-rs-left {
   display: flex;
   flex-direction: column;
-  gap: 4rpx;
+  gap: 6rpx;
 }
 
 .c3-rs-sub {
-  font-size: 22rpx;
+  font-size: 25rpx;
   color: var(--rgm-text-2);
 }
 
 .c3-rs-right {
   display: flex;
   align-items: center;
-  gap: 10rpx;
+  gap: 12rpx;
 }
 
 .c3-reanalyze-pill {
-  font-size: 22rpx;
+  font-size: 25rpx;
   font-weight: 700;
-  padding: 8rpx 18rpx;
+  padding: 10rpx 22rpx;
   border-radius: 999rpx;
   background: var(--rgm-card-2);
   border: 1rpx solid var(--rgm-line-solid);
@@ -4827,9 +4840,9 @@ onShareTimeline(() => {
 }
 
 .c3-switch-pill {
-  font-size: 22rpx;
+  font-size: 25rpx;
   font-weight: 700;
-  padding: 8rpx 18rpx;
+  padding: 10rpx 22rpx;
   border-radius: 999rpx;
   background: var(--rgm-brand-tint);
   color: var(--rgm-brand-text);
@@ -4842,19 +4855,19 @@ onShareTimeline(() => {
 }
 
 .c3-strategy-compact {
-  margin-top: 12rpx;
-  padding: 14rpx 16rpx;
+  margin-top: 14rpx;
+  padding: 16rpx 18rpx;
   border-radius: 16rpx;
   background: var(--rgm-card-2);
   display: flex;
   flex-direction: column;
-  gap: 6rpx;
+  gap: 8rpx;
 }
 
 .c3-strategy-txt {
-  font-size: 22rpx;
+  font-size: 25rpx;
   color: var(--rgm-text-2);
-  line-height: 1.45;
+  line-height: 1.55;
 }
 
 .c3-strategy-txt.clamped {
@@ -4865,13 +4878,13 @@ onShareTimeline(() => {
 }
 
 .c3-strategy-taper {
-  font-size: 22rpx;
+  font-size: 25rpx;
   color: var(--rgm-text-2);
-  line-height: 1.45;
+  line-height: 1.55;
 }
 
 .c3-strategy-more {
-  font-size: 21rpx;
+  font-size: 24rpx;
   font-weight: 700;
   color: var(--rgm-brand-text);
   align-self: flex-end;
@@ -5068,37 +5081,14 @@ onShareTimeline(() => {
   opacity: 0.55;
 }
 
-.ai-notice-strip {
-  display: flex;
-  align-items: center;
-  gap: 10rpx;
-  padding: 12rpx 18rpx;
-  margin-bottom: 16rpx;
-  border-radius: 14rpx;
-  background: var(--rgm-brand-tint);
-  border: 1rpx solid var(--rgm-brand-line);
-}
-.ai-notice-tag {
+.plan-note-tag {
   flex-shrink: 0;
-  padding: 2rpx 10rpx;
+  padding: 4rpx 12rpx;
   border-radius: 8rpx;
   background: var(--rgm-brand);
   color: #ffffff;
-  font-size: 19rpx;
+  font-size: 22rpx;
   font-weight: 800;
-}
-.ai-notice-txt {
-  font-size: 21rpx;
-  line-height: 1.4;
-  color: var(--rgm-text-2);
-}
-.ai-compliance-banner {
-  display: block;
-  margin-top: 12rpx;
-  font-size: 20rpx;
-  line-height: 1.45;
-  color: var(--rgm-text-3);
-  text-align: center;
 }
 
 </style>

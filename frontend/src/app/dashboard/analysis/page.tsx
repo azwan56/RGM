@@ -68,7 +68,7 @@ export default function AnalysisPage() {
     if (loading || !pendingAnalysisIntent) return;
     const { open, scrollTo } = pendingAnalysisIntent;
     setPendingAnalysisIntent(null);
-    if (open === "share-card") {
+    if (open === "share-card" && !isInspectingOther) {
       setShareCardModalOpen(true);
     } else if (open === "pace-zones") {
       setShowCanovaZones(true);
@@ -842,9 +842,9 @@ export default function AnalysisPage() {
       </div>
 
       <PersonalShareCardModal
-        open={shareCardModalOpen}
+        open={shareCardModalOpen && !isInspectingOther}
         onClose={() => setShareCardModalOpen(false)}
-        uid={activeRunnerUid || user?.id}
+        uid={user?.id}
       />
     </div>
   );

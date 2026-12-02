@@ -535,7 +535,7 @@ def update_user_goal(uid: str, req: GoalUpdateRequest, request: Request):
     elif existing_goal.get("target_distance") is not None:
         target_dist = float(existing_goal.get("target_distance"))
     else:
-        target_dist = 200.0
+        target_dist = 0.0
 
     requested_weekly = req.next_weekly_target if req.next_weekly_target is not None else req.weekly_target
     if requested_weekly is not None:
@@ -543,7 +543,7 @@ def update_user_goal(uid: str, req: GoalUpdateRequest, request: Request):
     elif existing_goal.get("weekly_target") is not None:
         weekly_tgt = float(existing_goal.get("weekly_target"))
     else:
-        weekly_tgt = round(target_dist / 4.0, 1)
+        weekly_tgt = round(target_dist / 4.0, 1) if target_dist > 0 else 0.0
 
     if req.monthly_targets is not None:
         if isinstance(req.monthly_targets, dict):
@@ -956,7 +956,14 @@ def complete_user_race(uid: str, race_id: str, req: RaceCompleteRequest, request
     )
     if not success:
         raise HTTPException(status_code=404, detail="未找到对应的比赛记录")
-    
+
+    try:
+        from utils.points_engine import sync_race_bonus_for_race
+        canonical_uid = LocalStore.resolve_user_id(uid)
+        sync_race_bonus_for_race(uid=canonical_uid, race_plan_id=race_id)
+    except Exception as pe:
+        logger.warning(f"[complete_user_race] sync_race_bonus_for_race skipped for {race_id}: {pe}")
+
     return {
         "message": "赛事完赛记录已更新 🎉" if req.status == "completed" else "赛事状态已恢复为备战中",
         "races": LocalStore.get_race_plans(uid)

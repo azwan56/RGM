@@ -789,6 +789,18 @@ def test_first_time_default_goal_updates_current_week_and_month_then_locks(isola
     LocalStore.upsert_profile("u_goal_first", {"display_name": "首次设目标"})
     initial_goal = LocalStore.get_goal("u_goal_first")
     assert initial_goal["is_default"] is True
+    assert initial_goal["target_distance"] == 0.0
+    assert initial_goal["weekly_target"] == 0.0
+    assert initial_goal["current_week_target"] == 0.0
+    assert initial_goal["next_weekly_target"] == 0.0
+    assert initial_goal["monthly_targets"] == [0.0] * 12
+
+    dash_before = client.get("/api/miniapp/dashboard/u_goal_first").json()
+    assert dash_before["progress"]["target_month_km"] == 0.0
+    assert dash_before["progress"]["remaining_km"] == 0.0
+    assert dash_before["weekly_progress"]["target_week_km"] == 0.0
+    assert dash_before["weekly_progress"]["remaining_km"] == 0.0
+    assert dash_before["yearly_stats"]["target_year_km"] == 0.0
 
     cur_month_idx = get_beijing_today().month - 1
     first_map = {str(m): 180.0 for m in range(1, 13)}
@@ -807,6 +819,11 @@ def test_first_time_default_goal_updates_current_week_and_month_then_locks(isola
     assert saved_first["is_default"] is False
     assert saved_first["current_week_target"] == 45.0
     assert saved_first["monthly_targets"][cur_month_idx] == 180.0
+
+    dash_after = client.get("/api/miniapp/dashboard/u_goal_first").json()
+    assert dash_after["weekly_progress"]["target_week_km"] == 45.0
+    assert dash_after["progress"]["target_month_km"] == 180.0
+    assert dash_after["yearly_stats"]["target_year_km"] == 180.0 * 12
 
     second_map = {str(m): 260.0 for m in range(1, 13)}
     res_second = client.put(

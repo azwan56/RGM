@@ -1,6 +1,7 @@
 import os
 import sys
 import uuid
+from datetime import datetime, timedelta
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
@@ -11,6 +12,25 @@ from utils.local_store import LocalStore
 client = TestClient(app)
 
 
+def _seed_test_points(uid: str, amount: int = 1000):
+    import sqlite3
+    from utils.local_store import DB_PATH
+    from utils.points_engine import refresh_user_point_balances
+    lid = f"seed_{uid}_{uuid.uuid4().hex[:8]}"
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.execute(
+            """
+            INSERT INTO user_points_ledger (
+                id, user_id, source_type, source_key, points, raw_score,
+                event_date, title, formula_desc, meta_json, created_at, updated_at
+            ) VALUES (?, ?, 'admin_adjust', ?, ?, ?, '2026-10-15', '测试积分', '测试积分', '{}', '2026-10-15T00:00:00+08:00', '2026-10-15T00:00:00+08:00')
+            """,
+            (lid, uid, lid, amount, float(amount)),
+        )
+        refresh_user_point_balances(conn, uid)
+        conn.commit()
+
+
 def test_coach_plan_draft_review_adjust_publish_and_cockpit():
     suffix = uuid.uuid4().hex[:8]
     owner_uid = f"coach_owner_{suffix}"
@@ -18,13 +38,15 @@ def test_coach_plan_draft_review_adjust_publish_and_cockpit():
 
     LocalStore.upsert_profile(owner_uid, {"display_name": "张总教练", "marathon_pb": "02:55:00"})
     LocalStore.upsert_profile(runner_uid, {"display_name": "李队员", "marathon_pb": "03:45:00", "age": 42})
+    _seed_test_points(owner_uid, 1000)
+    _seed_test_points(runner_uid, 1000)
     LocalStore.upsert_goal(runner_uid, {"weekly_target": 55.0, "target_distance": 220.0})
     LocalStore.upsert_race_plan(
         runner_uid,
         {
             "id": f"race_{suffix}",
             "name": "2026上海马拉松",
-            "race_date": "2026-12-06",
+            "race_date": (datetime.utcnow() + timedelta(hours=8) + timedelta(days=35)).strftime("%Y-%m-%d"),
             "race_type": "marathon",
             "target_time": "03:35:00",
             "priority": 1,
@@ -538,6 +560,7 @@ def test_started_goal_lock_and_plan_preview_confirm():
             assert val == 260.0
 
     # 5. Preview-only AI plan generation should NOT overwrite existing plan in DB until confirmed
+    _seed_test_points("user_alex", 500)
     existing_plan = LocalStore.get_user_active_training_plan("user_alex")
     existing_plan_id = existing_plan["id"] if existing_plan else None
     existing_race_name = existing_plan["target_race_name"] if existing_plan else None

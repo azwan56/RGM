@@ -141,7 +141,8 @@ DEFAULT_ORG_FIELD_RULES = [
     {"field": "class_name", "label": "商学院项目与班级", "required": True, "hidden": False, "mode": "required", "type": "text"},
     {"field": "gobi_experience", "label": "戈壁经历(新戈/戈1-戈21)", "required": False, "hidden": False, "mode": "optional", "type": "select"},
     {"field": "phone", "label": "手机号码", "required": False, "hidden": False, "mode": "optional", "type": "phone"},
-    {"field": "id_card", "label": "证件号码(身份证/护照)", "required": False, "hidden": False, "mode": "optional", "type": "id_card"},
+    {"field": "id_card", "label": "身份证号码", "required": False, "hidden": False, "mode": "optional", "type": "id_card"},
+    {"field": "passport_number", "label": "护照号码", "required": False, "hidden": False, "mode": "optional", "type": "passport"},
     {"field": "emergency_contact", "label": "紧急联系人及电话", "required": False, "hidden": False, "mode": "optional", "type": "text"},
     {"field": "clothing_size", "label": "队服尺码", "required": False, "hidden": False, "mode": "optional", "type": "text"},
     {"field": "shoe_size", "label": "跑鞋尺码", "required": False, "hidden": False, "mode": "optional", "type": "text"},
@@ -463,8 +464,8 @@ def init_db():
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS goals (
                 user_id TEXT PRIMARY KEY,
-                target_distance REAL DEFAULT 200.0,
-                weekly_target REAL DEFAULT 50.0,
+                target_distance REAL DEFAULT 0.0,
+                weekly_target REAL DEFAULT 0.0,
                 period_type TEXT DEFAULT 'monthly',
                 monthly_targets TEXT,
                 weekly_targets_map TEXT,
@@ -472,7 +473,7 @@ def init_db():
             )
         """)
         try:
-            cursor.execute("ALTER TABLE goals ADD COLUMN weekly_target REAL DEFAULT 50.0")
+            cursor.execute("ALTER TABLE goals ADD COLUMN weekly_target REAL DEFAULT 0.0")
         except Exception:
             pass
         try:
@@ -599,6 +600,7 @@ def init_db():
                 settings TEXT,
                 join_mode TEXT DEFAULT 'free', -- 'free' (自由入团) or 'invite' (凭邀请码入团)
                 status TEXT DEFAULT 'active', -- 'active' (正常), 'paused' (暂停), 'locked' (锁定)
+                is_org_official INTEGER DEFAULT 0, -- 1: designated official sub-club of its org (eligible for PK & mandatory primary)
                 FOREIGN KEY(org_id) REFERENCES organizations(id),
                 FOREIGN KEY(owner_id) REFERENCES profiles(id)
             )
@@ -890,6 +892,8 @@ def init_db():
             cursor.execute("ALTER TABLE clubs ADD COLUMN join_mode TEXT DEFAULT 'free'")
         if "status" not in club_cols:
             cursor.execute("ALTER TABLE clubs ADD COLUMN status TEXT DEFAULT 'active'")
+        if "is_org_official" not in club_cols:
+            cursor.execute("ALTER TABLE clubs ADD COLUMN is_org_official INTEGER DEFAULT 0")
 
         # Dynamic migration for club_memberships table (persistent training_group per member)
         cursor.execute("PRAGMA table_info(club_memberships)")
@@ -1483,6 +1487,13 @@ def init_db():
             ("shoe_size", "TEXT"),
             ("health_declaration", "TEXT"),
             ("age", "INTEGER"),
+            ("club_create_bypass_referral", "INTEGER DEFAULT 0"),
+            ("club_create_bypass_granted_at", "TEXT"),
+            ("club_create_bypass_granted_by", "TEXT"),
+            ("club_create_bypass_reason", "TEXT"),
+            ("primary_club_id", "TEXT"),
+            ("primary_club_switch_count", "INTEGER DEFAULT 0"),
+            ("primary_club_switched_at", "TEXT"),
         ]
         for col_name, col_type in extra_prof_cols:
             if col_name not in final_p_cols:
@@ -1490,6 +1501,18 @@ def init_db():
                     cursor.execute(f"ALTER TABLE profiles ADD COLUMN {col_name} {col_type}")
                 except Exception:
                     pass
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS club_creation_grants (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                action TEXT NOT NULL,
+                granted_by TEXT,
+                reason TEXT,
+                created_at TEXT NOT NULL
+            )
+        """)
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_club_grants_user ON club_creation_grants(user_id, created_at DESC)")
 
         # Additional query-performance & login indexes
         for idx_sql in (
@@ -1506,9 +1529,28 @@ def init_db():
             except Exception:
                 pass
 
-        conn.commit()
+        try:
+            import sys as _sys
+            _rh_mod = _sys.modules.get("utils.race_squad_store")
+            if _rh_mod is None or hasattr(_rh_mod, "init_race_hub_schema"):
+                from utils.race_squad_store import init_race_hub_schema
+                init_race_hub_schema(cursor)
+            _pe_mod = _sys.modules.get("utils.points_engine")
+            if _pe_mod is None or hasattr(_pe_mod, "init_points_schema"):
+                from utils.points_engine import init_points_schema
+                init_points_schema(cursor)
+            _cd_mod = _sys.modules.get("utils.club_dues_store")
+            if _cd_mod is None or hasattr(_cd_mod, "init_club_dues_schema"):
+                from utils.club_dues_store import init_club_dues_schema
+                init_club_dues_schema(cursor)
+        except Exception as _ext_err:
+            logger.warning(f"[init_db] Race Hub / Points / ClubDues schema init warning: {_ext_err}")
 
-init_db()
+        conn.commit()
+    try:
+        LocalStore.backfill_primary_clubs()
+    except Exception:
+        pass
 
 RUNNING_SPORT_TYPES = (
     "Run",
@@ -1649,6 +1691,28 @@ class LocalStore:
         if "越野" in act_name or "trail" in name_lower:
             return True
         return False
+
+    REPORT_SLOW_PACE_THRESHOLD_SEC = 540.0  # 9:00 /km
+
+    @staticmethod
+    def is_slow_activity_for_report(act: Dict[str, Any], max_pace_sec_per_km: float = 540.0) -> bool:
+        """Returns True if activity pace is strictly slower than 9:00 /km (> 540 s/km) or invalid."""
+        if not isinstance(act, dict):
+            return False
+        try:
+            dist_m = float(act.get("distance_meters") or 0.0)
+            mov_s = float(act.get("moving_time_seconds") or 0.0)
+        except (TypeError, ValueError):
+            return True
+        if dist_m <= 0.0 or mov_s <= 0.0:
+            return True
+        pace_sec_per_km = mov_s / (dist_m / 1000.0)
+        return pace_sec_per_km > max_pace_sec_per_km
+
+    @staticmethod
+    def is_excluded_by_trail_or_slow(act: Dict[str, Any]) -> bool:
+        """Club/Org periodic report exclusion rule: trail activities OR pace slower than 9:00 /km."""
+        return LocalStore.is_trail_activity(act) or LocalStore.is_slow_activity_for_report(act)
     @staticmethod
     def invalidate_uid_cache(uid: Optional[str] = None) -> None:
         _invalidate_uid_cache(uid)
@@ -1886,6 +1950,11 @@ class LocalStore:
                 """,
                 (source_uid, target_uid, now_iso),
             )
+            try:
+                from utils.points_engine import merge_user_points_ledger
+                merge_user_points_ledger(conn, source_uid, target_uid)
+            except Exception as pe:
+                logger.warning(f"[merge_user_profiles] merge_user_points_ledger skipped ({source_uid}->{target_uid}): {pe}")
             cursor.execute("DELETE FROM profiles WHERE id = ?", (source_uid,))
             cursor.execute("COMMIT")
         except Exception:
@@ -2346,6 +2415,20 @@ class LocalStore:
             except Exception as e:
                 logger.warning(f"Error auto-syncing profile to orgs for {eff_uid}: {e}")
 
+        watch_flags = (
+            "garmin_connected",
+            "coros_connected",
+            "apple_watch_connected",
+            "huawei_connected",
+            "suunto_connected",
+        )
+        if any(data.get(k) for k in watch_flags):
+            try:
+                from utils.points_engine import sync_watch_bind_welcome_bonus
+                sync_watch_bind_welcome_bonus(eff_uid)
+            except Exception as pe:
+                logger.warning(f"[upsert_profile] sync_watch_bind_welcome_bonus skipped for {eff_uid}: {pe}")
+
     @staticmethod
     def sync_profile_to_org_memberships(uid: str, raw_data: Dict[str, Any]):
         eff_uid = LocalStore.resolve_user_id(uid)
@@ -2536,6 +2619,19 @@ class LocalStore:
             except Exception as e:
                 logger.warning(f"Plan reconciliation after upsert_activity skipped: {e}")
 
+        # Sync Wanpao Points (daily run + potential race finish bonus)
+        raw_act_uid = act.get("user_id")
+        if raw_act_uid:
+            try:
+                from utils.points_engine import sync_activity_points, sync_race_bonus_for_race
+                eff_act_uid = LocalStore.resolve_user_id(raw_act_uid)
+                sync_activity_points(eff_act_uid, act_id)
+                act_date = str(act.get("start_time") or "")[:10]
+                if act_date:
+                    sync_race_bonus_for_race(uid=eff_act_uid, race_date=act_date)
+            except Exception as pe:
+                logger.warning(f"[upsert_activity] points sync skipped for {act_id}: {pe}")
+
         # If this is a new activity and has Canova critique, dispatch push notification
         if notify and is_new and act.get("ai_journal") and act.get("user_id"):
             try:
@@ -2638,18 +2734,29 @@ class LocalStore:
             mode = "normal"
 
         canonical_uid = LocalStore.resolve_user_id(uid)
+        act_date = ""
+        owner_id = canonical_uid
         with sqlite3.connect(DB_PATH) as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
-            cursor.execute("SELECT id, user_id, name FROM activities WHERE id = ?", (activity_id,))
+            cursor.execute("SELECT id, user_id, name, start_time FROM activities WHERE id = ?", (activity_id,))
             row = cursor.fetchone()
             if not row:
                 return {"success": False, "error": "未找到该跑步记录"}
             owner_id = LocalStore.resolve_user_id(row["user_id"])
             if owner_id != canonical_uid and row["user_id"] != uid:
                 return {"success": False, "error": "仅记录本人可修改统计状态"}
+            act_date = str(row["start_time"] or "")[:10]
             cursor.execute("UPDATE activities SET exclude_mode = ? WHERE id = ?", (mode, activity_id))
             conn.commit()
+
+        try:
+            from utils.points_engine import sync_activity_points, sync_race_bonus_for_race
+            sync_activity_points(owner_id, activity_id)
+            if act_date:
+                sync_race_bonus_for_race(uid=owner_id, race_date=act_date)
+        except Exception as pe:
+            logger.warning(f"[set_activity_exclude_mode] points sync skipped for {activity_id}: {pe}")
 
         mode_labels = {
             "normal": "正常计入统计与等效 VDOT",
@@ -3220,13 +3327,18 @@ class LocalStore:
             next_sunday = next_monday + timedelta(days=6)
             next_iso_year, next_iso_week, _ = next_monday.isocalendar()
             if target_km is None or target_km <= 0:
-                if g_info and g_info.get("current_week_target") and float(g_info["current_week_target"]) > 0:
+                if g_info and g_info.get("current_week_target") is not None and float(g_info["current_week_target"]) > 0:
                     target_km = float(g_info["current_week_target"])
-                elif g_info and g_info.get("weekly_target") and float(g_info["weekly_target"]) > 0:
+                elif g_info and g_info.get("weekly_target") is not None and float(g_info["weekly_target"]) > 0:
                     target_km = float(g_info["weekly_target"])
                 else:
-                    target_km = 50.0
-            next_week_target_km = float(g_info.get("next_weekly_target") or g_info.get("weekly_target") or target_km)
+                    target_km = 0.0
+            if g_info and g_info.get("next_weekly_target") is not None:
+                next_week_target_km = float(g_info["next_weekly_target"])
+            elif g_info and g_info.get("weekly_target") is not None:
+                next_week_target_km = float(g_info["weekly_target"])
+            else:
+                next_week_target_km = target_km
 
             # 2. Total week distance & runs + daily breakdown in a single query
             day_names = ["一", "二", "三", "四", "五", "六", "日"]
@@ -3440,7 +3552,7 @@ class LocalStore:
             )
             month_agg = {int(r["m_num"]): (float(r["dist_m"] or 0.0), int(r["run_cnt"] or 0)) for r in cursor.fetchall() if r["m_num"]}
 
-            target_year_km = 2400.0
+            target_year_km = 0.0
             if goal_info is not None:
                 mt = goal_info.get("monthly_targets")
                 if isinstance(mt, list) and len(mt) > 0:
@@ -3539,7 +3651,7 @@ class LocalStore:
         overall_start = min(trend_start, year_start, cur_m_start)
         overall_end = max(trend_end, year_end, cur_m_end)
 
-        target_year_km = 2400.0
+        target_year_km = 0.0
         with sqlite3.connect(DB_PATH) as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
@@ -4183,20 +4295,30 @@ class LocalStore:
 
         if row_dict:
             d = dict(row_dict)
+            raw_td = float(d["target_distance"]) if d.get("target_distance") is not None else 0.0
+            d["target_distance"] = raw_td
             if d.get("monthly_targets"):
                 if isinstance(d["monthly_targets"], list):
-                    pass
+                    d["monthly_targets"] = [float(v or 0.0) for v in d["monthly_targets"]]
                 else:
                     try:
-                        d["monthly_targets"] = json.loads(d["monthly_targets"])
+                        parsed_mt = json.loads(d["monthly_targets"])
+                        if isinstance(parsed_mt, list):
+                            d["monthly_targets"] = [float(v or 0.0) for v in parsed_mt]
+                        else:
+                            d["monthly_targets"] = [raw_td] * 12
                     except Exception:
-                        d["monthly_targets"] = [200.0] * 12
+                        d["monthly_targets"] = [raw_td] * 12
             else:
-                d["monthly_targets"] = [float(d.get("target_distance") or 200.0)] * 12
-            if d.get("weekly_target") is not None and float(d["weekly_target"]) > 0:
+                d["monthly_targets"] = [raw_td] * 12
+            while len(d["monthly_targets"]) < 12:
+                d["monthly_targets"].append(raw_td)
+            if d.get("weekly_target") is not None:
                 d["weekly_target"] = float(d["weekly_target"])
+            elif raw_td > 0:
+                d["weekly_target"] = round(raw_td / 4.0, 1)
             else:
-                d["weekly_target"] = round(float(d.get("target_distance") or 200.0) / 4.0, 1)
+                d["weekly_target"] = 0.0
 
             w_map: Dict[str, float] = {}
             if d.get("weekly_targets_map"):
@@ -4218,15 +4340,22 @@ class LocalStore:
             d["current_week_locked"] = True
             d["current_month"] = eff_today.month
             d["locked_months"] = list(range(1, eff_today.month + 1))
-            d["is_default"] = False
+            has_any_goal = (
+                (raw_td > 0)
+                or (base_w > 0)
+                or (d["current_week_target"] > 0)
+                or (d["next_weekly_target"] > 0)
+                or any(float(x or 0.0) > 0 for x in d["monthly_targets"])
+            )
+            d["is_default"] = not has_any_goal
             return d
 
         return {
             "is_default": True,
-            "target_distance": 200.0,
-            "weekly_target": 50.0,
-            "current_week_target": 50.0,
-            "next_weekly_target": 50.0,
+            "target_distance": 0.0,
+            "weekly_target": 0.0,
+            "current_week_target": 0.0,
+            "next_weekly_target": 0.0,
             "weekly_targets_map": {},
             "current_week_key": cur_week_key,
             "next_week_key": next_week_key,
@@ -4234,7 +4363,7 @@ class LocalStore:
             "current_month": eff_today.month,
             "locked_months": list(range(1, eff_today.month + 1)),
             "period_type": "monthly",
-            "monthly_targets": [200.0] * 12,
+            "monthly_targets": [0.0] * 12,
         }
 
     @staticmethod
@@ -4275,19 +4404,31 @@ class LocalStore:
         effective_lock = bool(enforce_started_lock and not was_default_goal)
         raw_existing_mt = existing.get("monthly_targets")
         if isinstance(raw_existing_mt, dict):
-            existing_monthly = [float(raw_existing_mt.get(str(m), raw_existing_mt.get(m, 200.0))) for m in range(1, 13)]
+            existing_monthly = [float(raw_existing_mt.get(str(m), raw_existing_mt.get(m, 0.0)) or 0.0) for m in range(1, 13)]
         elif isinstance(raw_existing_mt, list):
-            existing_monthly = [float(v) for v in raw_existing_mt]
+            existing_monthly = [float(v or 0.0) for v in raw_existing_mt]
         else:
-            existing_monthly = [200.0] * 12
+            existing_monthly = [0.0] * 12
         while len(existing_monthly) < 12:
-            existing_monthly.append(200.0)
+            existing_monthly.append(0.0)
         existing_w_map = dict(existing.get("weekly_targets_map") or {})
-        existing_cur_w_target = float(existing.get("current_week_target") or existing.get("weekly_target") or 50.0)
+        existing_cur_w_target = (
+            float(existing["current_week_target"])
+            if existing.get("current_week_target") is not None
+            else (float(existing["weekly_target"]) if existing.get("weekly_target") is not None else 0.0)
+        )
 
-        target_dist = float(data.get("target_distance") or data.get("monthly_target") or existing.get("target_distance") or 200.0)
+        raw_td = data.get("target_distance") if data.get("target_distance") is not None else data.get("monthly_target")
+        target_dist = float(raw_td) if raw_td is not None else float(existing.get("target_distance") or 0.0)
         req_weekly = data.get("next_weekly_target") if data.get("next_weekly_target") is not None else data.get("weekly_target")
-        weekly_target = float(req_weekly if req_weekly is not None else (existing.get("weekly_target") or round(target_dist / 4.0, 1) or 50.0))
+        if req_weekly is not None:
+            weekly_target = float(req_weekly)
+        elif existing.get("weekly_target") is not None and float(existing["weekly_target"]) > 0:
+            weekly_target = float(existing["weekly_target"])
+        elif raw_td is not None and float(raw_td) > 0:
+            weekly_target = round(float(raw_td) / 4.0, 1)
+        else:
+            weekly_target = 0.0
 
         raw_incoming_mt = data.get("monthly_targets")
         if isinstance(raw_incoming_mt, dict):
@@ -4320,7 +4461,8 @@ class LocalStore:
                 for wk_k, wk_v in data["weekly_targets_map"].items():
                     if wk_v is not None:
                         existing_w_map[str(wk_k)] = float(wk_v)
-            existing_w_map[cur_week_key] = float(data.get("current_week_target") or weekly_target)
+            cur_w_val = float(data["current_week_target"]) if data.get("current_week_target") is not None else weekly_target
+            existing_w_map[cur_week_key] = cur_w_val
             existing_w_map[next_week_key] = weekly_target
 
         with sqlite3.connect(DB_PATH) as conn:
@@ -4381,6 +4523,7 @@ class LocalStore:
     def get_race_plans(uid: str) -> List[Dict[str, Any]]:
         canonical_uid = LocalStore.resolve_user_id(uid)
         uid_cond, uid_params = _uid_sql_clause("user_id", canonical_uid, uid)
+        auto_matched_plan_ids: List[str] = []
         with sqlite3.connect(DB_PATH) as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
@@ -4489,6 +4632,8 @@ class LocalStore:
                                 (finish_time, auto_notes, p.get("id")),
                             )
                             conn.commit()
+                            if p.get("id"):
+                                auto_matched_plan_ids.append(str(p.get("id")))
                     except Exception as e:
                         logger.warning(f"[get_race_plans] Auto-match failed for race {p.get('id')}: {e}")
 
@@ -4529,7 +4674,14 @@ class LocalStore:
 
                 plans.append(p)
             
-            return plans
+        for matched_pid in auto_matched_plan_ids:
+            try:
+                from utils.points_engine import sync_race_bonus_for_race
+                sync_race_bonus_for_race(uid=canonical_uid, race_plan_id=matched_pid)
+            except Exception as pe:
+                logger.warning(f"[get_race_plans] sync_race_bonus_for_race skipped for {matched_pid}: {pe}")
+
+        return plans
 
     @staticmethod
     def upsert_race_plan(uid: str, plan_data: Dict[str, Any]):
@@ -4915,16 +5067,123 @@ class LocalStore:
                 return False
 
     @staticmethod
-    def get_referral_status(uid: str, required_count: int = 3) -> Dict[str, Any]:
+    def set_user_club_creation_bypass(
+        target_uid: str,
+        enabled: bool,
+        operator: str = "super_admin",
+        reason: str = "",
+    ) -> Dict[str, Any]:
         """
-        Returns the referral progress and club creation eligibility for `uid`.
-        Only invited new users who have successfully bound a sports watch
-        (Garmin, COROS, Apple Watch, Huawei, or Suunto) count toward `invited_count`.
+        Grants or revokes the referral-threshold bypass for self-service club creation.
+        Note: spending 500 points per created club remains mandatory.
         """
-        eff_uid = LocalStore.resolve_user_id(uid) if uid else ""
+        canon_uid = LocalStore.resolve_user_id(target_uid)
+        now_iso = get_beijing_iso()
+        clean_reason = (reason or "").strip()
         with sqlite3.connect(DB_PATH) as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
+            row = cursor.execute(
+                "SELECT id, display_name, email FROM profiles WHERE id = ? LIMIT 1",
+                (canon_uid,),
+            ).fetchone()
+            if not row:
+                raise ValueError("指定的跑友档案不存在")
+            display_name = row["display_name"] or row["email"] or canon_uid
+            flag = 1 if enabled else 0
+            cursor.execute(
+                """
+                UPDATE profiles
+                SET club_create_bypass_referral = ?,
+                    club_create_bypass_granted_at = ?,
+                    club_create_bypass_granted_by = ?,
+                    club_create_bypass_reason = ?
+                WHERE id = ?
+                """,
+                (flag, now_iso if enabled else None, operator if enabled else None, clean_reason, canon_uid),
+            )
+            cursor.execute(
+                """
+                INSERT INTO club_creation_grants (id, user_id, action, granted_by, reason, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    f"grant_{uuid.uuid4().hex[:16]}",
+                    canon_uid,
+                    "grant" if enabled else "revoke",
+                    operator,
+                    clean_reason,
+                    now_iso,
+                ),
+            )
+            conn.commit()
+
+        if enabled:
+            try:
+                reason_line = f"（授权说明：{clean_reason}）" if clean_reason else ""
+                LocalStore.create_system_notification(
+                    user_id=canon_uid,
+                    title="🎉 您已获管理员特批开启「自建跑团」权限！",
+                    content=(
+                        f"平台管理员已为您开通跳过「邀满3位绑表新用户」门槛的开团特权{reason_line}。"
+                        f"现在前往「跑团 → 创建新跑团」，消耗 500 万跑积分即可创建您的专属跑团！"
+                    ),
+                    activity_id=f"club_bypass_grant:{canon_uid}",
+                    notif_type="club_creation_grant",
+                )
+            except Exception as e:
+                logger.warning(f"[grant] Failed sending bypass notification to {canon_uid}: {e}")
+
+        return {
+            "user_id": canon_uid,
+            "display_name": display_name,
+            "club_create_bypass_referral": bool(enabled),
+            "club_create_bypass_reason": clean_reason,
+            "granted_at": now_iso if enabled else None,
+            "granted_by": operator if enabled else None,
+        }
+
+    @staticmethod
+    def get_referral_status(uid: str, required_count: int = 3) -> Dict[str, Any]:
+        """
+        Returns the referral progress, admin bypass status, points balance, and club creation eligibility for `uid`.
+        To create a club:
+          1) Either invite >= 3 watch-bound new users OR hold admin_bypass_referral grant; AND
+          2) Have at least 500 available points (non-waivable for regular runners).
+        """
+        from utils.points_engine import CLUB_CREATE_POINTS_COST
+
+        eff_uid = LocalStore.resolve_user_id(uid) if uid else ""
+        admin_bypass = False
+        bypass_reason = ""
+        available_points = 0
+        with sqlite3.connect(DB_PATH) as conn:
+            conn.row_factory = sqlite3.Row
+            cursor = conn.cursor()
+            prof_row = cursor.execute(
+                """
+                SELECT club_create_bypass_referral, club_create_bypass_reason,
+                       COALESCE(available_points, 0) AS available_points
+                FROM profiles
+                WHERE id = ?
+                LIMIT 1
+                """,
+                (eff_uid,),
+            ).fetchone()
+            if prof_row:
+                admin_bypass = bool(prof_row["club_create_bypass_referral"])
+                bypass_reason = str(prof_row["club_create_bypass_reason"] or "")
+                available_points = int(prof_row["available_points"] or 0)
+            try:
+                bal_row = cursor.execute(
+                    "SELECT COALESCE(SUM(points), 0) FROM user_points_ledger WHERE user_id = ?",
+                    (eff_uid,),
+                ).fetchone()
+                if bal_row is not None:
+                    available_points = int(bal_row[0] or 0)
+            except Exception:
+                pass
+
             cursor.execute(
                 """
                 SELECT r.invitee_uid as id,
@@ -4984,6 +5243,10 @@ class LocalStore:
         pending_watch_count = registered_count - qualified_count
         remaining_count = max(0, required_count - qualified_count)
         is_super = eff_uid in ("admin", "super_admin")
+        referral_unlocked = bool(is_super or admin_bypass or (qualified_count >= required_count))
+        required_points = 0 if is_super else int(CLUB_CREATE_POINTS_COST)
+        points_sufficient = bool(is_super or available_points >= required_points)
+        remaining_points = max(0, required_points - available_points)
         return {
             "user_id": eff_uid,
             "invited_count": qualified_count,
@@ -4991,11 +5254,349 @@ class LocalStore:
             "pending_watch_count": pending_watch_count,
             "required_count": required_count,
             "remaining_count": remaining_count,
-            "can_create_club": is_super or (qualified_count >= required_count),
+            "admin_bypass_referral": admin_bypass,
+            "club_create_bypass_reason": bypass_reason,
+            "referral_unlocked": referral_unlocked,
+            "available_points": available_points,
+            "required_points": required_points,
+            "remaining_points": remaining_points,
+            "points_sufficient": points_sufficient,
+            "can_create_club": bool(referral_unlocked and points_sufficient),
             "invited_users": invited_users,
             "owned_clubs": owned_clubs,
             "org_creation_enabled": False,
         }
+
+    @staticmethod
+    def _get_user_org_official_policy(
+        canon_uid: str,
+        raw_uid: Optional[str],
+        cur: sqlite3.Cursor,
+    ) -> Dict[str, Any]:
+        """
+        Checks if any active organization the user belongs to has designated official sub-clubs.
+        When enforced, the user's primary club must be one of those official sub-clubs.
+        """
+        uid_params = (canon_uid, raw_uid or canon_uid)
+        org_rows = cur.execute(
+            """
+            SELECT DISTINCT o.id, o.name
+            FROM organization_members om
+            JOIN organizations o ON o.id = om.org_id
+            WHERE om.user_id IN (?, ?)
+              AND COALESCE(om.status, 'confirmed') NOT IN ('rejected', 'expired', 'removed')
+            """,
+            uid_params,
+        ).fetchall()
+        if not org_rows:
+            return {"enforced": False, "official_club_ids": set(), "org_ids": [], "org_names": []}
+
+        org_ids = [str(r[0]) for r in org_rows if r[0]]
+        org_name_map = {str(r[0]): str(r[1] or "") for r in org_rows if r[0]}
+        placeholders = ",".join(["?"] * len(org_ids))
+        club_rows = cur.execute(
+            f"""
+            SELECT id, org_id
+            FROM clubs
+            WHERE org_id IN ({placeholders})
+              AND COALESCE(is_org_official, 0) = 1
+              AND COALESCE(status, 'active') NOT IN ('deleted', 'closed', 'pending_publish')
+              AND COALESCE(club_type, 'regular') NOT IN ('race_squad', 'system_standalone')
+            """,
+            org_ids,
+        ).fetchall()
+        official_club_ids = {str(r[0]) for r in club_rows if r[0]}
+        enforced_org_ids = sorted({str(r[1]) for r in club_rows if r[1]})
+        enforced_org_names = [org_name_map.get(oid, "") for oid in enforced_org_ids if org_name_map.get(oid)]
+        return {
+            "enforced": bool(official_club_ids),
+            "official_club_ids": official_club_ids,
+            "org_ids": enforced_org_ids,
+            "org_names": enforced_org_names,
+        }
+
+    @staticmethod
+    def ensure_user_primary_club(user_id: str, conn: Optional[sqlite3.Connection] = None) -> Optional[str]:
+        """
+        Ensures `profiles.primary_club_id` points to a valid active regular club that `user_id`
+        currently belongs to (excluding `race_squad` and `system_standalone`).
+        When the user belongs to an org with designated official sub-clubs, restricts valid
+        candidates strictly to those official sub-clubs.
+        Does NOT increment `primary_club_switch_count`.
+        """
+        from contextlib import nullcontext
+
+        canon_uid = LocalStore.resolve_user_id(user_id)
+        if not canon_uid:
+            return None
+        owns_conn = conn is None
+        with (sqlite3.connect(DB_PATH) if owns_conn else nullcontext(conn)) as active_conn:
+            active_conn.row_factory = sqlite3.Row
+            cur = active_conn.cursor()
+            p_row = cur.execute(
+                "SELECT primary_club_id FROM profiles WHERE id = ? LIMIT 1",
+                (canon_uid,),
+            ).fetchone()
+            if not p_row:
+                return None
+            cur_primary = p_row["primary_club_id"]
+
+            policy = LocalStore._get_user_org_official_policy(canon_uid, user_id, cur)
+            rows = cur.execute(
+                """
+                SELECT m.club_id, m.role, m.joined_at
+                FROM club_memberships m
+                JOIN clubs c ON c.id = m.club_id
+                WHERE m.user_id IN (?, ?)
+                  AND m.status = 'active'
+                  AND COALESCE(c.status, 'active') NOT IN ('deleted', 'closed', 'pending_publish')
+                  AND COALESCE(c.club_type, 'regular') NOT IN ('race_squad', 'system_standalone')
+                ORDER BY CASE m.role WHEN 'owner' THEN 1 WHEN 'coach' THEN 2 ELSE 3 END,
+                         COALESCE(m.joined_at, '') ASC,
+                         c.created_at ASC
+                """,
+                (canon_uid, user_id),
+            ).fetchall()
+            valid_cids = [str(r["club_id"]) for r in rows]
+            if policy["enforced"]:
+                valid_cids = [cid for cid in valid_cids if cid in policy["official_club_ids"]]
+
+            if cur_primary and str(cur_primary) in valid_cids:
+                return str(cur_primary)
+
+            new_primary = valid_cids[0] if valid_cids else None
+            if (cur_primary or None) != new_primary:
+                cur.execute(
+                    "UPDATE profiles SET primary_club_id = ? WHERE id = ?",
+                    (new_primary, canon_uid),
+                )
+                if owns_conn:
+                    active_conn.commit()
+            return new_primary
+
+    @staticmethod
+    def backfill_primary_clubs() -> int:
+        """Idempotently assigns `primary_club_id` for existing users who lack a valid primary club."""
+        updated = 0
+        with sqlite3.connect(DB_PATH) as conn:
+            conn.row_factory = sqlite3.Row
+            cur = conn.cursor()
+            rows = cur.execute(
+                """
+                SELECT DISTINCT p.id
+                FROM profiles p
+                JOIN club_memberships m ON m.user_id = p.id
+                JOIN clubs c ON c.id = m.club_id
+                WHERE (p.primary_club_id IS NULL OR TRIM(p.primary_club_id) = '')
+                  AND m.status = 'active'
+                  AND COALESCE(c.status, 'active') NOT IN ('deleted', 'closed', 'pending_publish')
+                  AND COALESCE(c.club_type, 'regular') NOT IN ('race_squad', 'system_standalone')
+                """
+            ).fetchall()
+            for r in rows:
+                uid = str(r["id"])
+                res = LocalStore.ensure_user_primary_club(uid, conn=conn)
+                if res:
+                    updated += 1
+            conn.commit()
+        return updated
+
+    @staticmethod
+    def get_primary_club_status(user_id: str) -> Dict[str, Any]:
+        """Returns user's current primary club and switch cooldown status (7d after 1st switch, 30d thereafter)."""
+        canon_uid = LocalStore.resolve_user_id(user_id)
+        primary_cid = LocalStore.ensure_user_primary_club(canon_uid)
+        with sqlite3.connect(DB_PATH) as conn:
+            conn.row_factory = sqlite3.Row
+            cur = conn.cursor()
+            policy = LocalStore._get_user_org_official_policy(canon_uid, user_id, cur)
+            p_row = cur.execute(
+                """
+                SELECT primary_club_id,
+                       COALESCE(primary_club_switch_count, 0) AS switch_count,
+                       primary_club_switched_at
+                FROM profiles WHERE id = ? LIMIT 1
+                """,
+                (canon_uid,),
+            ).fetchone()
+            switch_count = int(p_row["switch_count"] or 0) if p_row else 0
+            switched_at = str(p_row["primary_club_switched_at"] or "").strip() if p_row else ""
+            club_name = ""
+            if primary_cid:
+                c_row = cur.execute("SELECT name FROM clubs WHERE id = ? LIMIT 1", (primary_cid,)).fetchone()
+                club_name = str(c_row["name"] or "") if c_row else ""
+
+        can_switch = True
+        cooldown_days_remaining = 0
+        next_switch_at = None
+        if switch_count >= 1 and switched_at:
+            required_days = 7 if switch_count == 1 else 30
+            dt_last = parse_iso_datetime(switched_at)
+            if dt_last is not None:
+                dt_last_bj = dt_last.astimezone(_CN_TZ) if dt_last.tzinfo else dt_last.replace(tzinfo=_CN_TZ)
+                now_bj = datetime.now(_CN_TZ)
+                unlock_dt = dt_last_bj + timedelta(days=required_days)
+                if now_bj < unlock_dt:
+                    can_switch = False
+                    diff_secs = (unlock_dt - now_bj).total_seconds()
+                    cooldown_days_remaining = max(1, int((diff_secs + 86399) // 86400))
+                    next_switch_at = unlock_dt.strftime("%Y-%m-%d %H:%M")
+
+        return {
+            "user_id": canon_uid,
+            "primary_club_id": primary_cid,
+            "primary_club_name": club_name,
+            "switch_count": switch_count,
+            "last_switched_at": switched_at or None,
+            "can_switch": can_switch,
+            "cooldown_days_remaining": cooldown_days_remaining,
+            "next_switch_available_at": next_switch_at,
+            "cooldown_rule_desc": "首次主动切换主跑团后需冷却 7 天，之后每次切换需间隔 30 天",
+            "must_use_org_official_club": policy["enforced"],
+            "org_official_club_ids": sorted(policy["official_club_ids"]),
+            "org_official_org_names": policy["org_names"],
+        }
+
+    @staticmethod
+    def set_user_primary_club(user_id: str, club_id: str) -> Dict[str, Any]:
+        """
+        Switches a user's globally unique primary club.
+        When user belongs to an org with designated official sub-clubs, strictly enforces
+        that the chosen primary club must be an official sub-club of that org.
+        Cooldown:
+          - 1st active switch (when switch_count == 0): allowed immediately, then enters 7-day cooldown.
+          - Subsequent switches (switch_count >= 1): requires 7d after 1st switch, 30d after 2nd+ switch.
+        """
+        canon_uid = LocalStore.resolve_user_id(user_id)
+        clean_cid = str(club_id or "").strip()
+        if not canon_uid or not clean_cid:
+            raise ValueError("缺少用户ID或目标跑团ID")
+
+        with sqlite3.connect(DB_PATH) as conn:
+            conn.row_factory = sqlite3.Row
+            cur = conn.cursor()
+            club_row = cur.execute(
+                "SELECT id, name, org_id, club_type, status, COALESCE(is_org_official, 0) AS is_org_official FROM clubs WHERE id = ? LIMIT 1",
+                (clean_cid,),
+            ).fetchone()
+            if not club_row or str(club_row["status"] or "active") in ("deleted", "closed", "pending_publish"):
+                raise ValueError("目标跑团不存在或已关闭")
+            if str(club_row["club_type"] or "regular") in ("race_squad", "system_standalone"):
+                raise ValueError("赛事临时公共团不可设为主要跑团，请选择正式跑团")
+
+            mem_row = cur.execute(
+                "SELECT 1 FROM club_memberships WHERE club_id = ? AND user_id IN (?, ?) AND status = 'active' LIMIT 1",
+                (clean_cid, user_id, canon_uid),
+            ).fetchone()
+            if not mem_row:
+                raise ValueError("您尚未加入该跑团，无法将其设为主要跑团")
+
+            policy = LocalStore._get_user_org_official_policy(canon_uid, user_id, cur)
+            if policy["enforced"] and clean_cid not in policy["official_club_ids"]:
+                raise ValueError("大群内跑友必须设定大群官方跑团为主跑团，不可将非官方跑团设为主跑团")
+
+            p_row = cur.execute(
+                "SELECT primary_club_id, COALESCE(primary_club_switch_count, 0) AS sc, primary_club_switched_at FROM profiles WHERE id = ? LIMIT 1",
+                (canon_uid,),
+            ).fetchone()
+            if not p_row:
+                raise ValueError("用户档案不存在")
+
+            cur_primary = p_row["primary_club_id"]
+            if cur_primary == clean_cid:
+                return LocalStore.get_primary_club_status(canon_uid)
+
+            now_bj = datetime.now(_CN_TZ)
+            now_iso = get_beijing_iso()
+            switch_count = int(p_row["sc"] or 0)
+            switched_at = str(p_row["primary_club_switched_at"] or "").strip()
+
+            # Initializing or migrating away from a non-official primary club does not consume a switch cooldown
+            if not cur_primary or (policy["enforced"] and str(cur_primary) not in policy["official_club_ids"]):
+                cur.execute(
+                    "UPDATE profiles SET primary_club_id = ? WHERE id = ?",
+                    (clean_cid, canon_uid),
+                )
+                conn.commit()
+                return LocalStore.get_primary_club_status(canon_uid)
+
+            if switch_count >= 1 and switched_at:
+                required_days = 7 if switch_count == 1 else 30
+                dt_last = parse_iso_datetime(switched_at)
+                if dt_last is not None:
+                    dt_last_bj = dt_last.astimezone(_CN_TZ) if dt_last.tzinfo else dt_last.replace(tzinfo=_CN_TZ)
+                    unlock_dt = dt_last_bj + timedelta(days=required_days)
+                    if now_bj < unlock_dt:
+                        rem_days = max(1, int(((unlock_dt - now_bj).total_seconds() + 86399) // 86400))
+                        rule_txt = "首次切换主跑团后需冷却 7 天" if switch_count == 1 else "主跑团每 30 天仅可切换 1 次"
+                        raise ValueError(
+                            f"{rule_txt}，还需等待 {rem_days} 天（预计 {unlock_dt.strftime('%Y-%m-%d %H:%M')} 后可再次切换）"
+                        )
+
+            cur.execute(
+                """
+                UPDATE profiles
+                SET primary_club_id = ?,
+                    primary_club_switch_count = COALESCE(primary_club_switch_count, 0) + 1,
+                    primary_club_switched_at = ?
+                WHERE id = ?
+                """,
+                (clean_cid, now_iso, canon_uid),
+            )
+            conn.commit()
+
+        return LocalStore.get_primary_club_status(canon_uid)
+
+    @staticmethod
+    def notify_captains_report_rule_update() -> int:
+        """
+        Idempotently sends a one-time notification to all active club owners and org admins
+        explaining the report update: excluding trail / pace slower than 9:00 /km.
+        """
+        sent_count = 0
+        now_str = get_beijing_iso()
+        target_uids: set = set()
+        with sqlite3.connect(DB_PATH) as conn:
+            cur = conn.cursor()
+            for r in cur.execute(
+                "SELECT owner_id FROM clubs WHERE owner_id IS NOT NULL AND TRIM(owner_id) != '' AND COALESCE(status, 'active') != 'deleted'"
+            ).fetchall():
+                target_uids.add(LocalStore.resolve_user_id(str(r[0])))
+            for r in cur.execute(
+                "SELECT user_id FROM club_memberships WHERE role = 'owner' AND status = 'active'"
+            ).fetchall():
+                target_uids.add(LocalStore.resolve_user_id(str(r[0])))
+            for r in cur.execute(
+                "SELECT user_id FROM organization_members WHERE role IN ('owner', 'admin')"
+            ).fetchall():
+                target_uids.add(LocalStore.resolve_user_id(str(r[0])))
+
+            for uid in sorted(target_uids):
+                if not uid or uid in ("admin", "super_admin"):
+                    continue
+                exists = cur.execute(
+                    "SELECT 1 FROM system_notifications WHERE user_id = ? AND type = 'report_rule_update_9min' LIMIT 1",
+                    (uid,),
+                ).fetchone()
+                if exists:
+                    continue
+                cur.execute(
+                    """
+                    INSERT INTO system_notifications (id, user_id, activity_id, title, content, type, wechat_sent, wechat_errmsg, is_read, created_at)
+                    VALUES (?, ?, ?, ?, ?, 'report_rule_update_9min', 0, NULL, 0, ?)
+                    """,
+                    (
+                        f"notif_{int(time.time() * 1000)}_{uuid.uuid4().hex[:6]}",
+                        uid,
+                        "report_rule_update_9min",
+                        "📢 周报/月报统计口径升级说明",
+                        "跑团与大群周报/月报现已升级：当选择「仅去越野配速」或「去越野跑量与配速」时，系统将同步剔除配速慢于 9'00\"/km 的跑步记录，使全团配速与跑量榜单更精准。",
+                        now_str,
+                    ),
+                )
+                sent_count += 1
+            conn.commit()
+        return sent_count
 
     # ── Multi-Tenant Running Clubs API Methods ──
 
@@ -5037,19 +5638,20 @@ class LocalStore:
             """, (f"{club_id}_{eff_owner_id}", club_id, eff_owner_id, created_at))
 
             conn.commit()
-            return {
-                "id": club_id,
-                "org_id": org_id,
-                "name": name,
-                "logo_url": logo,
-                "description": description,
-                "city": city,
-                "invite_code": code,
-                "owner_id": eff_owner_id,
-                "created_at": created_at,
-                "join_mode": mode,
-                "status": "active"
-            }
+        LocalStore.ensure_user_primary_club(eff_owner_id)
+        return {
+            "id": club_id,
+            "org_id": org_id,
+            "name": name,
+            "logo_url": logo,
+            "description": description,
+            "city": city,
+            "invite_code": code,
+            "owner_id": eff_owner_id,
+            "created_at": created_at,
+            "join_mode": mode,
+            "status": "active"
+        }
 
     @staticmethod
     def get_club(club_id: str) -> Optional[Dict[str, Any]]:
@@ -5072,11 +5674,107 @@ class LocalStore:
     upsert_user = lambda uid, data: LocalStore.upsert_profile(uid, data)
 
     @staticmethod
+    def _maybe_close_expired_race_squads() -> None:
+        """Calls `close_expired_race_squads_and_open_runs()` only outside its 60s throttle window."""
+        import utils.race_squad_store as rs_store
+
+        db_key = os.path.abspath(str(DB_PATH))
+        sig = rs_store._db_file_signature(db_key)
+        with rs_store._SCHEMA_LOCK:
+            cached_sig = rs_store._SCHEMA_INIT_SIGNATURES.get(db_key)
+        if cached_sig is not None and cached_sig == sig and sig != (None, None):
+            with rs_store._CLOSE_THROTTLE_LOCK:
+                last_ts = rs_store._CLOSE_LAST_RUN_BY_DB.get(db_key)
+                if last_ts is not None and (time.monotonic() - last_ts) < rs_store._CLOSE_THROTTLE_SECONDS:
+                    return
+        rs_store.close_expired_race_squads_and_open_runs()
+
+    @staticmethod
+    def _enrich_club_race_fields(cursor, clubs: List[Dict[str, Any]]) -> None:
+        """Enriches club dicts with normalized race-squad fields (`club_type`, `race_phase`, `primary_event_id`)."""
+        if not clubs:
+            return
+        from utils.race_squad_store import (
+            RACE_SQUAD_REGISTRATION_NOTICE,
+            build_default_registration_guide,
+            compute_race_phase,
+        )
+
+        squad_ids: List[str] = []
+        cal_ids: List[str] = []
+        for c in clubs:
+            ctype = (c.get("club_type") or "regular").strip() or "regular"
+            c["club_type"] = ctype
+            c["location_unrestricted"] = bool(c.get("location_unrestricted"))
+            if ctype == "race_squad" and c.get("id"):
+                squad_ids.append(str(c["id"]))
+                if c.get("calendar_race_id"):
+                    cal_ids.append(str(c["calendar_race_id"]))
+
+        primary_ev_map: Dict[str, str] = {}
+        cal_reg_map: Dict[str, Dict[str, Any]] = {}
+        if squad_ids:
+            ph = ",".join("?" for _ in squad_ids)
+            try:
+                cursor.execute(
+                    f"SELECT club_id, id FROM club_events WHERE club_id IN ({ph}) AND is_race_primary = 1",
+                    tuple(squad_ids),
+                )
+                for er in cursor.fetchall():
+                    primary_ev_map[str(er[0])] = str(er[1])
+            except Exception:
+                pass
+        if cal_ids:
+            ph_cal = ",".join("?" for _ in cal_ids)
+            try:
+                cursor.execute(
+                    f"""
+                    SELECT id, official_url, registration_status, registration_guide,
+                           registration_qr_url, registration_pay_qr_url
+                    FROM global_race_calendar
+                    WHERE id IN ({ph_cal})
+                    """,
+                    tuple(cal_ids),
+                )
+                for cr in cursor.fetchall():
+                    cal_reg_map[str(cr[0])] = {
+                        "official_url": cr[1] or "",
+                        "registration_status": cr[2] or "",
+                        "registration_guide": cr[3] or "",
+                        "registration_qr_url": cr[4] or "",
+                        "registration_pay_qr_url": cr[5] or "",
+                    }
+            except Exception:
+                pass
+
+        for c in clubs:
+            if c.get("club_type") == "race_squad":
+                phase_info = compute_race_phase(c)
+                c["race_phase"] = phase_info["phase"]
+                c["days_until_start"] = phase_info["days_until_start"]
+                c["days_until_close"] = phase_info["days_until_close"]
+                c["primary_event_id"] = primary_ev_map.get(str(c["id"]))
+                c["registration_notice"] = RACE_SQUAD_REGISTRATION_NOTICE
+                reg_meta = cal_reg_map.get(str(c.get("calendar_race_id") or ""))
+                if reg_meta:
+                    for k, v in reg_meta.items():
+                        c.setdefault(k, v)
+                        if not c.get(k):
+                            c[k] = v
+                if not str(c.get("registration_guide") or "").strip():
+                    c["registration_guide"] = build_default_registration_guide(
+                        race_name=c.get("race_name") or c.get("name"),
+                        official_url=c.get("official_url"),
+                        registration_status=c.get("registration_status"),
+                    )
+
+    @staticmethod
     def get_user_clubs(
         uid: str,
         preloaded_org_status: Optional[Dict[str, Dict[str, Any]]] = None,
     ) -> List[Dict[str, Any]]:
         eff_uid = LocalStore.resolve_user_id(uid)
+        LocalStore._maybe_close_expired_race_squads()
         with sqlite3.connect(DB_PATH) as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
@@ -5085,7 +5783,10 @@ class LocalStore:
                 FROM club_memberships m
                 JOIN clubs c ON m.club_id = c.id
                 LEFT JOIN organizations o ON c.org_id = o.id
-                WHERE m.user_id = ? AND m.status = 'active'
+                WHERE m.user_id = ?
+                  AND m.status = 'active'
+                  AND COALESCE(c.status, 'active') NOT IN ('closed', 'pending_publish')
+                  AND COALESCE(c.club_type, 'regular') != 'system_standalone'
                 ORDER BY m.joined_at ASC
             """, (eff_uid,))
             rows = cursor.fetchall()
@@ -5120,6 +5821,15 @@ class LocalStore:
                 else:
                     c["is_access_suspended"] = False
                 visible_clubs.append(c)
+            LocalStore._enrich_club_race_fields(cursor, visible_clubs)
+
+            # Attach globally unique primary_club marker (excluding race_squad / system_standalone)
+            primary_cid = LocalStore.ensure_user_primary_club(eff_uid, conn=conn)
+            for c in visible_clubs:
+                c["is_org_official"] = bool(c.get("is_org_official"))
+                c["is_primary"] = bool(primary_cid and str(c.get("id")) == str(primary_cid))
+                c["primary_club_id"] = primary_cid
+            visible_clubs.sort(key=lambda item: (0 if item.get("is_primary") else 1))
             return visible_clubs
 
     @staticmethod
@@ -5129,16 +5839,22 @@ class LocalStore:
         limit: int = 10,
     ) -> List[Dict[str, Any]]:
         """
-        Finds the user's upcoming or ongoing joined club/org group runs across all active clubs,
-        strictly ordered nearest-first by Beijing meet time, in 1 DB connection.
+        Finds the user's upcoming or ongoing joined club/org/open_public group runs
+        across active clubs and the open plaza, ordered nearest-first by Beijing meet time.
         """
         if not uid or str(uid).strip() == "runner_001":
             return []
+        from utils.race_squad_store import OPEN_STANDALONE_CLUB_ID, compute_race_phase
+
+        LocalStore._maybe_close_expired_race_squads()
         eff_uid = LocalStore.resolve_user_id(uid)
         clubs = preloaded_clubs if preloaded_clubs is not None else LocalStore.get_user_clubs(eff_uid)
-        active_clubs = [c for c in clubs if not c.get("is_access_suspended") and c.get("id")]
-        if not active_clubs:
-            return []
+        active_clubs = [
+            c for c in clubs
+            if not c.get("is_access_suspended")
+            and c.get("id")
+            and (c.get("status") or "active") not in ("closed", "pending_publish")
+        ]
 
         club_by_id: Dict[str, Dict[str, Any]] = {str(c["id"]): c for c in active_clubs}
         org_to_clubs: Dict[str, List[Dict[str, Any]]] = {}
@@ -5149,13 +5865,23 @@ class LocalStore:
         p_uid_cond, p_uid_params = _uid_sql_clause("p.user_id", eff_uid, uid)
         club_ids = list(club_by_id.keys())
         org_ids = list(org_to_clubs.keys())
-        c_ph = ",".join(["?"] * len(club_ids))
-        scope_cond = f"e.club_id IN ({c_ph})"
-        params: List[Any] = list(p_uid_params) + club_ids
+        scope_parts = ["COALESCE(e.open_scope, 'club_only') = 'open_public'"]
+        params: List[Any] = list(p_uid_params)
+        if club_ids:
+            c_ph = ",".join(["?"] * len(club_ids))
+            scope_parts.append(f"e.club_id IN ({c_ph})")
+            params.extend(club_ids)
         if org_ids:
             o_ph = ",".join(["?"] * len(org_ids))
-            scope_cond = f"({scope_cond} OR (e.is_org_event = 1 AND e.org_id IN ({o_ph})))"
+            scope_parts.append(f"(e.is_org_event = 1 AND e.org_id IN ({o_ph}))")
             params.extend(org_ids)
+        scope_cond = "(" + " OR ".join(scope_parts) + ")"
+        params.append(OPEN_STANDALONE_CLUB_ID)
+
+        from utils.race_squad_store import (
+            apply_viewer_race_division_schedule,
+            load_calendar_schedule_map,
+        )
 
         now_bj = datetime.utcnow() + timedelta(hours=8)
         with sqlite3.connect(DB_PATH) as conn:
@@ -5164,6 +5890,16 @@ class LocalStore:
             cursor.execute(
                 f"""
                 SELECT e.*,
+                       p.pace_group AS _my_pace_group,
+                       cl.name AS _club_name,
+                       cl.logo_url AS _club_logo_url,
+                       cl.club_type AS _club_type,
+                       cl.status AS _club_status,
+                       cl.race_date AS _club_race_date,
+                       cl.race_distances_json AS _club_race_distances_json,
+                       cl.race_distance_km AS _club_race_distance_km,
+                       cl.calendar_race_id AS _club_calendar_race_id,
+                       cl.auto_close_at AS _club_auto_close_at,
                        cl.owner_id AS _club_owner_id,
                        cr.display_name AS _cr_display_name,
                        cr.avatar_url AS _cr_avatar_url,
@@ -5177,13 +5913,21 @@ class LocalStore:
                 WHERE {p_uid_cond}
                   AND p.status = 'joined'
                   AND {scope_cond}
-                  AND COALESCE(LOWER(e.status), 'upcoming') NOT IN ('archived', 'completed', 'ended')
+                  AND COALESCE(LOWER(e.status), 'upcoming') NOT IN ('archived', 'completed', 'ended', 'closed')
+                  AND (e.club_id = ? OR COALESCE(cl.status, 'active') NOT IN ('closed', 'pending_publish'))
                 """,
                 params,
             )
             rows = cursor.fetchall()
             if not rows:
                 return []
+
+            cal_ids = [
+                str(r["_club_calendar_race_id"])
+                for r in rows
+                if r["_club_calendar_race_id"]
+            ]
+            cal_map = load_calendar_schedule_map(cursor, cal_ids)
 
             candidates: List[Tuple[str, Dict[str, Any], Dict[str, Any], Dict[str, Any]]] = []
             seen_ids = set()
@@ -5214,11 +5958,48 @@ class LocalStore:
                         if scope_set is None or str(candidate_club["id"]) in scope_set:
                             matched_club = candidate_club
                             break
+                elif (ev.get("open_scope") or "club_only") == "open_public":
+                    ev_cid = str(ev.get("club_id") or "")
+                    if ev_cid == OPEN_STANDALONE_CLUB_ID:
+                        matched_club = {
+                            "id": OPEN_STANDALONE_CLUB_ID,
+                            "name": "公开约跑广场",
+                            "club_type": "system_standalone",
+                            "owner_id": ev.get("_club_owner_id"),
+                            "org_id": None,
+                            "race_date": None,
+                            "auto_close_at": None,
+                        }
+                    elif ev.get("_club_status") not in ("closed", "pending_publish"):
+                        matched_club = {
+                            "id": ev_cid,
+                            "name": ev.get("_club_name") or "公开约跑",
+                            "club_type": ev.get("_club_type") or "regular",
+                            "owner_id": ev.get("_club_owner_id"),
+                            "org_id": None,
+                            "race_date": ev.get("_club_race_date"),
+                            "auto_close_at": ev.get("_club_auto_close_at"),
+                        }
                 if matched_club is None:
                     continue
 
+                if (ev.get("is_race_primary") or ev.get("_club_type") == "race_squad") and ev.get("_my_pace_group"):
+                    cal_meta = cal_map.get(str(ev.get("_club_calendar_race_id") or "")) or {}
+                    raw_dists = ev.get("_club_race_distances_json")
+                    if (not raw_dists or str(raw_dists).strip() in ("", "[]", "null")) and cal_meta.get("distances_json"):
+                        raw_dists = cal_meta.get("distances_json")
+                    apply_viewer_race_division_schedule(
+                        ev,
+                        ev.get("_my_pace_group"),
+                        distances=raw_dists,
+                        race_category=cal_meta.get("race_category"),
+                        fallback_km=ev.get("target_km") or ev.get("_club_race_distance_km") or cal_meta.get("distance_km") or 42.195,
+                        fallback_date=str(ev.get("start_date") or ev.get("_club_race_date") or "")[:10],
+                        fallback_elev=float(cal_meta.get("elevation_gain_m") or 0.0),
+                    )
+
                 lc = LocalStore._evaluate_club_event_lifecycle(ev, now_bj=now_bj)
-                if lc["is_archived"]:
+                if lc["is_archived"] or lc.get("is_closed"):
                     continue
                 if not lc["sanitized_meet_time"] and not ev.get("start_date"):
                     continue
@@ -5262,6 +6043,16 @@ class LocalStore:
                 evt_id = str(best_ev["id"])
                 best_cid = str(best_club["id"])
 
+                best_ev.pop("_my_pace_group", None)
+                best_ev.pop("_club_name", None)
+                club_logo_url = best_ev.pop("_club_logo_url", None)
+                best_ev.pop("_club_type", None)
+                best_ev.pop("_club_status", None)
+                best_ev.pop("_club_race_date", None)
+                best_ev.pop("_club_race_distances_json", None)
+                best_ev.pop("_club_race_distance_km", None)
+                best_ev.pop("_club_calendar_race_id", None)
+                best_ev.pop("_club_auto_close_at", None)
                 club_owner_id = best_ev.pop("_club_owner_id", None)
                 cr_display_name = best_ev.pop("_cr_display_name", None)
                 cr_avatar_url = best_ev.pop("_cr_avatar_url", None)
@@ -5272,6 +6063,26 @@ class LocalStore:
                     best_ev["meet_time"] = best_lc["sanitized_meet_time"]
                 best_ev["club_id"] = best_cid
                 best_ev["club_name"] = best_club.get("name") or "跑团约跑"
+                best_ev["club_logo"] = club_logo_url or best_club.get("logo_url") or ""
+                best_ev["club_type"] = best_club.get("club_type") or "regular"
+                best_ev["open_scope"] = best_ev.get("open_scope") or "club_only"
+                best_ev["is_race_primary"] = bool(best_ev.get("is_race_primary"))
+                best_ev["race_date"] = best_club.get("race_date") or (
+                    str(best_ev.get("start_date") or "")[:10] if best_ev["is_race_primary"] else None
+                )
+                best_ev["auto_close_at"] = best_ev.get("auto_close_at") or best_club.get("auto_close_at")
+                if best_ev.get("auto_close_at") or best_ev["is_race_primary"] or best_ev["open_scope"] == "open_public":
+                    phase_info = compute_race_phase(
+                        {
+                            "auto_close_at": best_ev.get("auto_close_at"),
+                            "race_date": best_ev.get("race_date") or best_ev.get("start_date"),
+                            "status": best_ev.get("status"),
+                        },
+                        now_bj=now_bj,
+                    )
+                    best_ev["days_until_close"] = phase_info.get("days_until_close")
+                else:
+                    best_ev["days_until_close"] = None
                 best_ev["is_org_event"] = bool(best_ev.get("is_org_event"))
                 best_ev["org_id"] = best_ev.get("org_id") or best_club.get("org_id")
                 best_ev["org_name"] = best_club.get("org_name") if best_ev["is_org_event"] else None
@@ -5280,7 +6091,11 @@ class LocalStore:
                 best_ev["visibility_mode"] = best_ev.get("visibility_mode") or "registered_only"
                 best_ev["recap_note"] = best_ev.get("recap_note") or ""
                 best_ev["repeat_rule"] = best_ev.get("repeat_rule") or "none"
-                if not best_ev.get("cover_image"):
+                if (best_ev["is_race_primary"] or best_ev["club_type"] == "race_squad") and (
+                    not best_ev.get("cover_image") or str(best_ev.get("cover_image") or "").endswith("/default-run.svg")
+                ):
+                    best_ev["cover_image"] = best_ev["club_logo"] or "/api/avatars/default-run.svg"
+                elif not best_ev.get("cover_image"):
                     best_ev["cover_image"] = "/api/avatars/default-run.svg"
 
                 participants = participants_by_evt.get(evt_id, [])
@@ -5485,12 +6300,21 @@ class LocalStore:
                         COALESCE((SELECT joined_at FROM club_memberships WHERE id = ? AND status = 'active'), ?), ?)
             """, (membership_id, club_id, user_id, membership_id, membership_id, joined_at, int(privacy_consent)))
             conn.commit()
+        LocalStore.ensure_user_primary_club(canonical_uid)
         if not was_already_active:
             LocalStore._notify_club_members_of_new_join(club_id, user_id)
 
     @staticmethod
     def _assert_club_open(club_dict: Dict[str, Any]):
         club_status = club_dict.get("status") or "active"
+        if club_status == "pending_publish":
+            raise ValueError("该赛事参加者团尚在审核准备中，暂未对外发布")
+        if club_status == "closed":
+            raise ValueError("该赛事参加者团已在赛后满 1 周自动关闭，您的个人运动与完赛记录已完整保留在个人中心")
+        if club_dict.get("club_type") == "race_squad":
+            from utils.race_squad_store import compute_race_phase
+            if compute_race_phase(club_dict).get("is_closed"):
+                raise ValueError("该赛事参加者团已在赛后满 1 周自动关闭，您的个人运动与完赛记录已完整保留在个人中心")
         if club_status == "paused":
             raise ValueError(f"跑团【{club_dict.get('name')}】当前已暂停运行，暂不接受新成员加入！")
         if club_status == "locked":
@@ -5529,6 +6353,91 @@ class LocalStore:
             return None
         LocalStore._assert_club_open(club_dict)
 
+        if club_dict.get("club_type") == "race_squad":
+            club_dict = {**club_dict, "org_id": None}
+            LocalStore._insert_active_club_membership(club_dict["id"], user_id, privacy_consent)
+            canonical_uid = LocalStore.resolve_user_id(user_id)
+            now_bj_iso = get_beijing_iso()
+            with sqlite3.connect(DB_PATH) as conn:
+                cursor = conn.cursor()
+                cursor.execute(
+                    "SELECT id, status FROM club_events WHERE club_id = ? AND is_race_primary = 1 LIMIT 1",
+                    (club_dict["id"],),
+                )
+                prim_ev = cursor.fetchone()
+                if prim_ev and str(prim_ev[1] or "upcoming").lower() not in ("closed", "archived"):
+                    cursor.execute(
+                        """
+                        INSERT INTO club_event_participants (
+                            id, event_id, club_id, user_id, joined_at, status, pace_group, runner_role, checkin_note
+                        )
+                        VALUES (?, ?, ?, ?, ?, 'joined', '🏃 完赛集结组', '🏃 参赛跑友', '')
+                        ON CONFLICT(event_id, user_id) DO UPDATE SET status = 'joined'
+                        """,
+                        (
+                            f"part_{int(time.time() * 1000)}_{uuid.uuid4().hex[:4]}",
+                            prim_ev[0],
+                            club_dict["id"],
+                            canonical_uid,
+                            now_bj_iso,
+                        ),
+                    )
+                try:
+                    from utils.race_squad_store import (
+                        RACE_SQUAD_REGISTRATION_NOTICE,
+                        _insert_notification_deduped,
+                        build_default_registration_guide,
+                    )
+
+                    cal_row = None
+                    if club_dict.get("calendar_race_id"):
+                        cursor.execute(
+                            """
+                            SELECT official_url, registration_status, registration_guide,
+                                   registration_qr_url, registration_pay_qr_url, source_summary
+                            FROM global_race_calendar
+                            WHERE id = ?
+                            LIMIT 1
+                            """,
+                            (club_dict["calendar_race_id"],),
+                        )
+                        cal_row = cursor.fetchone()
+                    off_url = (cal_row[0] or "") if cal_row else ""
+                    reg_status = (cal_row[1] or "") if cal_row else ""
+                    reg_guide = (cal_row[2] or "") if cal_row else ""
+                    reg_qr = (cal_row[3] or "") if cal_row else ""
+                    reg_pay_qr = (cal_row[4] or "") if cal_row else ""
+                    src_sum = (cal_row[5] or "") if cal_row else ""
+                    r_disp = club_dict.get("race_name") or club_dict.get("name") or "该赛事"
+                    reg_hint = f"官方报名/流程链接：{off_url}。" if off_url else "请在赛事详情查看官方报名渠道/扫码入口。"
+                    _insert_notification_deduped(
+                        cursor,
+                        canonical_uid,
+                        f"⚠️ 重要报名提醒：加入约跑团不等同官方报名【{r_disp}】",
+                        (
+                            f"您已成功加入【{r_disp}】赛事参加者团（用于跑友集结、配速组队与交流）。"
+                            f"请注意：加入本约跑团并不等同于完成官方赛事报名！请务必及时前往官方报名渠道完成正式报名与缴费。{reg_hint}"
+                        ),
+                        "race_squad_reg_reminder",
+                        f"race_squad_reg_reminder:{club_dict['id']}",
+                        now_iso=now_bj_iso,
+                    )
+                    club_dict["registration_notice"] = RACE_SQUAD_REGISTRATION_NOTICE
+                    club_dict["official_url"] = off_url
+                    club_dict["registration_status"] = reg_status
+                    club_dict["registration_guide"] = reg_guide.strip() or build_default_registration_guide(
+                        race_name=r_disp,
+                        official_url=off_url,
+                        registration_status=reg_status,
+                        source_summary=src_sum,
+                    )
+                    club_dict["registration_qr_url"] = reg_qr
+                    club_dict["registration_pay_qr_url"] = reg_pay_qr
+                except Exception:
+                    pass
+                conn.commit()
+            return club_dict
+
         provided_code = (invite_code or "").strip().upper()
         expected_code = (club_dict.get("invite_code") or "").strip().upper()
         code_ok = bool(provided_code) and provided_code == expected_code
@@ -5556,7 +6465,7 @@ class LocalStore:
             cursor = conn.cursor()
             cursor.execute("""
                 SELECT p.id as user_id, p.display_name, p.avatar_url, p.marathon_pb, p.half_pb,
-                       p.ten_k_pb, p.five_k_pb, p.gender, p.date_of_birth,
+                       p.ten_k_pb, p.five_k_pb, p.gender, p.date_of_birth, p.primary_club_id,
                        p.garmin_connected, p.coros_connected, p.apple_watch_connected, p.huawei_connected, p.suunto_connected,
                        p.garmin_email, p.coros_account, p.huawei_account,
                        p.garmin_last_sync_at, p.coros_last_sync_at,
@@ -5601,9 +6510,9 @@ class LocalStore:
             dist_m = dist_map.get(uid, 0.0)
             d["month_km"] = round(dist_m / 1000.0, 1)
             g = LocalStore._format_goal_dict(goal_map.get(uid), today=today)
-            tgts = g.get("monthly_targets") or [200.0] * 12
-            month_tgt = float(tgts[current_month_idx] if current_month_idx < len(tgts) else 200.0)
-            if month_tgt == 200.0 and g.get("target_distance") and float(g.get("target_distance")) != 200.0:
+            tgts = g.get("monthly_targets") or [0.0] * 12
+            month_tgt = float(tgts[current_month_idx]) if current_month_idx < len(tgts) else float(g.get("target_distance") or 0.0)
+            if month_tgt <= 0 and g.get("target_distance") and float(g.get("target_distance")) > 0:
                 month_tgt = float(g.get("target_distance"))
             d["target_km"] = month_tgt
             d["completion_rate"] = round((d["month_km"] / d["target_km"]) * 100.0, 1) if d["target_km"] > 0 else 0.0
@@ -5641,7 +6550,11 @@ class LocalStore:
 
             # Goal setting status
             goal_set = not bool(g.get("is_default", True))
-            weekly_target_km = float(g.get("current_week_target") or g.get("weekly_target") or 50.0)
+            weekly_target_km = float(
+                g["current_week_target"]
+                if g.get("current_week_target") is not None
+                else (g["weekly_target"] if g.get("weekly_target") is not None else 0.0)
+            )
             monthly_target_km = d["target_km"]
             d["goal_set"] = goal_set
             d["weekly_target_km"] = weekly_target_km
@@ -5649,7 +6562,7 @@ class LocalStore:
             d["goal_status_label"] = (
                 f"周 {weekly_target_km:g}k · 月 {monthly_target_km:g}k"
                 if goal_set
-                else f"未设目标 (默认周{weekly_target_km:g}k/月{monthly_target_km:g}k)"
+                else "未设目标"
             )
 
             # Joined time & onboarding metadata
@@ -5682,6 +6595,11 @@ class LocalStore:
                 d["joined_relative_label"] = "早期入团"
 
             d["onboarding_complete"] = bool(d["watch_bound"] and d["goal_set"])
+            eff_primary = d.get("primary_club_id")
+            if not eff_primary:
+                eff_primary = LocalStore.ensure_user_primary_club(uid)
+            d["primary_club_id"] = eff_primary
+            d["is_primary_member"] = bool(eff_primary and str(eff_primary) == str(club_id))
             res.append(d)
         return res
 
@@ -5861,9 +6779,9 @@ class LocalStore:
         dist_m = LocalStore.get_month_distance_meters(uid, month_start)
         d["month_km"] = round(dist_m / 1000.0, 1)
         g = LocalStore.get_goal(uid)
-        tgts = g.get("monthly_targets") or [200.0] * 12
-        month_tgt = float(tgts[current_month_idx] if current_month_idx < len(tgts) else 200.0)
-        if month_tgt == 200.0 and g.get("target_distance") and float(g.get("target_distance")) != 200.0:
+        tgts = g.get("monthly_targets") or [0.0] * 12
+        month_tgt = float(tgts[current_month_idx]) if current_month_idx < len(tgts) else float(g.get("target_distance") or 0.0)
+        if month_tgt <= 0 and g.get("target_distance") and float(g.get("target_distance")) > 0:
             month_tgt = float(g.get("target_distance"))
         d["target_km"] = month_tgt
         d["monthly_target_km"] = month_tgt
@@ -5914,7 +6832,11 @@ class LocalStore:
         d.pop("wechat_openid", None)
 
         goal_set = (not bool(g.get("is_default", True))) or has_plan
-        weekly_target_km = float(g.get("current_week_target") or g.get("weekly_target") or 50.0)
+        weekly_target_km = float(
+            g["current_week_target"]
+            if g.get("current_week_target") is not None
+            else (g["weekly_target"] if g.get("weekly_target") is not None else 0.0)
+        )
         monthly_target_km = d["target_km"]
         d["goal_set"] = goal_set
         d["weekly_target_km"] = weekly_target_km
@@ -5924,7 +6846,7 @@ class LocalStore:
         d["goal_status_label"] = (
             f"周 {weekly_target_km:g}k · 月 {monthly_target_km:g}k"
             if goal_set
-            else f"未设目标 (默认周{weekly_target_km:g}k/月{monthly_target_km:g}k)"
+            else "未设目标"
         )
 
         raw_joined = str(d.get(joined_time_field) or d.get("joined_at") or d.get("created_at") or "").strip()
@@ -6059,21 +6981,33 @@ class LocalStore:
                 WHERE NOT EXISTS (
                     SELECT 1 FROM club_memberships m
                     INNER JOIN clubs c ON m.club_id = c.id
-                    WHERE m.user_id = p.id AND m.status = 'active'
+                    WHERE m.user_id = p.id
+                      AND m.status = 'active'
+                      AND COALESCE(c.club_type, 'regular') = 'regular'
+                      AND COALESCE(c.status, 'active') NOT IN ('closed', 'pending_publish')
                 )
                 ORDER BY p.created_at DESC
                 """
             )
             raw_rows = [dict(r) for r in cursor.fetchall()]
 
+            def _is_system_placeholder(r: Dict[str, Any]) -> bool:
+                uid_s = str(r.get("id") or "")
+                if uid_s in ("admin", "super_admin"):
+                    return True
+                return (
+                    uid_s == "u_df65d9a588c9"
+                    and str(r.get("display_name") or "") == "万跑赛事官"
+                    and not r.get("wechat_openid")
+                )
+
             # Filter out synthetic test fixtures when real users exist
             non_synth = [
                 r for r in raw_rows
-                if not LocalStore.is_synthetic_test_user(r)
-                and str(r.get("id") or "") not in ("admin", "super_admin")
+                if not LocalStore.is_synthetic_test_user(r) and not _is_system_placeholder(r)
             ]
             rows = non_synth if (non_synth or not raw_rows) else [
-                r for r in raw_rows if str(r.get("id") or "") not in ("admin", "super_admin")
+                r for r in raw_rows if not _is_system_placeholder(r)
             ]
 
             uids = [str(r["user_id"]) for r in rows if r.get("user_id")]
@@ -6164,9 +7098,9 @@ class LocalStore:
 
         target_name = basic_st.get("display_name") or "跑友"
         missing_str = "、".join(missing_parts)
-        title = "🔔 万跑助手提醒：完善绑表与目标设定"
+        title = "🔔 万跑团提醒：完善绑表与目标设定"
         content = (
-            f"欢迎使用万跑跑团助手！管理员提醒您尽快完成「{missing_str}」，"
+            f"欢迎使用万跑团！管理员提醒您尽快完成「{missing_str}」，"
             f"绑定运动手表并设定周/月跑量目标后即可自动同步打卡、获取 Canova 教练复盘。"
         )
         notif = LocalStore.create_system_notification(
@@ -6335,6 +7269,7 @@ class LocalStore:
                 (club_id, user_id, canonical_target),
             )
             conn.commit()
+        LocalStore.ensure_user_primary_club(canonical_target)
 
         # Send notification (non-blocking)
         try:
@@ -6368,6 +7303,7 @@ class LocalStore:
 
     @staticmethod
     def list_all_clubs() -> List[Dict[str, Any]]:
+        LocalStore._maybe_close_expired_race_squads()
         with sqlite3.connect(DB_PATH) as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
@@ -6381,10 +7317,13 @@ class LocalStore:
                 FROM clubs c
                 LEFT JOIN organizations o ON c.org_id = o.id
                 LEFT JOIN profiles p ON c.owner_id = p.id
+                WHERE COALESCE(c.status, 'active') NOT IN ('closed', 'pending_publish')
+                  AND COALESCE(c.club_type, 'regular') != 'system_standalone'
                 ORDER BY c.created_at DESC
             """)
-            rows = cursor.fetchall()
-            return [dict(r) for r in rows]
+            rows = [dict(r) for r in cursor.fetchall()]
+            LocalStore._enrich_club_race_fields(cursor, rows)
+            return rows
 
     @staticmethod
     def list_public_clubs(user_id: Optional[str] = None, city: Optional[str] = None, search: Optional[str] = None) -> List[Dict[str, Any]]:
@@ -6413,6 +7352,8 @@ class LocalStore:
             is_member = item["id"] in user_club_ids
             item["is_member"] = is_member
             status = item.get("status") or "active"
+            if status in ("closed", "pending_publish") or item.get("club_type") == "system_standalone":
+                continue
 
             # Paused and locked clubs are hidden from external runners
             if status in ("paused", "locked") and not is_member and not is_admin_user:
@@ -6426,10 +7367,12 @@ class LocalStore:
 
             # ── Requirement 2: Filter by location/city and keyword search ──
             if city and city.strip() not in ("全部", "all", "All", ""):
-                target_city = city.strip()
-                club_city = (item.get("city") or "").strip()
-                if target_city not in club_city and club_city not in target_city:
-                    continue
+                is_unrestricted = bool(item.get("location_unrestricted")) or (item.get("club_type") == "race_squad")
+                if not is_unrestricted:
+                    target_city = city.strip()
+                    club_city = (item.get("city") or "").strip()
+                    if target_city not in club_city and club_city not in target_city:
+                        continue
 
             if search and search.strip():
                 kw = search.strip().lower()
@@ -6437,7 +7380,16 @@ class LocalStore:
                 c_desc = (item.get("description") or "").lower()
                 c_city = (item.get("city") or "").lower()
                 c_org = (item.get("org_name") or "").lower()
-                if kw not in c_name and kw not in c_desc and kw not in c_city and kw not in c_org:
+                c_rname = (item.get("race_name") or "").lower()
+                c_rloc = (item.get("race_location") or "").lower()
+                if (
+                    kw not in c_name
+                    and kw not in c_desc
+                    and kw not in c_city
+                    and kw not in c_org
+                    and kw not in c_rname
+                    and kw not in c_rloc
+                ):
                     continue
 
             sanitized.append(item)
@@ -6456,7 +7408,7 @@ class LocalStore:
         city_set = set()
         for c in clubs:
             ct = (c.get("city") or "").strip()
-            if ct:
+            if ct and ct not in ("不限", "全国"):
                 city_set.add(ct)
 
         priority = ["全部", "上海", "北京", "深圳", "广州", "杭州", "南京", "成都", "武汉", "苏州", "西安", "厦门"]
@@ -6474,7 +7426,12 @@ class LocalStore:
         with sqlite3.connect(DB_PATH) as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
-            allowed = ["name", "description", "city", "logo_url", "invite_code", "org_id", "join_mode", "status", "settings"]
+            if data.get("org_id"):
+                cursor.execute("SELECT club_type FROM clubs WHERE id = ?", (club_id,))
+                c_type_row = cursor.fetchone()
+                if c_type_row and (c_type_row["club_type"] or "regular") == "race_squad":
+                    raise ValueError("赛事参加者团不支持归属到任何大群/组织")
+            allowed = ["name", "description", "city", "logo_url", "invite_code", "org_id", "join_mode", "status", "settings", "is_org_official"]
             set_clauses = []
             params = []
             for k in allowed:
@@ -6484,6 +7441,11 @@ class LocalStore:
                         val = val if val else None
                         set_clauses.append(f"{k} = ?")
                         params.append(val)
+                        if not val and "is_org_official" not in data:
+                            set_clauses.append("is_org_official = 0")
+                    elif k == "is_org_official":
+                        set_clauses.append("is_org_official = ?")
+                        params.append(1 if val else 0)
                     elif val is not None:
                         set_clauses.append(f"{k} = ?")
                         params.append(val)
@@ -6512,18 +7474,29 @@ class LocalStore:
 
     @staticmethod
     def delete_club(club_id: str) -> bool:
+        affected_uids: List[str] = []
         with sqlite3.connect(DB_PATH) as conn:
             cursor = conn.cursor()
             cursor.execute("SELECT id FROM clubs WHERE id = ?", (club_id,))
             if not cursor.fetchone():
                 return False
+            affected_uids = [
+                str(r[0])
+                for r in cursor.execute("SELECT DISTINCT user_id FROM club_memberships WHERE club_id = ?", (club_id,)).fetchall()
+                if r[0]
+            ]
             cursor.execute("DELETE FROM club_events WHERE club_id = ?", (club_id,))
             cursor.execute("DELETE FROM coach_assignments WHERE club_id = ?", (club_id,))
             cursor.execute("DELETE FROM club_memberships WHERE club_id = ?", (club_id,))
             cursor.execute("UPDATE training_plans SET club_id = NULL WHERE club_id = ?", (club_id,))
             cursor.execute("DELETE FROM clubs WHERE id = ?", (club_id,))
             conn.commit()
-            return True
+        for uid in affected_uids:
+            try:
+                LocalStore.ensure_user_primary_club(uid)
+            except Exception:
+                pass
+        return True
 
     @staticmethod
     def set_club_owner(club_id: str, new_owner_id: str) -> Optional[Dict[str, Any]]:
@@ -6566,6 +7539,11 @@ class LocalStore:
                        garmin_connected, garmin_email, 
                        coros_connected, coros_account,
                        apple_watch_connected, huawei_connected, huawei_account,
+                       COALESCE(available_points, 0) AS available_points,
+                       COALESCE(lifetime_points, 0) AS lifetime_points,
+                       COALESCE(club_create_bypass_referral, 0) AS club_create_bypass_referral,
+                       COALESCE(club_create_bypass_reason, '') AS club_create_bypass_reason,
+                       primary_club_id,
                        created_at
                 FROM profiles
                 WHERE NOT (
@@ -6575,6 +7553,13 @@ class LocalStore:
                 ORDER BY created_at DESC
             """)
             rows = cursor.fetchall()
+            owned_counts = {
+                str(r["owner_id"]): int(r["cnt"] or 0)
+                for r in cursor.execute(
+                    "SELECT owner_id, COUNT(*) AS cnt FROM clubs WHERE COALESCE(status, 'active') != 'deleted' GROUP BY owner_id"
+                ).fetchall()
+                if r["owner_id"]
+            }
             result = []
             for r in rows:
                 d = dict(r)
@@ -6582,6 +7567,10 @@ class LocalStore:
                 d["coros_connected"] = bool(d.get("coros_connected"))
                 d["apple_watch_connected"] = bool(d.get("apple_watch_connected"))
                 d["huawei_connected"] = bool(d.get("huawei_connected"))
+                d["club_create_bypass_referral"] = bool(d.get("club_create_bypass_referral"))
+                d["available_points"] = int(d.get("available_points") or 0)
+                d["lifetime_points"] = int(d.get("lifetime_points") or 0)
+                d["owned_clubs_count"] = owned_counts.get(str(d["id"]), 0)
                 result.append(d)
             return result
 
@@ -6591,13 +7580,17 @@ class LocalStore:
         now_bj: Optional[datetime] = None,
     ) -> Dict[str, Any]:
         """
-        Determines whether a club event (group_run or distance_challenge) is
-        'upcoming', 'ongoing', or 'archived' (completed), using Beijing time (UTC+8).
-        Group runs automatically transition to 'archived' 4 hours after meet_time.
+        Determines whether a club event (group_run, race_primary, open_public, or distance_challenge)
+        is 'upcoming', 'ongoing', 'post_race', 'archived', or 'closed' using Beijing time (UTC+8).
         """
+        from utils.race_squad_store import parse_bj_datetime
+
         if now_bj is None:
             now_bj = datetime.utcnow() + timedelta(hours=8)
+        elif now_bj.tzinfo is not None:
+            now_bj = now_bj.astimezone(_CN_TZ).replace(tzinfo=None)
         today_str = now_bj.strftime("%Y-%m-%d")
+        now_bj_str = now_bj.strftime("%Y-%m-%d %H:%M:%S")
 
         # Sanitize meet_time consistently
         mt_clean = ""
@@ -6614,9 +7607,29 @@ class LocalStore:
 
         raw_status = str(ev.get("status") or "upcoming").strip().lower()
         sort_key = mt_clean or str(ev.get("start_date") or ev.get("created_at") or "")
+        is_race_primary = bool(ev.get("is_race_primary"))
+        open_scope = str(ev.get("open_scope") or "club_only").strip().lower()
+        auto_close_at = str(ev.get("auto_close_at") or "").strip()
+        auto_archive_at = str(ev.get("auto_archive_at") or "").strip()
+        closed_at = str(ev.get("closed_at") or "").strip()
+
+        close_dt = parse_bj_datetime(auto_close_at, end_of_day_if_date_only=True) if auto_close_at else None
+        is_past_close = bool(close_dt is not None and now_bj >= close_dt) or bool(
+            auto_close_at and close_dt is None and now_bj_str >= auto_close_at
+        )
+        if raw_status == "closed" or bool(closed_at) or is_past_close:
+            return {
+                "is_archived": True,
+                "is_closed": True,
+                "lifecycle_status": "closed",
+                "sanitized_meet_time": mt_clean,
+                "sort_key": sort_key,
+            }
+
         if raw_status in ("archived", "completed", "ended"):
             return {
                 "is_archived": True,
+                "is_closed": False,
                 "lifecycle_status": "archived",
                 "sanitized_meet_time": mt_clean,
                 "sort_key": sort_key,
@@ -6629,6 +7642,7 @@ class LocalStore:
             if end_str and end_str < today_str:
                 return {
                     "is_archived": True,
+                    "is_closed": False,
                     "lifecycle_status": "archived",
                     "sanitized_meet_time": mt_clean,
                     "sort_key": end_str,
@@ -6636,12 +7650,14 @@ class LocalStore:
             if start_str and start_str <= today_str:
                 return {
                     "is_archived": False,
+                    "is_closed": False,
                     "lifecycle_status": "ongoing",
                     "sanitized_meet_time": mt_clean,
                     "sort_key": start_str,
                 }
             return {
                 "is_archived": False,
+                "is_closed": False,
                 "lifecycle_status": "upcoming",
                 "sanitized_meet_time": mt_clean,
                 "sort_key": start_str or today_str,
@@ -6676,9 +7692,37 @@ class LocalStore:
         if meet_dt is not None:
             sort_key = meet_dt.strftime("%Y-%m-%d %H:%M:%S")
             display_mt = meet_dt.strftime("%Y-%m-%d %H:%M")
-            if now_bj >= meet_dt + timedelta(hours=4):
+            if is_race_primary or open_scope == "open_public":
+                eff_arch_str = auto_archive_at or auto_close_at
+                arch_dt = parse_bj_datetime(eff_arch_str, end_of_day_if_date_only=True) if eff_arch_str else None
+                if arch_dt is not None and now_bj >= arch_dt:
+                    return {
+                        "is_archived": True,
+                        "is_closed": bool(close_dt is not None and now_bj >= close_dt),
+                        "lifecycle_status": "closed" if (close_dt is not None and now_bj >= close_dt) else "archived",
+                        "sanitized_meet_time": mt_clean or display_mt,
+                        "sort_key": sort_key,
+                    }
+                if now_bj >= meet_dt:
+                    return {
+                        "is_archived": False,
+                        "is_closed": False,
+                        "lifecycle_status": "post_race",
+                        "sanitized_meet_time": mt_clean or display_mt,
+                        "sort_key": sort_key,
+                    }
+                return {
+                    "is_archived": False,
+                    "is_closed": False,
+                    "lifecycle_status": "upcoming",
+                    "sanitized_meet_time": mt_clean or display_mt,
+                    "sort_key": sort_key,
+                }
+
+            if now_bj >= meet_dt + timedelta(hours=24):
                 return {
                     "is_archived": True,
+                    "is_closed": False,
                     "lifecycle_status": "archived",
                     "sanitized_meet_time": mt_clean or display_mt,
                     "sort_key": sort_key,
@@ -6686,6 +7730,7 @@ class LocalStore:
             if now_bj >= meet_dt:
                 return {
                     "is_archived": False,
+                    "is_closed": False,
                     "lifecycle_status": "ongoing",
                     "sanitized_meet_time": mt_clean or display_mt,
                     "sort_key": sort_key,
@@ -6693,6 +7738,7 @@ class LocalStore:
 
         return {
             "is_archived": False,
+            "is_closed": False,
             "lifecycle_status": "upcoming",
             "sanitized_meet_time": mt_clean,
             "sort_key": sort_key,
@@ -6719,8 +7765,15 @@ class LocalStore:
                 except Exception:
                     pass
 
+            from utils.race_squad_store import (
+                apply_viewer_race_division_schedule,
+                get_latest_race_division_date,
+                load_race_club_schedule_context,
+            )
+
             club_org_id = None
             org_name = None
+            club_sched_ctx = load_race_club_schedule_context(cursor, club_id)
             cursor.execute("SELECT org_id FROM clubs WHERE id = ?", (club_id,))
             c_row = cursor.fetchone()
             if c_row and c_row["org_id"]:
@@ -6748,12 +7801,16 @@ class LocalStore:
             active_events: List[Dict[str, Any]] = []
             archived_events: List[Dict[str, Any]] = []
             newly_archived_ids: List[str] = []
+            newly_closed_ids: List[str] = []
+            today_bj_str = now_bj.strftime("%Y-%m-%d")
 
             seen_event_ids = set()
             for r in rows:
                 ev = dict(r)
                 evt_id = ev["id"]
                 if evt_id in seen_event_ids:
+                    continue
+                if str(ev.get("status") or "").strip().lower() == "closed":
                     continue
                 is_org_evt = bool(ev.get("is_org_event"))
                 if is_org_evt and ev.get("club_id") != club_id:
@@ -6769,21 +7826,41 @@ class LocalStore:
                 ev["is_org_event"] = is_org_evt
                 ev["org_id"] = ev.get("org_id") or club_org_id
                 ev["org_name"] = org_name if is_org_evt else None
+                ev["open_scope"] = ev.get("open_scope") or "club_only"
+                ev["publish_to_plaza"] = int(ev.get("publish_to_plaza") or 0)
+                ev["is_race_primary"] = int(ev.get("is_race_primary") or 0)
+                ev_cid = str(ev.get("club_id") or club_id)
+                ev_sched_ctx = club_sched_ctx if ev_cid == str(club_id) else load_race_club_schedule_context(cursor, ev_cid)
                 lc = LocalStore._evaluate_club_event_lifecycle(ev, now_bj=now_bj)
                 if lc["sanitized_meet_time"] and ev.get("meet_time"):
                     ev["meet_time"] = lc["sanitized_meet_time"]
 
-                if lc["is_archived"]:
-                    if str(ev.get("status") or "").lower() not in ("archived", "completed", "ended"):
+                if lc.get("is_closed"):
+                    newly_closed_ids.append(evt_id)
+                    continue
+
+                keep_multi_day_active = False
+                if lc["is_archived"] and ev["is_race_primary"] and ev_sched_ctx.get("race_distances_json"):
+                    latest_div_date = get_latest_race_division_date(
+                        ev_sched_ctx.get("race_distances_json"),
+                        fallback_date=str(ev.get("start_date") or "")[:10],
+                    )
+                    if latest_div_date and latest_div_date >= today_bj_str:
+                        keep_multi_day_active = True
+
+                if lc["is_archived"] and not keep_multi_day_active:
+                    if str(ev.get("status") or "").lower() not in ("archived", "completed", "ended", "closed"):
                         newly_archived_ids.append(evt_id)
                     ev["status"] = "archived"
                     ev["is_archived"] = True
+                    ev["is_closed"] = False
                     ev["lifecycle_status"] = "archived"
                     if not include_archived:
                         continue
                 else:
                     ev["is_archived"] = False
-                    ev["lifecycle_status"] = lc["lifecycle_status"]
+                    ev["is_closed"] = False
+                    ev["lifecycle_status"] = "post_race" if keep_multi_day_active else lc["lifecycle_status"]
 
                 ev["_sort_key"] = lc["sort_key"]
                 ev["visibility_mode"] = ev.get("visibility_mode") or "registered_only"
@@ -6803,6 +7880,7 @@ class LocalStore:
                 part_rows = cursor.fetchall()
                 participants = []
                 is_joined = False
+                my_pace_group = None
                 for pr_row in part_rows:
                     p_dict = dict(pr_row)
                     p_dict["display_name"] = p_dict.get("display_name") or p_dict.get("real_name") or "跑友"
@@ -6811,10 +7889,32 @@ class LocalStore:
                     participants.append(p_dict)
                     if canonical_uid and p_dict["user_id"] == canonical_uid:
                         is_joined = True
+                        my_pace_group = p_dict["pace_group"]
 
                 ev["participants"] = participants
                 ev["participant_count"] = len(participants)
                 ev["is_joined"] = is_joined
+                ev["is_personalized_schedule"] = False
+
+                if is_joined and my_pace_group and (ev["is_race_primary"] or ev_sched_ctx.get("club_type") == "race_squad"):
+                    if ev_sched_ctx.get("club_type"):
+                        ev["club_type"] = ev_sched_ctx.get("club_type")
+                    if ev_sched_ctx.get("race_category") and not ev.get("race_category"):
+                        ev["race_category"] = ev_sched_ctx.get("race_category")
+                    personalized = apply_viewer_race_division_schedule(
+                        ev,
+                        my_pace_group,
+                        distances=ev_sched_ctx.get("race_distances_json"),
+                        race_category=ev_sched_ctx.get("race_category"),
+                        fallback_km=ev.get("target_km") or ev_sched_ctx.get("race_distance_km") or 42.195,
+                        fallback_date=str(ev.get("start_date") or ev_sched_ctx.get("race_date") or "")[:10],
+                        fallback_elev=float(ev_sched_ctx.get("elevation_gain_m") or 0.0),
+                    )
+                    if personalized and not ev["is_closed"]:
+                        lc_p = LocalStore._evaluate_club_event_lifecycle(ev, now_bj=now_bj)
+                        ev["lifecycle_status"] = lc_p["lifecycle_status"]
+                        ev["is_archived"] = bool(lc_p["is_archived"])
+                        ev["_sort_key"] = lc_p["sort_key"]
 
                 # Fetch creator info with fallback to club owner
                 creator_id = ev.get("creator_id")
@@ -6856,9 +7956,14 @@ class LocalStore:
 
                 ev["repeat_rule"] = ev.get("repeat_rule") or "none"
                 ev["repeat_group_id"] = ev.get("repeat_group_id")
+                ev["club_logo"] = ev_sched_ctx.get("logo_url") or ""
 
-                # Default fallback cover image for group run if not set
-                if not ev.get("cover_image"):
+                # Default fallback cover image for group run (race squads fall back to official race logo)
+                if (ev.get("is_race_primary") or ev_sched_ctx.get("club_type") == "race_squad") and (
+                    not ev.get("cover_image") or str(ev.get("cover_image") or "").endswith("/default-run.svg")
+                ):
+                    ev["cover_image"] = ev["club_logo"] or "/api/avatars/default-run.svg"
+                elif not ev.get("cover_image"):
                     ev["cover_image"] = "/api/avatars/default-run.svg"
 
                 if ev["is_archived"]:
@@ -6871,6 +7976,13 @@ class LocalStore:
                     "UPDATE club_events SET status = 'archived' WHERE id = ?",
                     [(eid,) for eid in newly_archived_ids],
                 )
+            if newly_closed_ids:
+                now_bj_str = now_bj.strftime("%Y-%m-%d %H:%M:%S")
+                cursor.executemany(
+                    "UPDATE club_events SET status = 'closed', closed_at = COALESCE(NULLIF(closed_at, ''), ?) WHERE id = ?",
+                    [(now_bj_str, eid) for eid in newly_closed_ids],
+                )
+            if newly_archived_ids or newly_closed_ids:
                 conn.commit()
 
             active_events.sort(key=lambda x: (0 if x.get("is_org_event") else 1, x.get("_sort_key") or ""))
@@ -6882,7 +7994,15 @@ class LocalStore:
 
     @staticmethod
     def create_club_event(club_id: str, data: Dict[str, Any]) -> str:
+        from utils.race_squad_store import (
+            compute_auto_close_at,
+            ensure_race_hub_schema,
+            parse_bj_datetime,
+        )
+
         with sqlite3.connect(DB_PATH) as conn:
+            conn.row_factory = sqlite3.Row
+            ensure_race_hub_schema(conn)
             cursor = conn.cursor()
             # Ensure columns exist dynamically
             for col_sql in [
@@ -6899,6 +8019,30 @@ class LocalStore:
                 except Exception:
                     pass
 
+            cursor.execute(
+                "SELECT id, club_type, status, auto_close_at, race_date, race_end_date FROM clubs WHERE id = ? LIMIT 1",
+                (club_id,),
+            )
+            club_row = cursor.fetchone()
+            is_race_squad = bool(club_row and (club_row["club_type"] or "regular") == "race_squad")
+            if club_row and (club_row["status"] or "active") in ("closed", "pending_publish"):
+                raise ValueError("该跑团已关闭或尚未发布，无法发布新活动")
+
+            club_auto_close_str = ""
+            club_close_dt = None
+            if is_race_squad and club_row:
+                club_auto_close_str = str(club_row["auto_close_at"] or "").strip()
+                if not club_auto_close_str and (club_row["race_end_date"] or club_row["race_date"]):
+                    try:
+                        club_auto_close_str = compute_auto_close_at(
+                            club_row["race_date"] or club_row["race_end_date"],
+                            club_row["race_end_date"],
+                        )
+                    except ValueError:
+                        club_auto_close_str = ""
+                if club_auto_close_str:
+                    club_close_dt = parse_bj_datetime(club_auto_close_str, end_of_day_if_date_only=True)
+
             now_iso = datetime.utcnow().isoformat() + "Z"
             creator_id = data.get("creator_id") or data.get("operator_uid")
             if creator_id:
@@ -6911,6 +8055,10 @@ class LocalStore:
             repeat_weeks = int(data.get("repeat_weeks") or 1)
             visibility_mode = data.get("visibility_mode") or "registered_only"
             recap_note = data.get("recap_note") or ""
+            open_scope = str(data.get("open_scope") or "club_only").strip().lower()
+            if open_scope not in ("club_only", "open_public"):
+                open_scope = "club_only"
+            publish_to_plaza = 1 if (open_scope == "open_public" and bool(data.get("publish_to_plaza"))) else 0
             if repeat_rule != "weekly" or repeat_weeks <= 1:
                 repeat_weeks = 1
 
@@ -6935,6 +8083,31 @@ class LocalStore:
             for i in range(repeat_weeks):
                 cur_date = base_date + timedelta(days=7 * i)
                 cur_meet_time = f"{cur_date.isoformat()} {time_part}" if evt_type == "group_run" else cur_date.isoformat()
+
+                if is_race_squad and club_close_dt is not None:
+                    ev_dt = parse_bj_datetime(cur_meet_time)
+                    if ev_dt is not None and ev_dt > club_close_dt:
+                        raise ValueError(f"赛事跑团内子约跑时间不能晚于跑团自动关闭时间（{club_auto_close_str}）")
+
+                if open_scope == "open_public":
+                    ev_auto_close_at = compute_auto_close_at(cur_date.isoformat())
+                    ev_auto_archive_at = ev_auto_close_at
+                else:
+                    ev_auto_close_at = str(data.get("auto_close_at") or "").strip() or None
+                    ev_auto_archive_at = str(data.get("auto_archive_at") or "").strip() or None
+
+                if is_race_squad and club_auto_close_str:
+                    if not ev_auto_close_at:
+                        ev_auto_close_at = club_auto_close_str
+                    elif club_close_dt is not None:
+                        ev_c_dt = parse_bj_datetime(ev_auto_close_at, end_of_day_if_date_only=True)
+                        if ev_c_dt is not None and ev_c_dt > club_close_dt:
+                            ev_auto_close_at = club_auto_close_str
+                    if ev_auto_archive_at and club_close_dt is not None:
+                        ev_a_dt = parse_bj_datetime(ev_auto_archive_at, end_of_day_if_date_only=True)
+                        if ev_a_dt is not None and ev_a_dt > club_close_dt:
+                            ev_auto_archive_at = club_auto_close_str
+
                 event_id = f"event_{int(datetime.utcnow().timestamp()*1000)}_{i}"
                 if first_event_id is None:
                     first_event_id = event_id
@@ -6945,9 +8118,10 @@ class LocalStore:
                         meet_time, location, location_detail, latitude, longitude, cover_image,
                         pace_requirement, creator_id, status, max_participants, created_at,
                         repeat_rule, repeat_group_id, visibility_mode, recap_note,
-                        org_id, is_org_event, scope_club_ids
+                        org_id, is_org_event, scope_club_ids,
+                        open_scope, publish_to_plaza, auto_archive_at, auto_close_at
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, (
                     event_id,
                     club_id,
@@ -6975,6 +8149,10 @@ class LocalStore:
                     data.get("org_id"),
                     1 if data.get("is_org_event") else 0,
                     data.get("scope_club_ids") or "all",
+                    open_scope,
+                    publish_to_plaza,
+                    ev_auto_archive_at,
+                    ev_auto_close_at,
                 ))
 
                 # Automatically join creator to each session as pacer / organizer
@@ -6992,6 +8170,12 @@ class LocalStore:
 
     @staticmethod
     def update_club_event(club_id: str, event_id: str, data: Dict[str, Any]):
+        from utils.race_squad_store import (
+            compute_auto_close_at,
+            ensure_race_hub_schema,
+            parse_bj_datetime,
+        )
+
         mt_val = data.get("meet_time")
         if mt_val:
             mt_str = str(mt_val).strip()
@@ -7001,7 +8185,87 @@ class LocalStore:
                 mt_val = mt_str.replace("00:00", "06:30")
 
         with sqlite3.connect(DB_PATH) as conn:
+            conn.row_factory = sqlite3.Row
+            ensure_race_hub_schema(conn)
             cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT e.is_race_primary, e.open_scope, e.publish_to_plaza,
+                       e.auto_archive_at, e.auto_close_at, e.start_date, e.meet_time,
+                       c.club_type, c.auto_close_at AS club_auto_close_at,
+                       c.race_date AS club_race_date, c.race_end_date AS club_race_end_date
+                FROM club_events e
+                LEFT JOIN clubs c ON e.club_id = c.id
+                WHERE e.id = ? AND e.club_id = ?
+                LIMIT 1
+                """,
+                (event_id, club_id),
+            )
+            existing = cursor.fetchone()
+            if existing and bool(existing["is_race_primary"]):
+                op_uid = data.get("operator_uid")
+                if not (op_uid and LocalStore.is_super_admin(op_uid)):
+                    raise PermissionError("赛事官方主日程受平台保护，仅超级管理员可修改")
+
+            is_race_squad = bool(existing and (existing["club_type"] or "regular") == "race_squad")
+            club_auto_close_str = ""
+            club_close_dt = None
+            if is_race_squad and existing:
+                club_auto_close_str = str(existing["club_auto_close_at"] or "").strip()
+                if not club_auto_close_str and (existing["club_race_end_date"] or existing["club_race_date"]):
+                    try:
+                        club_auto_close_str = compute_auto_close_at(
+                            existing["club_race_date"] or existing["club_race_end_date"],
+                            existing["club_race_end_date"],
+                        )
+                    except ValueError:
+                        club_auto_close_str = ""
+                if club_auto_close_str:
+                    club_close_dt = parse_bj_datetime(club_auto_close_str, end_of_day_if_date_only=True)
+
+            eff_start_date = data.get("start_date") or (str(mt_val)[:10] if mt_val else None) or (existing["start_date"] if existing else None)
+            eff_meet_time = mt_val or (existing["meet_time"] if existing else None) or eff_start_date
+            if is_race_squad and club_close_dt is not None and eff_meet_time:
+                ev_dt = parse_bj_datetime(str(eff_meet_time))
+                if ev_dt is not None and ev_dt > club_close_dt:
+                    raise ValueError(f"赛事跑团内子约跑时间不能晚于跑团自动关闭时间（{club_auto_close_str}）")
+
+            eff_open_scope = str(
+                data.get("open_scope")
+                if data.get("open_scope") is not None
+                else ((existing["open_scope"] if existing else None) or "club_only")
+            ).strip().lower()
+            if eff_open_scope not in ("club_only", "open_public"):
+                eff_open_scope = "club_only"
+            if eff_open_scope != "open_public":
+                eff_publish = 0
+            elif data.get("publish_to_plaza") is not None:
+                eff_publish = 1 if bool(data.get("publish_to_plaza")) else 0
+            else:
+                eff_publish = 1 if bool(existing["publish_to_plaza"] if existing else False) else 0
+
+            eff_auto_close = existing["auto_close_at"] if existing else None
+            eff_auto_archive = existing["auto_archive_at"] if existing else None
+            if eff_open_scope == "open_public" and eff_start_date:
+                try:
+                    eff_auto_close = compute_auto_close_at(str(eff_start_date)[:10])
+                    eff_auto_archive = eff_auto_close
+                except ValueError:
+                    pass
+            elif data.get("auto_close_at") is not None:
+                eff_auto_close = data.get("auto_close_at")
+            if is_race_squad and club_auto_close_str and club_close_dt is not None:
+                if not eff_auto_close:
+                    eff_auto_close = club_auto_close_str
+                else:
+                    ec_dt = parse_bj_datetime(str(eff_auto_close), end_of_day_if_date_only=True)
+                    if ec_dt is not None and ec_dt > club_close_dt:
+                        eff_auto_close = club_auto_close_str
+                if eff_auto_archive:
+                    ea_dt = parse_bj_datetime(str(eff_auto_archive), end_of_day_if_date_only=True)
+                    if ea_dt is not None and ea_dt > club_close_dt:
+                        eff_auto_archive = club_auto_close_str
+
             cursor.execute("""
                 UPDATE club_events 
                 SET title = ?, event_type = ?, start_date = ?, end_date = ?, target_km = ?, rules = ?,
@@ -7009,7 +8273,11 @@ class LocalStore:
                     cover_image = ?, pace_requirement = ?, max_participants = ?, status = ?,
                     repeat_rule = COALESCE(?, repeat_rule),
                     visibility_mode = COALESCE(?, visibility_mode),
-                    recap_note = COALESCE(?, recap_note)
+                    recap_note = COALESCE(?, recap_note),
+                    open_scope = ?,
+                    publish_to_plaza = ?,
+                    auto_archive_at = ?,
+                    auto_close_at = ?
                 WHERE id = ? AND club_id = ?
             """, (
                 data.get("title") or "跑团约跑",
@@ -7030,6 +8298,10 @@ class LocalStore:
                 data.get("repeat_rule"),
                 data.get("visibility_mode"),
                 data.get("recap_note"),
+                eff_open_scope,
+                eff_publish,
+                eff_auto_archive,
+                eff_auto_close,
                 event_id,
                 club_id
             ))
@@ -7053,9 +8325,18 @@ class LocalStore:
             return cursor.rowcount > 0
 
     @staticmethod
-    def delete_club_event(club_id: str, event_id: str):
+    def delete_club_event(club_id: str, event_id: str, operator_uid: Optional[str] = None):
         with sqlite3.connect(DB_PATH) as conn:
+            conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
+            cursor.execute(
+                "SELECT is_race_primary FROM club_events WHERE id = ? AND club_id = ? LIMIT 1",
+                (event_id, club_id),
+            )
+            ev_row = cursor.fetchone()
+            if ev_row and bool(ev_row["is_race_primary"]):
+                if not (operator_uid and LocalStore.is_super_admin(operator_uid)):
+                    raise PermissionError("赛事官方主日程受平台保护，仅超级管理员可删除")
             cursor.execute("DELETE FROM club_event_comments WHERE event_id = ?", (event_id,))
             cursor.execute("DELETE FROM club_event_participants WHERE event_id = ?", (event_id,))
             cursor.execute("DELETE FROM club_events WHERE id = ? AND club_id = ?", (event_id, club_id))
@@ -7097,20 +8378,39 @@ class LocalStore:
                 raise ValueError("约跑活动不存在或已下架")
             evt = dict(evt_row)
             eff_club_id = evt["club_id"]
+            open_scope = str(evt.get("open_scope") or "club_only").strip().lower()
+            if open_scope == "open_public" or eff_club_id == "__open_standalone__":
+                auto_join_club = False
 
             lc = LocalStore._evaluate_club_event_lifecycle(evt)
+            if lc.get("is_closed") and join_event:
+                if str(evt.get("status") or "").lower() != "closed":
+                    now_bj_str = (datetime.utcnow() + timedelta(hours=8)).strftime("%Y-%m-%d %H:%M:%S")
+                    cursor.execute(
+                        "UPDATE club_events SET status = 'closed', closed_at = COALESCE(NULLIF(closed_at, ''), ?) WHERE id = ?",
+                        (now_bj_str, event_id),
+                    )
+                    conn.commit()
+                raise ValueError("该活动已到期自动关闭，您的个人运动记录已完整保留")
             if lc["is_archived"] and join_event:
                 if str(evt.get("status") or "").lower() not in ("archived", "completed", "ended"):
                     cursor.execute("UPDATE club_events SET status = 'archived' WHERE id = ?", (event_id,))
                     conn.commit()
                 raise ValueError("该约跑活动已完成并归档，无法继续报名")
 
-            cursor.execute("SELECT name, status, org_id FROM clubs WHERE id = ?", (eff_club_id,))
+            cursor.execute("SELECT name, status, org_id, owner_id, club_type FROM clubs WHERE id = ?", (eff_club_id,))
             club_row = cursor.fetchone()
             club_org_id = None
+            club_owner_id = None
             if club_row:
                 club_name = club_row["name"] or "跑团"
                 club_org_id = club_row["org_id"]
+                club_owner_id = club_row["owner_id"]
+                if eff_club_id != "__open_standalone__":
+                    if club_row["status"] == "closed":
+                        raise ValueError("该赛事参加者团已在赛后满 1 周自动关闭，您的个人运动与完赛记录已完整保留在个人中心")
+                    if club_row["status"] == "pending_publish":
+                        raise ValueError("该赛事参加者团尚在审核准备中，暂未对外发布")
 
             now_iso = datetime.utcnow().isoformat() + "Z"
             is_profile_incomplete = False
@@ -7196,7 +8496,16 @@ class LocalStore:
                         """, (f"{club_org_id}_{canonical_uid}", club_org_id, canonical_uid, enc_name, enc_phone, now_iso))
 
             # 3. Join the group run event
+            evt_view = dict(evt)
+            if club_row and club_row["club_type"] and not evt_view.get("club_type"):
+                evt_view["club_type"] = club_row["club_type"]
             if join_event:
+                from utils.race_squad_store import (
+                    apply_viewer_race_division_schedule,
+                    load_race_club_schedule_context,
+                    sync_race_squad_member_plan,
+                )
+
                 max_p = evt.get("max_participants") or 0
                 if max_p > 0:
                     cursor.execute("SELECT COUNT(*) FROM club_event_participants WHERE event_id = ? AND status = 'joined' AND user_id != ?", (event_id, canonical_uid))
@@ -7221,7 +8530,39 @@ class LocalStore:
                         checkin_note = CASE WHEN ? != '' THEN ? ELSE club_event_participants.checkin_note END
                 """, (part_id, event_id, eff_club_id, canonical_uid, now_iso, pg_val, role_val, note_val, pace_group or "", runner_role or "", note_val, note_val))
 
+                if evt.get("is_race_primary") or (club_row and club_row["club_type"] == "race_squad"):
+                    sched_ctx = load_race_club_schedule_context(cursor, eff_club_id)
+                    sync_race_squad_member_plan(
+                        cursor,
+                        eff_club_id,
+                        canonical_uid,
+                        pg_val,
+                        create_if_missing=False,
+                        now_iso=now_iso,
+                        club_data=sched_ctx,
+                    )
+                    apply_viewer_race_division_schedule(
+                        evt_view,
+                        pg_val,
+                        distances=sched_ctx.get("race_distances_json"),
+                        race_category=sched_ctx.get("race_category"),
+                        fallback_km=evt_view.get("target_km") or sched_ctx.get("race_distance_km") or 42.195,
+                        fallback_date=str(evt_view.get("start_date") or sched_ctx.get("race_date") or "")[:10],
+                        fallback_elev=float(sched_ctx.get("elevation_gain_m") or 0.0),
+                    )
+
             conn.commit()
+
+            actual_is_club_member = False
+            if eff_club_id and eff_club_id != "__open_standalone__":
+                if auto_joined_club or (club_owner_id and club_owner_id == canonical_uid):
+                    actual_is_club_member = True
+                else:
+                    cursor.execute(
+                        "SELECT 1 FROM club_memberships WHERE club_id = ? AND user_id = ? AND status = 'active' LIMIT 1",
+                        (eff_club_id, canonical_uid),
+                    )
+                    actual_is_club_member = cursor.fetchone() is not None
 
         # Notify existing club members if this user newly joined the club via group run
         if auto_joined_club and eff_club_id:
@@ -7239,13 +8580,13 @@ class LocalStore:
 
         # Send in-app system notification for reminder
         try:
-            meet_time_str = evt.get("meet_time") or evt.get("start_date") or "近期"
-            loc_str = evt.get("location") or "跑团指定地点"
+            meet_time_str = evt_view.get("meet_time") or evt_view.get("start_date") or "近期"
+            loc_str = evt_view.get("location") or "跑团指定地点"
             club_tag = f"已为您同步开通账号并加入【{club_name}】跑团！\n" if auto_joined_club else ""
             LocalStore.create_system_notification(
                 user_id=canonical_uid,
                 title=f"🏃【约跑提醒】报名成功！",
-                content=f"{club_tag}您已成功加入【{evt.get('title', '跑团约跑')}】！\n⏰ 时间：{meet_time_str}\n📍 集合地点：{loc_str}\n请提前做好热身与补给，准时赴约！",
+                content=f"{club_tag}您已成功加入【{evt_view.get('title', '跑团约跑')}】！\n⏰ 时间：{meet_time_str}\n📍 集合地点：{loc_str}\n请提前做好热身与补给，准时赴约！",
                 notif_type="group_run_reminder"
             )
         except Exception as e:
@@ -7258,7 +8599,8 @@ class LocalStore:
             "success": True,
             "message": msg,
             "is_joined": bool(join_event),
-            "is_club_member": True,
+            "is_club_member": actual_is_club_member,
+            "open_scope": open_scope,
             "auto_joined_club": auto_joined_club,
             "account_activated": account_activated,
             "is_existing_user": is_existing_user,
@@ -7266,9 +8608,9 @@ class LocalStore:
             "club_id": eff_club_id,
             "club_name": club_name,
             "display_name": final_display_name,
-            "event_title": evt.get("title"),
-            "meet_time": evt.get("meet_time"),
-            "location": evt.get("location")
+            "event_title": evt_view.get("title"),
+            "meet_time": evt_view.get("meet_time"),
+            "location": evt_view.get("location")
         }
 
     @staticmethod
@@ -7329,7 +8671,9 @@ class LocalStore:
             if club_id and club_id != "auto":
                 cursor.execute("""
                     SELECT e.*, c.name as club_name, c.logo_url as club_logo, c.owner_id as club_owner_id,
-                           c.city as club_city, c.description as club_description, c.join_mode as club_join_mode
+                           c.city as club_city, c.description as club_description, c.join_mode as club_join_mode,
+                           c.club_type as club_type, c.calendar_race_id as calendar_race_id, c.race_name as squad_race_name,
+                           c.race_distance_km as squad_race_distance_km, c.race_distances_json as squad_race_distances_json
                     FROM club_events e
                     LEFT JOIN clubs c ON e.club_id = c.id
                     WHERE e.id = ? AND e.club_id = ?
@@ -7337,7 +8681,9 @@ class LocalStore:
             else:
                 cursor.execute("""
                     SELECT e.*, c.name as club_name, c.logo_url as club_logo, c.owner_id as club_owner_id,
-                           c.city as club_city, c.description as club_description, c.join_mode as club_join_mode
+                           c.city as club_city, c.description as club_description, c.join_mode as club_join_mode,
+                           c.club_type as club_type, c.calendar_race_id as calendar_race_id, c.race_name as squad_race_name,
+                           c.race_distance_km as squad_race_distance_km, c.race_distances_json as squad_race_distances_json
                     FROM club_events e
                     LEFT JOIN clubs c ON e.club_id = c.id
                     WHERE e.id = ?
@@ -7346,7 +8692,9 @@ class LocalStore:
             if not row:
                 cursor.execute("""
                     SELECT e.*, c.name as club_name, c.logo_url as club_logo, c.owner_id as club_owner_id,
-                           c.city as club_city, c.description as club_description, c.join_mode as club_join_mode
+                           c.city as club_city, c.description as club_description, c.join_mode as club_join_mode,
+                           c.club_type as club_type, c.calendar_race_id as calendar_race_id, c.race_name as squad_race_name,
+                           c.race_distance_km as squad_race_distance_km, c.race_distances_json as squad_race_distances_json
                     FROM club_events e
                     LEFT JOIN clubs c ON e.club_id = c.id
                     WHERE e.id = ?
@@ -7358,23 +8706,117 @@ class LocalStore:
             ev = dict(row)
             eff_club_id = ev.get("club_id") or club_id
             ev["club_id"] = eff_club_id
+            ev["club_type"] = ev.get("club_type") or "regular"
+            ev["open_scope"] = ev.get("open_scope") or "club_only"
+            ev["publish_to_plaza"] = int(ev.get("publish_to_plaza") or 0)
+            ev["is_race_primary"] = int(ev.get("is_race_primary") or 0)
+            ev["auto_close_at"] = ev.get("auto_close_at")
             ev["visibility_mode"] = ev.get("visibility_mode") or "registered_only"
             ev["recap_note"] = ev.get("recap_note") or ""
+            ev["is_personalized_schedule"] = False
+            raw_race_distances = ev.get("squad_race_distances_json")
+            eff_race_cat = None
+            eff_race_elev = 0.0
+            if ev["club_type"] == "race_squad" or ev["is_race_primary"] == 1:
+                try:
+                    from utils.race_squad_store import (
+                        RACE_SQUAD_REGISTRATION_NOTICE,
+                        build_default_registration_guide,
+                        build_race_group_option_items,
+                        build_race_group_options,
+                        get_race_group_selector_label,
+                        normalize_race_category,
+                    )
+
+                    cal_meta = None
+                    cal_race_id = ev.get("calendar_race_id")
+                    if cal_race_id:
+                        cursor.execute(
+                            """
+                            SELECT official_url, registration_status, registration_guide,
+                                   registration_qr_url, registration_pay_qr_url, source_summary, race_name,
+                                   race_category, distances_json, distance_km, elevation_gain_m
+                            FROM global_race_calendar
+                            WHERE id = ?
+                            LIMIT 1
+                            """,
+                            (cal_race_id,),
+                        )
+                        cal_meta = cursor.fetchone()
+                    ev["registration_notice"] = RACE_SQUAD_REGISTRATION_NOTICE
+                    ev["official_url"] = (cal_meta["official_url"] or "") if cal_meta else ""
+                    ev["registration_status"] = (cal_meta["registration_status"] or "") if cal_meta else ""
+                    ev["registration_qr_url"] = (cal_meta["registration_qr_url"] or "") if cal_meta else ""
+                    ev["registration_pay_qr_url"] = (cal_meta["registration_pay_qr_url"] or "") if cal_meta else ""
+                    raw_guide = (cal_meta["registration_guide"] or "") if cal_meta else ""
+                    ev["registration_guide"] = raw_guide.strip() or build_default_registration_guide(
+                        race_name=(cal_meta["race_name"] if cal_meta else None) or ev.get("squad_race_name") or ev.get("club_name") or ev.get("title"),
+                        official_url=ev["official_url"],
+                        registration_status=ev["registration_status"],
+                        source_summary=(cal_meta["source_summary"] if cal_meta else None),
+                    )
+                    eff_dist_km = (cal_meta["distance_km"] if cal_meta else None) or ev.get("squad_race_distance_km") or ev.get("target_km")
+                    eff_race_elev = float((cal_meta["elevation_gain_m"] if cal_meta else None) or 0.0)
+                    eff_raw_cat = (
+                        (cal_meta["race_category"] if cal_meta else None)
+                        or ev.get("squad_race_name")
+                        or ev.get("club_name")
+                        or ev.get("title")
+                    )
+                    eff_race_cat = normalize_race_category(eff_raw_cat, distance_km=eff_dist_km)
+                    eff_dists = (cal_meta["distances_json"] if cal_meta else None) or ev.get("squad_race_distances_json")
+                    raw_race_distances = eff_dists
+                    ev["race_category"] = eff_race_cat
+                    ev["group_options"] = build_race_group_options(eff_race_cat, eff_dists, eff_dist_km)
+                    ev["group_option_items"] = build_race_group_option_items(eff_race_cat, eff_dists, eff_dist_km)
+                    ev["group_selector_label"] = get_race_group_selector_label(eff_race_cat)
+                except Exception:
+                    pass
             if not ev.get("cover_image") or "photo-1476480862126-209bfaa8edc8" in str(ev.get("cover_image", "")):
                 ev["cover_image"] = ev.get("club_logo") or "/api/avatars/default-run.svg"
 
-            # Sanitize meet_time & evaluate lifecycle (auto-archive completed runs)
+            # Sanitize meet_time & evaluate lifecycle (auto-archive / auto-close completed runs)
             lc = LocalStore._evaluate_club_event_lifecycle(ev)
             if lc["sanitized_meet_time"] and ev.get("meet_time"):
                 ev["meet_time"] = lc["sanitized_meet_time"]
-            if lc["is_archived"]:
-                if str(ev.get("status") or "").lower() not in ("archived", "completed", "ended"):
+            keep_multi_day_active = False
+            if lc["is_archived"] and not lc.get("is_closed") and ev["is_race_primary"] == 1 and raw_race_distances:
+                try:
+                    from utils.race_squad_store import get_latest_race_division_date
+
+                    latest_div_date = get_latest_race_division_date(
+                        raw_race_distances,
+                        fallback_date=str(ev.get("start_date") or "")[:10],
+                    )
+                    if latest_div_date and latest_div_date >= get_beijing_today().isoformat():
+                        keep_multi_day_active = True
+                except Exception:
+                    pass
+            if lc.get("is_closed"):
+                if str(ev.get("status") or "").lower() != "closed":
+                    now_bj_str = (datetime.utcnow() + timedelta(hours=8)).strftime("%Y-%m-%d %H:%M:%S")
+                    cursor.execute(
+                        "UPDATE club_events SET status = 'closed', closed_at = COALESCE(NULLIF(closed_at, ''), ?) WHERE id = ?",
+                        (now_bj_str, event_id),
+                    )
+                    conn.commit()
+                ev["status"] = "closed"
+                ev["is_closed"] = True
+                ev["is_archived"] = True
+                ev["lifecycle_status"] = "closed"
+            elif lc["is_archived"] and not keep_multi_day_active:
+                if str(ev.get("status") or "").lower() not in ("archived", "completed", "ended", "closed"):
                     cursor.execute("UPDATE club_events SET status = 'archived' WHERE id = ?", (event_id,))
                     conn.commit()
                 ev["status"] = "archived"
+                ev["is_closed"] = False
                 ev["is_archived"] = True
                 ev["lifecycle_status"] = "archived"
             else:
+                ev["is_closed"] = False
+                ev["is_archived"] = False
+                ev["lifecycle_status"] = "post_race" if keep_multi_day_active else lc["lifecycle_status"]
+                ev["is_closed"] = False
                 ev["is_archived"] = False
                 ev["lifecycle_status"] = lc["lifecycle_status"]
 
@@ -7465,6 +8907,11 @@ class LocalStore:
             participants_full = []
             my_participation = None
             thirty_days_ago = (date.today() - timedelta(days=30)).isoformat()
+            is_multi_div_race = bool(
+                (ev.get("is_race_primary") == 1 or ev.get("club_type") == "race_squad")
+                and raw_race_distances
+            )
+            total_target_km_sum = 0.0
 
             for idx, pr_row in enumerate(part_rows):
                 p = dict(pr_row)
@@ -7476,7 +8923,32 @@ class LocalStore:
                 p["checkin_note"] = p.get("checkin_note") or ""
                 p["likes_count"] = int(p.get("likes_count") or 0)
 
-                # 1. Try matched activity (explicitly bound activity_id or same-day activity on event_date_str)
+                p_event_date_str = event_date_str
+                p_target_km = float(ev.get("target_km") or 10.0)
+                if is_multi_div_race:
+                    try:
+                        from utils.race_squad_store import resolve_race_division_schedule
+
+                        p_meta = resolve_race_division_schedule(
+                            p["pace_group"],
+                            raw_race_distances,
+                            p_target_km,
+                            fallback_date=event_date_str,
+                            fallback_elev=eff_race_elev,
+                            race_category=eff_race_cat or "trail",
+                        )
+                        if p_meta.get("matched"):
+                            if p_meta.get("start_date"):
+                                p_event_date_str = str(p_meta["start_date"])[:10]
+                            if float(p_meta.get("distance_km") or 0.0) > 0:
+                                p_target_km = round(float(p_meta["distance_km"]), 2)
+                            if p_meta.get("has_custom_schedule") and p_meta.get("meet_time"):
+                                p["division_meet_time"] = p_meta["meet_time"]
+                    except Exception:
+                        pass
+                total_target_km_sum += p_target_km
+
+                # 1. Try matched activity (explicitly bound activity_id or same-day activity on p_event_date_str)
                 act_row = None
                 if p.get("activity_id"):
                     cursor.execute("""
@@ -7486,15 +8958,15 @@ class LocalStore:
                     """, (p["activity_id"], uid))
                     act_row = cursor.fetchone()
 
-                if not act_row and event_date_str:
-                    event_next_date_str = _next_day_iso(event_date_str)
+                if not act_row and p_event_date_str:
+                    event_next_date_str = _next_day_iso(p_event_date_str)
                     cursor.execute("""
                         SELECT id, name, start_time, distance_meters, moving_time_seconds,
                                avg_pace_str, average_heartrate, calories, trimp
                         FROM activities
                         WHERE user_id = ? AND start_time >= ? AND start_time < ?
                         ORDER BY distance_meters DESC LIMIT 1
-                    """, (uid, event_date_str, event_next_date_str))
+                    """, (uid, p_event_date_str, event_next_date_str))
                     act_row = cursor.fetchone()
 
                 # 2. Query 30-day reference stats for this runner (so even before the run, teammates see their usual pace & mileage)
@@ -7556,7 +9028,7 @@ class LocalStore:
                 p["pace_seconds"] = pace_seconds
                 p["reference_pace_str"] = ref_pace_str
                 p["recent_30d_km"] = recent_30d_km
-                p["display_distance_km"] = actual_km if has_completed_run else float(ev.get("target_km") or 10.0)
+                p["display_distance_km"] = actual_km if has_completed_run else p_target_km
                 p["display_pace_str"] = actual_pace_str if has_completed_run else ref_pace_str
                 p["badges"] = []
 
@@ -7565,10 +9037,31 @@ class LocalStore:
 
                 participants_full.append(p)
 
+            # Personalize viewer's event view (meet_time, start_date, target_km, lifecycle) if joined to a division race
+            if my_participation is not None and is_multi_div_race:
+                try:
+                    from utils.race_squad_store import apply_viewer_race_division_schedule
+
+                    personalized = apply_viewer_race_division_schedule(
+                        ev,
+                        my_participation.get("pace_group"),
+                        distances=raw_race_distances,
+                        race_category=eff_race_cat,
+                        fallback_km=ev.get("target_km") or ev.get("squad_race_distance_km") or 42.195,
+                        fallback_date=str(ev.get("start_date") or event_date_str or "")[:10],
+                        fallback_elev=eff_race_elev,
+                    )
+                    if personalized and not ev.get("is_closed"):
+                        lc_personal = LocalStore._evaluate_club_event_lifecycle(ev)
+                        ev["lifecycle_status"] = lc_personal["lifecycle_status"]
+                        ev["is_archived"] = bool(lc_personal["is_archived"])
+                except Exception:
+                    pass
+
             # Compute MVPs and collective stats
             completed_runners = [p for p in participants_full if p["has_completed_run"] and p["actual_distance_km"] > 0]
             total_actual_km = round(sum(p["actual_distance_km"] for p in completed_runners), 1)
-            total_target_km = round(len(participants_full) * float(ev.get("target_km") or 10.0), 1)
+            total_target_km = round(total_target_km_sum, 1) if participants_full else 0.0
             total_calories = sum(p["actual_calories"] or 0 for p in completed_runners)
 
             valid_paces = [p["pace_seconds"] for p in completed_runners if p.get("pace_seconds")]
@@ -7807,6 +9300,23 @@ class LocalStore:
                     VALUES (?, ?, ?, ?, ?, ?)
                 """, (cid, event_id, club_id, canonical_uid, note_text, now_iso))
 
+            # Sync pace_group division changes (e.g., 修改分队) to linked race_plans
+            if data.get("pace_group"):
+                cursor.execute("SELECT club_id, is_race_primary FROM club_events WHERE id = ? LIMIT 1", (event_id,))
+                ev_meta_row = cursor.fetchone()
+                eff_ev_cid = str(ev_meta_row["club_id"] if ev_meta_row and ev_meta_row["club_id"] else club_id)
+                if eff_ev_cid:
+                    from utils.race_squad_store import sync_race_squad_member_plan
+
+                    sync_race_squad_member_plan(
+                        cursor,
+                        eff_ev_cid,
+                        canonical_uid,
+                        str(data["pace_group"]),
+                        create_if_missing=False,
+                        now_iso=now_iso,
+                    )
+
             conn.commit()
         return {"success": True, "message": "约跑名片与完赛数据已更新！"}
 
@@ -7930,12 +9440,24 @@ class LocalStore:
 
     @staticmethod
     def get_user_upcoming_runs(user_id: str) -> List[Dict[str, Any]]:
+        from utils.race_squad_store import (
+            apply_viewer_race_division_schedule,
+            load_calendar_schedule_map,
+        )
+
         canonical_uid = LocalStore.resolve_user_id(user_id)
         with sqlite3.connect(DB_PATH) as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
             cursor.execute("""
-                SELECT e.*, c.name as club_name, c.logo_url as club_logo,
+                SELECT e.*,
+                       p.pace_group AS _my_pace_group,
+                       c.name as club_name, c.logo_url as club_logo,
+                       c.club_type AS _club_type,
+                       c.race_date AS _club_race_date,
+                       c.race_distances_json AS _club_race_distances_json,
+                       c.race_distance_km AS _club_race_distance_km,
+                       c.calendar_race_id AS _club_calendar_race_id,
                        (SELECT COUNT(*) FROM club_event_participants p2 WHERE p2.event_id = e.id AND p2.status = 'joined') as participant_count
                 FROM club_events e
                 JOIN club_event_participants p ON e.id = p.event_id
@@ -7943,7 +9465,166 @@ class LocalStore:
                 WHERE p.user_id = ? AND p.status = 'joined'
                 ORDER BY CASE WHEN e.meet_time IS NOT NULL AND e.meet_time != '' THEN e.meet_time ELSE e.start_date END ASC
             """, (canonical_uid,))
-            return [dict(r) for r in cursor.fetchall()]
+            raw_rows = cursor.fetchall()
+            cal_ids = [str(r["_club_calendar_race_id"]) for r in raw_rows if r["_club_calendar_race_id"]]
+            cal_map = load_calendar_schedule_map(cursor, cal_ids)
+            results: List[Dict[str, Any]] = []
+            for r in raw_rows:
+                ev = dict(r)
+                if (ev.get("is_race_primary") or ev.get("_club_type") == "race_squad") and ev.get("_my_pace_group"):
+                    cal_meta = cal_map.get(str(ev.get("_club_calendar_race_id") or "")) or {}
+                    raw_dists = ev.get("_club_race_distances_json")
+                    if (not raw_dists or str(raw_dists).strip() in ("", "[]", "null")) and cal_meta.get("distances_json"):
+                        raw_dists = cal_meta.get("distances_json")
+                    apply_viewer_race_division_schedule(
+                        ev,
+                        ev.get("_my_pace_group"),
+                        distances=raw_dists,
+                        race_category=cal_meta.get("race_category"),
+                        fallback_km=ev.get("target_km") or ev.get("_club_race_distance_km") or cal_meta.get("distance_km") or 42.195,
+                        fallback_date=str(ev.get("start_date") or ev.get("_club_race_date") or "")[:10],
+                        fallback_elev=float(cal_meta.get("elevation_gain_m") or 0.0),
+                    )
+                for k in (
+                    "_my_pace_group",
+                    "_club_type",
+                    "_club_race_date",
+                    "_club_race_distances_json",
+                    "_club_race_distance_km",
+                    "_club_calendar_race_id",
+                ):
+                    ev.pop(k, None)
+                results.append(ev)
+            results.sort(key=lambda item: str(item.get("meet_time") or item.get("start_date") or ""))
+            return results
+
+    @staticmethod
+    def compute_dynamic_training_fitness(
+        uid: str,
+        profile: Optional[Dict[str, Any]] = None,
+        activities: Optional[List[Dict[str, Any]]] = None,
+        health_rows: Optional[List[Dict[str, Any]]] = None,
+        ctl: float = 0.0,
+        tsb: float = 0.0,
+    ) -> Dict[str, Any]:
+        """
+        Computes an athlete's current dynamic training VDOT & equivalent Marathon Pace (MP)
+        strictly from recent training output, physiological load (CTL/TSB), and watch VO2max —
+        explicitly stripping historical race PBs so outdated peak PBs never inflate current paces.
+        """
+        from utils.running_metrics import (
+            compute_canova_athlete_matrix,
+            predict_realistic_race_times,
+            vdot_to_race_time,
+        )
+
+        prof = profile if profile is not None else (LocalStore.get_profile(uid) or {})
+        acts = (
+            activities
+            if activities is not None
+            else (
+                LocalStore.get_recent_activities(
+                    uid,
+                    limit=200,
+                    include_splits=False,
+                    include_critiques=False,
+                    include_route_preview=False,
+                    profile=prof,
+                )
+                or []
+            )
+        )
+        valid_acts = [a for a in acts if a.get("exclude_mode") != "excluded"]
+
+        if ctl == 0.0 and valid_acts:
+            try:
+                from utils.metrics_domain import MetricsDomainService
+
+                load_summary = MetricsDomainService.compute_load_and_form(
+                    valid_acts, profile=prof, window_days=90, warmup_days=180
+                )
+                ctl = round(float(load_summary.get("current_ctl") or 0.0), 1)
+                tsb = round(float(load_summary.get("current_tsb") or 0.0), 1)
+            except Exception:
+                pass
+
+        h_rows = list(health_rows) if health_rows is not None else (LocalStore.get_health_trend_30d(uid) or [])
+        if h_rows:
+            h_rows.sort(key=lambda r: str(r.get("date") or ""))
+
+        cutoff_56d = (date.today() - timedelta(days=56)).isoformat()
+        runs_56d = sum(
+            1
+            for a in valid_acts
+            if str(a.get("start_time") or "")[:10] >= cutoff_56d
+            and LocalStore.is_running_activity(a.get("sport_type"))
+            and float(a.get("distance_meters") or 0.0) >= 2000.0
+        )
+
+        # Strip historical PBs & peak VDOTs so current training paces reflect current fitness only
+        cur_prof = {
+            **prof,
+            "marathon_pb": None,
+            "half_pb": None,
+            "ten_k_pb": None,
+            "five_k_pb": None,
+            "peak_vdot": None,
+            "peak_endurance_vdot": None,
+        }
+
+        try:
+            cap = compute_canova_athlete_matrix(
+                profile=cur_prof,
+                activities=valid_acts,
+                current_ctl=float(ctl or 0.0),
+                current_tsb=float(tsb or 0.0),
+                health_trend=h_rows,
+            )
+            ev = cap.get("effective_vdot")
+            watch_vo2 = cap.get("watch_vo2max")
+            if runs_56d <= 0 and float(ctl or 0.0) < 6.0 and not (watch_vo2 and float(watch_vo2) > 0):
+                return {}
+            if not ev or float(ev) < 18.0:
+                return {}
+
+            pred = predict_realistic_race_times(cap)
+            mv = pred.get("marathon_effective_vdot")
+            eff_v = float(ev)
+            if mv and float(mv) >= 16.0:
+                dyn_vdot = round(0.70 * eff_v + 0.30 * float(mv), 1)
+            else:
+                dyn_vdot = round(eff_v, 1)
+
+            tsb_val = float(tsb or 0.0)
+            wk_km = float(cap.get("weekly_km_avg") or 0.0)
+            if tsb_val < -45.0:
+                dyn_vdot -= 1.2
+            elif tsb_val < -30.0:
+                dyn_vdot -= 0.6
+            elif tsb_val > 10.0 and wk_km >= 35.0:
+                dyn_vdot += 0.3
+
+            dyn_vdot = max(18.0, round(dyn_vdot, 1))
+            fm_sec = vdot_to_race_time(dyn_vdot, 42195.0)
+            if not fm_sec or fm_sec <= 0:
+                return {}
+            mp_sec = round(float(fm_sec) / 42.195, 1)
+
+            if runs_56d > 0:
+                src_label = f"当前训练水平 (VDOT {dyn_vdot:.1f} · 周均{wk_km:.0f}k)"
+            else:
+                src_label = f"当前跑力估算 (VO2max {float(watch_vo2):.0f})"
+
+            return {
+                "dynamic_training_vdot": dyn_vdot,
+                "dynamic_mp_sec": mp_sec,
+                "dynamic_pace_source": src_label,
+                "weekly_km_42d": round(wk_km, 1),
+                "km_42d": float(cap.get("km_42d") or 0.0),
+            }
+        except Exception as e:
+            logger.debug(f"compute_dynamic_training_fitness failed for {uid}: {e}")
+            return {}
 
     @staticmethod
     def get_coach_students_metrics(club_id: str, coach_id: str, sort_order: str = "danger_first") -> List[Dict[str, Any]]:
@@ -8182,8 +9863,8 @@ class LocalStore:
 
             # 1. Goal planning & progress
             goal_data = LocalStore._format_goal_dict(goals_map.get(uid), today=today)
-            monthly_targets = goal_data.get("monthly_targets") or [200.0] * 12
-            target_km = float(monthly_targets[current_month_idx] if current_month_idx < len(monthly_targets) else goal_data.get("target_distance") or 200.0)
+            monthly_targets = goal_data.get("monthly_targets") or [0.0] * 12
+            target_km = float(monthly_targets[current_month_idx] if current_month_idx < len(monthly_targets) else goal_data.get("target_distance") or 0.0)
             completion_rate = round((month_km / target_km) * 100.0, 1) if target_km > 0 else 0.0
             remaining_km = max(0.0, round(target_km - month_km, 1))
 
@@ -8489,6 +10170,7 @@ class LocalStore:
                 "goal_type": display_plan.get("goal_type") if display_plan else None,
                 "target_race_name": display_plan.get("target_race_name") if display_plan else None,
                 "target_date": display_plan.get("target_date") if display_plan else None,
+                "target_time": disp_sched.get("target_finish_time") or disp_sched.get("target_time") if display_plan else None,
                 "weeks_count": display_plan.get("weeks_count") if display_plan else None,
                 "days_per_week": display_plan.get("days_per_week") if display_plan else None,
                 "current_week_index": display_plan.get("current_week_index") if display_plan else 1,
@@ -8534,6 +10216,15 @@ class LocalStore:
                             db_item["hrv_warning"] = False
                             db_item["actual_heartrate"] = None
 
+            dyn_fit = LocalStore.compute_dynamic_training_fitness(
+                uid,
+                profile=profile,
+                activities=acts_180d,
+                health_rows=user_health_rows,
+                ctl=ctl,
+                tsb=tsb,
+            )
+
             students.append({
                 "user_id": uid,
                 "display_name": m["display_name"],
@@ -8555,6 +10246,10 @@ class LocalStore:
                 "half_pb": half_pb,
                 "ten_k_pb": ten_k_pb,
                 "vo2max": vo2max,
+                "dynamic_training_vdot": dyn_fit.get("dynamic_training_vdot"),
+                "dynamic_mp_sec": dyn_fit.get("dynamic_mp_sec"),
+                "dynamic_pace_source": dyn_fit.get("dynamic_pace_source"),
+                "weekly_km_42d": dyn_fit.get("weekly_km_42d"),
                 "km_7d": km_7d,
                 "runs_7d_count": runs_7d_count,
                 "coach_diagnosis": coach_diagnosis,
@@ -8667,7 +10362,7 @@ class LocalStore:
 
             g = goal_map.get(uid) or {}
             if is_monthly:
-                target_km = float(g.get("target_distance") or 200.0)
+                target_km = float(g.get("target_distance") or 0.0)
                 monthly_targets = g.get("monthly_targets")
                 if isinstance(monthly_targets, str) and monthly_targets:
                     try:
@@ -8675,9 +10370,10 @@ class LocalStore:
                     except Exception:
                         monthly_targets = None
                 if monthly_targets and isinstance(monthly_targets, list) and len(monthly_targets) > month_idx:
-                    target_km = float(monthly_targets[month_idx] or target_km or 200.0)
+                    m_v = monthly_targets[month_idx]
+                    target_km = float(m_v if m_v is not None else target_km)
             else:
-                target_km = float(g.get("weekly_target") or 50.0)
+                target_km = float(g.get("weekly_target") or 0.0)
                 wk_map = g.get("weekly_targets_map")
                 if isinstance(wk_map, str) and wk_map:
                     try:
@@ -8844,6 +10540,7 @@ class LocalStore:
         period_index: Optional[int] = None,
         trail_mode: str = "include",
         period_offset: Optional[int] = None,
+        member_scope: str = "primary_only",
     ) -> Dict[str, Any]:
         """
         Generates comprehensive weekly or monthly training report for a club.
@@ -8851,8 +10548,11 @@ class LocalStore:
         period_index: week number (1..53) or month number (1..12)
         trail_mode:
           - 'include' (default): 包含越野跑（默认）
-          - 'exclude_pace': 仅去除越野配速（保留越野跑量）
-          - 'exclude_all': 去除越野跑量与配速（仅统计路跑）
+          - 'exclude_pace': 仅去除越野及慢于9'00"/km配速（保留跑量）
+          - 'exclude_all': 去除越野及慢于9'00"/km跑量与配速（仅统计≥6.67km/h路跑）
+        member_scope:
+          - 'primary_only' (default): 仅主跑团成员
+          - 'all': 全员（含兼团成员）
         """
         club = LocalStore.get_club(club_id)
         if not club:
@@ -8862,11 +10562,17 @@ class LocalStore:
         if trail_mode_val not in ("include", "exclude_pace", "exclude_all"):
             trail_mode_val = "include"
         trail_mode_labels = {
-            "include": "包含越野跑（默认）",
-            "exclude_pace": "仅去除越野配速（保留越野跑量）",
-            "exclude_all": "去除越野跑量与配速（仅统计路跑）",
+            "include": "包含全部跑步记录（默认）",
+            "exclude_pace": "仅去除越野配速（同时剔除慢于9'00\"/km配速，保留跑量）",
+            "exclude_all": "去除越野跑量与配速（同时剔除慢于9'00\"/km记录）",
         }
         trail_mode_label = trail_mode_labels[trail_mode_val]
+        slow_rule_notice = "选择「仅去越野配速」或「去越野跑量/配速」时，系统将同时剔除配速慢于 9'00\"/km 的跑步记录。"
+
+        member_scope_val = str(member_scope or "primary_only").strip().lower()
+        if member_scope_val not in ("primary_only", "all"):
+            member_scope_val = "primary_only"
+        member_scope_label = "仅主跑团成员" if member_scope_val == "primary_only" else "全员"
 
         today = get_beijing_today()
         now_year = today.year
@@ -8939,7 +10645,11 @@ class LocalStore:
             date_range_str = f"{start_date_obj.strftime('%m月%d日')} ~ {end_date_obj.strftime('%m月%d日')}"
             is_past_period = (target_year < iso_year) or (target_year == iso_year and target_week < iso_week)
 
-        members = LocalStore.get_club_members(club_id)
+        all_members = LocalStore.get_club_members(club_id)
+        primary_members = [m for m in all_members if m.get("is_primary_member")]
+        all_members_count = len(all_members)
+        primary_members_count = len(primary_members)
+        members = primary_members if member_scope_val == "primary_only" else all_members
         uids = [m["user_id"] for m in members]
         club_name = club.get("name", "跑团")
         if not uids:
@@ -8952,8 +10662,18 @@ class LocalStore:
                 "is_past_period": is_past_period,
                 "trail_mode": trail_mode_val,
                 "trail_mode_label": trail_mode_label,
+                "member_scope": member_scope_val,
+                "member_scope_label": member_scope_label,
+                "primary_members_count": primary_members_count,
+                "all_members_count": all_members_count,
+                "slow_pace_threshold_str": "9:00 /km",
+                "report_rule_notice": slow_rule_notice,
                 "trail_activities_count": 0,
                 "trail_distance_km": 0.0,
+                "slow_activities_count": 0,
+                "slow_distance_km": 0.0,
+                "excluded_slow_activities_count": 0,
+                "excluded_slow_distance_km": 0.0,
                 "total_distance_km": 0.0,
                 "total_target_km": 0.0,
                 "team_completion_rate": 0.0,
@@ -8970,8 +10690,8 @@ class LocalStore:
                 "podium": [],
                 "hardcore_runner": None,
                 "longest_run": None,
-                "canova_critique": "暂无队员运动打卡数据。",
-                "forward_text": f"🏃‍♂️ 【{club_name}】{period_label}暂无打卡数据。"
+                "canova_critique": "当前统计范围内暂无队员运动打卡数据。",
+                "forward_text": f"🏃‍♂️ 【{club_name}】{period_label}（{member_scope_label}）暂无打卡数据。"
             }
 
         with sqlite3.connect(DB_PATH) as conn:
@@ -8994,13 +10714,28 @@ class LocalStore:
         trail_activities_count = len(trail_acts)
         trail_distance_km = round(sum(float(a.get("distance_meters") or 0) for a in trail_acts) / 1000.0, 1)
 
+        slow_acts = [
+            a for a in all_act_rows
+            if not LocalStore.is_trail_activity(a) and LocalStore.is_slow_activity_for_report(a)
+        ]
+        slow_activities_count = len(slow_acts)
+        slow_distance_km = round(sum(float(a.get("distance_meters") or 0) for a in slow_acts) / 1000.0, 1)
+
+        excluded_slow_acts = [a for a in all_act_rows if LocalStore.is_slow_activity_for_report(a)]
+        excluded_slow_activities_count = len(excluded_slow_acts) if trail_mode_val in ("exclude_pace", "exclude_all") else 0
+        excluded_slow_distance_km = (
+            round(sum(float(a.get("distance_meters") or 0) for a in excluded_slow_acts) / 1000.0, 1)
+            if trail_mode_val in ("exclude_pace", "exclude_all")
+            else 0.0
+        )
+
         if trail_mode_val == "exclude_all":
-            act_rows = [a for a in all_act_rows if not LocalStore.is_trail_activity(a)]
+            act_rows = [a for a in all_act_rows if not LocalStore.is_excluded_by_trail_or_slow(a)]
         else:
             act_rows = all_act_rows
 
         if trail_mode_val in ("exclude_pace", "exclude_all"):
-            pace_act_rows = [a for a in act_rows if not LocalStore.is_trail_activity(a)]
+            pace_act_rows = [a for a in act_rows if not LocalStore.is_excluded_by_trail_or_slow(a)]
         else:
             pace_act_rows = act_rows
 
@@ -9033,6 +10768,7 @@ class LocalStore:
                 "display_name": m["display_name"],
                 "avatar_url": m["avatar_url"],
                 "role": m["role"],
+                "is_primary_member": bool(m.get("is_primary_member")),
                 "distance_m": 0.0,
                 "moving_s": 0,
                 "pace_distance_m": 0.0,
@@ -9052,11 +10788,11 @@ class LocalStore:
                 el = float(a.get("elevation_gain_meters") or 0)
                 tr = float(a.get("trimp") or 0)
                 day_str = str(a.get("start_time") or "")[:10]
-                is_trail = LocalStore.is_trail_activity(a)
+                is_excluded_pace_or_trail = LocalStore.is_excluded_by_trail_or_slow(a)
 
                 member_stats_map[uid]["distance_m"] += dm
                 member_stats_map[uid]["moving_s"] += ms
-                if not (trail_mode_val in ("exclude_pace", "exclude_all") and is_trail):
+                if not (trail_mode_val in ("exclude_pace", "exclude_all") and is_excluded_pace_or_trail):
                     member_stats_map[uid]["pace_distance_m"] += dm
                     member_stats_map[uid]["pace_moving_s"] += ms
                 member_stats_map[uid]["activities_count"] += 1
@@ -9084,12 +10820,12 @@ class LocalStore:
             # Retrieve member's goal for this period
             g = LocalStore.get_goal(uid)
             if period_type == "month":
-                tgts = g.get("monthly_targets") or [200.0] * 12
+                tgts = g.get("monthly_targets") or [0.0] * 12
                 month_idx = target_month - 1
                 if isinstance(tgts, list) and 0 <= month_idx < len(tgts):
                     t_val = float(tgts[month_idx] or 0.0)
                 else:
-                    t_val = float(g.get("target_distance") or 200.0)
+                    t_val = float(g.get("target_distance") or 0.0)
                 target_km = round(t_val, 1)
             else:
                 # Weekly target (respect locked week target from weekly_targets_map)
@@ -9105,23 +10841,23 @@ class LocalStore:
                         target_km = round(float(w_target), 1)
                     else:
                         m_idx = start_date_obj.month - 1
-                        tgts = g.get("monthly_targets") or [200.0] * 12
+                        tgts = g.get("monthly_targets") or [0.0] * 12
                         if isinstance(tgts, list) and 0 <= m_idx < len(tgts):
                             m_val = float(tgts[m_idx] or 0.0)
                         else:
-                            m_val = float(g.get("target_distance") or 200.0)
+                            m_val = float(g.get("target_distance") or 0.0)
                         target_km = round(m_val / 4.0, 1)
 
             completion_rate = round((km / target_km) * 100.0, 1) if target_km > 0 else 0.0
             is_achieved = (km >= target_km and target_km > 0)
             if is_achieved:
                 status_text = "已达标"
+            elif target_km <= 0:
+                status_text = "未设定"
             elif is_past_period:
                 status_text = "未达标"
-            elif target_km > 0:
-                status_text = "进行中"
             else:
-                status_text = "未设定"
+                status_text = "进行中"
 
             item_data = {
                 "user_id": uid,
@@ -9129,6 +10865,7 @@ class LocalStore:
                 "name": stat["display_name"] or "跑者",
                 "avatar_url": stat["avatar_url"],
                 "role": stat["role"],
+                "is_primary_member": bool(stat.get("is_primary_member")),
                 "distance_km": km,
                 "actual_km": km,
                 "total_distance_km": km,
@@ -9218,19 +10955,25 @@ class LocalStore:
             f"🏃‍♂️ 【{club_name}】{period_label}战报出炉！🔥",
             f"━━━━━━━━━━━━━━━━━━",
             f"📅 统计周期：{date_range_str}",
+            f"👥 统计范围：{member_scope_label}（{total_members_count}/{all_members_count}人）",
         ]
         if trail_mode_val == "exclude_pace":
-            forward_lines.append(f"🏔️ 统计口径：{trail_mode_label}（越野 {trail_distance_km} km / {trail_activities_count} 次不计均速）")
+            forward_lines.append(
+                f"🏔️ 统计口径：{trail_mode_label}（越野 {trail_distance_km} km/{trail_activities_count} 次、慢于9'00\"/km {slow_distance_km} km/{slow_activities_count} 次不计均速）"
+            )
         elif trail_mode_val == "exclude_all":
-            forward_lines.append(f"🛣️ 统计口径：{trail_mode_label}（已剔除越野 {trail_distance_km} km / {trail_activities_count} 次）")
+            forward_lines.append(
+                f"🛣️ 统计口径：{trail_mode_label}（已剔除越野 {trail_distance_km} km/{trail_activities_count} 次、慢于9'00\"/km {slow_distance_km} km/{slow_activities_count} 次）"
+            )
 
+        pace_excl_suffix = " (不含越野与>9'00\"/km)" if trail_mode_val in ("exclude_pace", "exclude_all") else ""
         forward_lines.extend([
             f"📊 全团总跑量：{total_distance_km} km",
             f"🎯 团队目标完成度：{team_completion_rate}% (目标 {total_target_km} km)",
             f"🏅 目标达标人数：{achieved_members_count}/{total_members_count} 人",
             f"🎯 打卡总人次：{total_acts_count} 次",
             f"👥 队员出勤率：{active_count}/{total_members_count} 人 ({attendance_rate}%)",
-            f"⏱️ 全团平均配速：{avg_pace_str}{' (不含越野)' if trail_mode_val in ('exclude_pace', 'exclude_all') else ''}",
+            f"⏱️ 全团平均配速：{avg_pace_str}{pace_excl_suffix}",
             f"⛰️ 累计爬升克服：+{total_elev_int} m",
             f"━━━━━━━━━━━━━━━━━━",
             f"🏆 【荣耀榜单 Top 3】"
@@ -9282,8 +11025,18 @@ class LocalStore:
             "is_past_period": is_past_period,
             "trail_mode": trail_mode_val,
             "trail_mode_label": trail_mode_label,
+            "member_scope": member_scope_val,
+            "member_scope_label": member_scope_label,
+            "primary_members_count": primary_members_count,
+            "all_members_count": all_members_count,
+            "slow_pace_threshold_str": "9:00 /km",
+            "report_rule_notice": slow_rule_notice,
             "trail_activities_count": trail_activities_count,
             "trail_distance_km": trail_distance_km,
+            "slow_activities_count": slow_activities_count,
+            "slow_distance_km": slow_distance_km,
+            "excluded_slow_activities_count": excluded_slow_activities_count,
+            "excluded_slow_distance_km": excluded_slow_distance_km,
             "start_date": start_date_obj.isoformat(),
             "end_date": end_date_obj.isoformat(),
             "total_distance_km": total_distance_km,
@@ -9577,12 +11330,12 @@ class LocalStore:
         # Goal for this period
         g = LocalStore.get_goal(canonical_uid)
         if str(period_type) == "month":
-            tgts = g.get("monthly_targets") or [200.0] * 12
+            tgts = g.get("monthly_targets") or [0.0] * 12
             month_idx = target_month - 1
             if isinstance(tgts, list) and 0 <= month_idx < len(tgts):
                 t_val = float(tgts[month_idx] or 0.0)
             else:
-                t_val = float(g.get("target_distance") or 200.0)
+                t_val = float(g.get("target_distance") or 0.0)
             target_km = round(t_val, 1)
         else:
             w_map = g.get("weekly_targets_map") or {}
@@ -9597,11 +11350,11 @@ class LocalStore:
                     target_km = round(float(w_target), 1)
                 else:
                     m_idx = start_date_obj.month - 1
-                    tgts = g.get("monthly_targets") or [200.0] * 12
+                    tgts = g.get("monthly_targets") or [0.0] * 12
                     if isinstance(tgts, list) and 0 <= m_idx < len(tgts):
                         m_val = float(tgts[m_idx] or 0.0)
                     else:
-                        m_val = float(g.get("target_distance") or 200.0)
+                        m_val = float(g.get("target_distance") or 0.0)
                     target_km = round(m_val / 4.0, 1)
 
         completion_rate = round((total_distance_km / target_km) * 100.0, 1) if target_km > 0 else 0.0
@@ -10444,7 +12197,7 @@ class LocalStore:
             )
             conn.commit()
 
-            return {
+            comment_res = {
                 "id": comment_id,
                 "activity_id": activity_id,
                 "user_id": user_id,
@@ -10457,8 +12210,18 @@ class LocalStore:
                 "created_at": now_str,
             }
 
+        try:
+            from utils.points_engine import award_critique_points_for_comment
+            award_critique_points_for_comment(user_id, activity_id, comment_id, content)
+        except Exception as pe:
+            logger.warning(f"[add_activity_comment] award_critique_points_for_comment skipped: {pe}")
+
+        return comment_res
+
     @staticmethod
     def delete_activity_comment(comment_id: str, user_id: Optional[str] = None) -> bool:
+        affected_reviewers: List[Tuple[str, str]] = []
+        deleted = False
         with sqlite3.connect(DB_PATH) as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
@@ -10482,11 +12245,26 @@ class LocalStore:
                     if canonical_caller != act_owner:
                         raise PermissionError("仅评论作者、打卡跑者本人或超级管理员可删除该评论")
             cursor.execute(
+                "SELECT DISTINCT user_id, activity_id FROM activity_comments WHERE id = ? OR parent_id = ?",
+                (comment_id, comment_id),
+            )
+            affected_reviewers = [(str(r["user_id"] or ""), str(r["activity_id"] or "")) for r in cursor.fetchall()]
+            cursor.execute(
                 "DELETE FROM activity_comments WHERE id = ? OR parent_id = ?",
                 (comment_id, comment_id),
             )
+            deleted = cursor.rowcount > 0
             conn.commit()
-            return cursor.rowcount > 0
+
+        if deleted:
+            for rev_uid, act_id in affected_reviewers:
+                if rev_uid and act_id:
+                    try:
+                        from utils.points_engine import revoke_critique_points_for_comment
+                        revoke_critique_points_for_comment(rev_uid, act_id)
+                    except Exception as pe:
+                        logger.warning(f"[delete_activity_comment] revoke_critique_points_for_comment skipped: {pe}")
+        return deleted
 
     @staticmethod
     def get_activity_social(activity_id: str, current_uid: Optional[str] = None) -> Dict[str, Any]:
@@ -10838,12 +12616,9 @@ class LocalStore:
             except Exception as u_ex:
                 logger.warning(f"Batch critique update skipped: {u_ex}")
 
-        try:
-            from utils.captain_cheer import enrich_activities_with_captain_cheer
-
-            enrich_activities_with_captain_cheer(enriched, club_id=club_id, db_path=DB_PATH)
-        except Exception as cc_ex:
-            logger.warning(f"Batch captain cheer enrichment in _enrich_club_feed_rows skipped: {cc_ex}")
+        for item in enriched:
+            item["captain_cheer"] = None
+            item["captain_cheer_meta"] = None
 
         return enriched
 
@@ -11193,7 +12968,7 @@ class LocalStore:
             return {"source_type": "coach_template", "source_label": f"📚 教练模版 ({sched.get('template_group_code') or '分组'})"}
         if plan.get("review_status") == "published":
             return {"source_type": "coach_published", "source_label": "🧢 教练审定周期计划"}
-        return {"source_type": "ai_canova", "source_label": "🤖 AI 科学周期计划"}
+        return {"source_type": "ai_canova", "source_label": "📋 Canova 科学周期计划"}
 
     @staticmethod
     def record_plan_backup(
@@ -11857,6 +13632,8 @@ class LocalStore:
 
         plan["current_week_index"] = current_week_idx or 1
         plan["current_week_dates"] = current_week_dates
+        if plan.get("status") == "draft" and sched.get("last_imported_week_index"):
+            plan["draft_focus_week_index"] = sched["last_imported_week_index"]
         src_meta = LocalStore.classify_plan_source(plan)
         plan["source_type"] = src_meta["source_type"]
         plan["source_label"] = src_meta["source_label"]
@@ -12897,6 +14674,20 @@ class LocalStore:
                 WHERE id = ?
             """, (json.dumps(sched, ensure_ascii=False), operator_uid, now_iso, plan_id))
             conn.commit()
+
+        diag_text = str(summary_update.get("coach_weekly_diagnosis") or "").strip()
+        if diag_text:
+            try:
+                from utils.points_engine import award_critique_points_for_week_summary
+                award_critique_points_for_week_summary(
+                    operator_uid,
+                    plan_id,
+                    int(target_week.get("week_index") or week_index),
+                    str(plan.get("user_id") or ""),
+                    diag_text,
+                )
+            except Exception as pe:
+                logger.warning(f"[update_training_plan_week_summary] award_critique_points_for_week_summary skipped: {pe}")
 
         return LocalStore.get_training_plan(plan_id, reconcile=True)
 
@@ -14031,8 +15822,13 @@ class LocalStore:
                         "SELECT * FROM coach_custom_templates WHERE creator_id IN (?, ?) ORDER BY updated_at DESC",
                         (raw_uid, canonical_uid)
                     )
+                    seen_custom_keys = set()
                     for row in cursor.fetchall():
                         r = dict(row)
+                        dedup_key = ((r.get("group_code") or "").strip(), (r.get("name") or "").strip())
+                        if dedup_key in seen_custom_keys:
+                            continue
+                        seen_custom_keys.add(dedup_key)
                         try:
                             pz = json.loads(r.get("pace_zones") or "{}")
                         except Exception:
@@ -14102,7 +15898,12 @@ class LocalStore:
             "group_c_sub400", "group_d_base", "group_e_taper",
             "group_gobi_a", "group_trail_ultra"
         }
+        clean_code = (group_code or "专项组").strip()[:16]
+        clean_short = (short_name or f"✨ {clean_code}").strip()
+        clean_name = (name or f"{clean_code} · {target_level}").strip()
+
         is_updating_existing = False
+        stale_duplicate_ids: List[str] = []
         if template_id and template_id not in builtin_ids:
             with sqlite3.connect(DB_PATH) as conn:
                 cur = conn.cursor()
@@ -14114,11 +15915,24 @@ class LocalStore:
                     # Allow explicit custom ID if it doesn't collide with another coach's template
                     is_updating_existing = True
 
-        final_id = template_id if is_updating_existing else f"custom_tpl_{uuid.uuid4().hex[:10]}"
+        if not is_updating_existing and eff_creator:
+            with sqlite3.connect(DB_PATH) as conn:
+                cur = conn.cursor()
+                cur.execute(
+                    """
+                    SELECT id FROM coach_custom_templates
+                    WHERE creator_id IN (?, ?, ?) AND group_code = ? AND name = ?
+                    ORDER BY updated_at DESC, created_at DESC
+                    """,
+                    (raw_uid, canonical_uid, eff_creator, clean_code, clean_name),
+                )
+                matched_ids = [row[0] for row in cur.fetchall() if row and row[0]]
+                if matched_ids:
+                    template_id = matched_ids[0]
+                    is_updating_existing = True
+                    stale_duplicate_ids = matched_ids[1:]
 
-        clean_code = (group_code or "专项组").strip()[:16]
-        clean_short = (short_name or f"✨ {clean_code}").strip()
-        clean_name = (name or f"{clean_code} · {target_level}").strip()
+        final_id = template_id if is_updating_existing else f"custom_tpl_{uuid.uuid4().hex[:10]}"
 
         days_list = list(days_template or [])
         days_labels = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
@@ -14134,7 +15948,7 @@ class LocalStore:
             else:
                 calc_weekly_km += dist
                 calc_run_days += 1
-            norm_days.append({
+            d_item = {
                 "day_index": idx + 1,
                 "day_of_week": days_labels[idx],
                 "workout_type": w_type,
@@ -14143,7 +15957,15 @@ class LocalStore:
                 "target_pace": src.get("target_pace") or ("—" if dist == 0 else "有氧配速"),
                 "target_hr_zone": src.get("target_hr_zone") or ("Zone 1" if dist == 0 else "Zone 2"),
                 "description": src.get("description") or "",
-            })
+            }
+            for opt_k in (
+                "intensity_level", "intensity_label", "intensity_code",
+                "distance_min_km", "distance_max_km", "distance_display",
+                "pace_rule", "volume_rule", "raw_coach_summary", "strength_detail_line",
+            ):
+                if src.get(opt_k) is not None:
+                    d_item[opt_k] = src[opt_k]
+            norm_days.append(d_item)
 
         eff_weekly_km = round(float(weekly_km if weekly_km is not None else calc_weekly_km), 1)
         eff_days_pw = int(days_per_week if days_per_week is not None else max(1, calc_run_days))
@@ -14186,6 +16008,9 @@ class LocalStore:
                 macro_roadmap, coach_review_note, json.dumps(norm_days, ensure_ascii=False),
                 now_iso, now_iso
             ))
+            if stale_duplicate_ids:
+                ph = ",".join("?" for _ in stale_duplicate_ids)
+                cursor.execute(f"DELETE FROM coach_custom_templates WHERE id IN ({ph})", stale_duplicate_ids)
             conn.commit()
 
         return LocalStore._normalize_template_dict({
@@ -15221,20 +17046,26 @@ class LocalStore:
         source_week_index: int = 1,
         target_monday: Optional[str] = None,
         coach_review_note: Optional[str] = None,
+        week_description: Optional[str] = None,
+        expand_week_description: bool = False,
+        member_pace_overrides: Optional[Dict[str, str]] = None,
         as_draft: bool = False,
         save_as_templates: bool = False,
         group_assignments: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
         """
         Batch-assigns a multi-group weekly schedule imported from a coach screenshot/Excel table.
-        - Preserves the coach's exact daily workouts (canova_progression=False).
-        - Aligns the 7 days to `target_monday` (e.g., next Monday or the schedule's explicit Monday date).
-        - Updates each assigned athlete's `club_memberships.training_group` so their group is remembered for future weeks.
-        - Optionally saves each group as a private coach custom template for future reuse.
-        - Automatically records a snapshot in `training_plan_backups` with `batch_id` so the entire batch
-          or any individual runner's plan can be rolled back in 1 click.
-        - When `as_draft=True`, saves into a separate `status='draft'` record without modifying the athlete's `active` plan.
+        - Preserves exact fixed paces (System A) or converts relative pace & duration rules per athlete
+          from each runner's goal/PB pace profile (System B).
+        - Retains `week_description` on the week object and expands it into daily descriptions when enabled.
+        - Aligns the 7 days to `target_monday` and persists each athlete's `training_group`.
+        - Records snapshots in `training_plan_backups` with `batch_id` for 1-click rollback.
         """
+        from utils.schedule_importer import (
+            personalize_day_workout_for_athlete,
+            resolve_athlete_pace_profile,
+        )
+
         today = date.today()
         cur_mon = today - timedelta(days=today.weekday())
         next_mon = cur_mon + timedelta(days=7)
@@ -15247,10 +17078,12 @@ class LocalStore:
 
         w_sunday = w_monday + timedelta(days=6)
         days_labels = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
-        eff_note = (coach_review_note or "").strip() or "请按所属分组配速执行，跑后及时完成体能练习与拉伸。"
+        eff_week_desc = (week_description or "").strip()
+        eff_note = (coach_review_note or "").strip() or eff_week_desc or "请按所属分组配速执行，跑后及时完成体能练习与拉伸。"
         eff_title_base = (plan_title or "跑团周训练计划").strip()
         src_wk_num = max(1, int(source_week_index or 1))
         batch_id = f"batch_imp_{int(datetime.utcnow().timestamp()*1000)}"
+        pace_overrides_map = member_pace_overrides or {}
 
         saved_templates = []
         assigned_results = []
@@ -15270,7 +17103,10 @@ class LocalStore:
                 dk = 0.0 if w_t in ("rest", "travel") else round(max(0.0, float(sd.get("distance_km") or 0.0)), 1)
                 dur_m = 0 if dk == 0 else int(sd.get("duration_minutes") or round(dk * 5.5))
                 cur_d_str = (w_monday + timedelta(days=d_i)).isoformat()
-                norm_days.append({
+                day_desc = str(sd.get("description") or "")
+                if not expand_week_description and "📌 【本周周描述】" in day_desc:
+                    day_desc = day_desc.split("📌 【本周周描述】", 1)[0].strip()
+                day_entry: Dict[str, Any] = {
                     "day_index": d_i + 1,
                     "day_of_week": days_labels[d_i],
                     "date": cur_d_str,
@@ -15280,13 +17116,28 @@ class LocalStore:
                     "duration_minutes": dur_m,
                     "target_pace": sd.get("target_pace") or ("—" if dk == 0 else "配速自控"),
                     "target_hr_zone": sd.get("target_hr_zone") or ("Zone 1" if dk == 0 else "Zone 2"),
-                    "description": sd.get("description") or "",
+                    "description": day_desc,
                     "completed": False,
                     "coach_notes": sd.get("coach_notes") or "",
-                })
+                }
+                for opt_k in (
+                    "intensity_level", "intensity_label", "intensity_code",
+                    "distance_min_km", "distance_max_km", "distance_display",
+                    "pace_rule", "volume_rule", "raw_coach_summary", "strength_detail_line",
+                    "manual_pace_override", "manual_distance_override",
+                ):
+                    if sd.get(opt_k) is not None:
+                        day_entry[opt_k] = sd[opt_k]
+                norm_days.append(day_entry)
 
             tot_km = round(sum(d["distance_km"] for d in norm_days if d["workout_type"] not in ("rest", "travel")), 1)
             run_days_cnt = sum(1 for d in norm_days if d["workout_type"] not in ("rest", "travel") and d["distance_km"] > 0)
+
+            has_dynamic_rules = any(
+                (d.get("pace_rule") or {}).get("mode", "fixed") != "fixed"
+                or (d.get("volume_rule") or {}).get("mode", "fixed") != "fixed"
+                for d in norm_days
+            )
 
             if save_as_templates and operator_uid:
                 try:
@@ -15336,22 +17187,70 @@ class LocalStore:
                 existing_active = LocalStore.get_user_active_training_plan(uid, reconcile=False)
                 base_source_plan = (existing_draft or existing_active) if as_draft else (existing_active or existing_draft)
 
+                member_days = copy.deepcopy(norm_days)
+                athlete_mp_str = None
+                athlete_pace_src = None
+                mp_ov = pace_overrides_map.get(uid) or pace_overrides_map.get(raw_u)
+
+                if has_dynamic_rules or (eff_week_desc and expand_week_description) or mp_ov:
+                    raw_races = LocalStore.get_race_plans(uid) or []
+                    upcoming_r = []
+                    for r_item in raw_races:
+                        rd = dict(r_item)
+                        is_c = rd.get("status") == "completed" or bool(rd.get("finish_time"))
+                        r_d = str(rd.get("race_date") or "")[:10]
+                        if not is_c and r_d >= today.isoformat():
+                            upcoming_r.append(rd)
+                    upcoming_r.sort(key=lambda x: str(x.get("race_date") or ""))
+                    dyn_fit = LocalStore.compute_dynamic_training_fitness(uid, profile=profile)
+                    plan_sched = (base_source_plan.get("schedule_data") or {}) if base_source_plan else {}
+                    pace_ctx = {
+                        "training_group": g_code,
+                        "dynamic_training_vdot": dyn_fit.get("dynamic_training_vdot"),
+                        "dynamic_mp_sec": dyn_fit.get("dynamic_mp_sec"),
+                        "dynamic_pace_source": dyn_fit.get("dynamic_pace_source"),
+                        "vo2max": profile.get("vo2max"),
+                        "upcoming_races": upcoming_r,
+                        "plan_target_time": plan_sched.get("target_finish_time") or plan_sched.get("target_time"),
+                        "target_race_name": base_source_plan.get("target_race_name") if base_source_plan else None,
+                    }
+                    athlete_pace_profile = resolve_athlete_pace_profile(pace_ctx, mp_override=mp_ov)
+                    athlete_mp_str = athlete_pace_profile.get("mp_str")
+                    athlete_pace_src = athlete_pace_profile.get("source_label")
+                    member_days = [
+                        personalize_day_workout_for_athlete(
+                            d_tpl,
+                            athlete_pace_profile,
+                            eff_week_desc,
+                            expand_week_description=bool(expand_week_description),
+                            respect_manual_overrides=True,
+                        )
+                        for d_tpl in member_days
+                    ]
+
+                member_tot_km = round(sum(float(d.get("distance_km") or 0.0) for d in member_days if d.get("workout_type") not in ("rest", "travel")), 1)
+                member_run_days_cnt = sum(1 for d in member_days if d.get("workout_type") not in ("rest", "travel") and float(d.get("distance_km") or 0.0) > 0)
+
                 new_week_obj = {
                     "week_index": src_wk_num,
                     "week_title": f"第 {src_wk_num} 周 · {g_code} ({w_monday.strftime('%m/%d')}-{w_sunday.strftime('%m/%d')})",
                     "theme": f"{eff_title_base} · {g_code}",
                     "phase": f"教练周课表 · {g_code}",
-                    "weekly_mileage_km": tot_km,
-                    "total_distance_km": tot_km,
-                    "planned_Actual_km": tot_km,
+                    "weekly_mileage_km": member_tot_km,
+                    "total_distance_km": member_tot_km,
+                    "planned_Actual_km": member_tot_km,
                     "key_focus": eff_note,
-                    "days": copy.deepcopy(norm_days),
+                    "week_description": eff_week_desc,
+                    "personalized_mp_str": athlete_mp_str,
+                    "personalized_pace_source": athlete_pace_src,
+                    "days": member_days,
                 }
 
                 member_plan_title = f"{runner_name} · 【{g_code}】{eff_title_base}"
+                mp_clause = f"目标马配基准 {athlete_mp_str}（{athlete_pace_src}）；" if athlete_mp_str else ""
                 overview_str = (
-                    f"【{eff_title_base} · {g_code}】周跑量 {tot_km}km（{w_monday.isoformat()} 至 {w_sunday.isoformat()}）。"
-                    f"助教/主教练已按组别统一导入派发，跑后请及时同步手表并打卡体能训练。"
+                    f"【{eff_title_base} · {g_code}】周跑量 {member_tot_km}km（{w_monday.isoformat()} 至 {w_sunday.isoformat()}）。"
+                    f"{mp_clause}助教/主教练已按组别统一导入派发，跑后请及时同步手表并打卡体能训练。"
                 )
 
                 if base_source_plan and isinstance(base_source_plan.get("schedule_data"), dict):
@@ -15386,7 +17285,16 @@ class LocalStore:
                         for idx, w_obj in enumerate(weeks):
                             w_obj["week_index"] = idx + 1
 
+                    imported_wk_idx = new_week_obj.get("week_index") or 1
+                    for w_obj in weeks:
+                        ds = w_obj.get("days") or []
+                        if ds and str(ds[0].get("date") or "")[:10] == target_mon_iso:
+                            imported_wk_idx = w_obj.get("week_index") or imported_wk_idx
+                            break
+
                     sched["weeks"] = weeks
+                    sched["last_imported_week_index"] = imported_wk_idx
+                    sched["last_imported_monday"] = target_mon_iso
                     sched["canova_progression"] = False
                     sched["template_id"] = f"imported_{g_code}"
                     sched["template_group_code"] = g_code
@@ -15395,7 +17303,6 @@ class LocalStore:
                     sched["goal_summary"] = overview_str
 
                     if as_draft:
-                        # Strictly isolate draft from the athlete's active plan!
                         draft_id = (
                             existing_draft["id"]
                             if existing_draft and existing_draft.get("id")
@@ -15410,7 +17317,7 @@ class LocalStore:
                             "overview_summary": overview_str,
                             "coach_review_note": eff_note,
                             "weeks_count": len(weeks),
-                            "days_per_week": run_days_cnt,
+                            "days_per_week": member_run_days_cnt,
                             "status": "draft",
                             "review_status": "draft",
                             "schedule_data": sched,
@@ -15465,13 +17372,12 @@ class LocalStore:
                                     json.dumps(sched, ensure_ascii=False),
                                     eff_note,
                                     len(weeks),
-                                    run_days_cnt,
+                                    member_run_days_cnt,
                                     operator_uid,
                                     now_iso,
                                     target_active_id,
                                 ),
                             )
-                            # Archive any stale draft for this athlete so there is no ambiguity
                             cursor.execute(
                                 """
                                 UPDATE training_plans
@@ -15502,6 +17408,8 @@ class LocalStore:
                             "reviewed_by": operator_uid,
                             "coach_review_note": eff_note,
                         },
+                        "last_imported_week_index": new_week_obj["week_index"],
+                        "last_imported_monday": w_monday.isoformat(),
                         "weeks": [new_week_obj],
                     }
                     plan_payload = {
@@ -15512,7 +17420,7 @@ class LocalStore:
                         "target_race_name": eff_title_base,
                         "target_date": w_sunday.isoformat(),
                         "weeks_count": 1,
-                        "days_per_week": run_days_cnt,
+                        "days_per_week": member_run_days_cnt,
                         "start_date": w_monday.isoformat(),
                         "end_date": w_sunday.isoformat(),
                         "status": "draft" if as_draft else "active",
@@ -15554,7 +17462,8 @@ class LocalStore:
                     "group_code": g_code,
                     "plan_id": saved_plan.get("id") if saved_plan else None,
                     "status": "draft" if as_draft else "active",
-                    "weekly_km": tot_km,
+                    "weekly_km": member_tot_km,
+                    "target_pace_mp": athlete_mp_str,
                 })
 
             group_summary.append({
@@ -15875,7 +17784,8 @@ class LocalStore:
                 "class_name": class_name,
                 "phone": dec_phone,
                 "id_card": dec_id_card,
-                **extra_data
+                **extra_data,
+                "passport_number": decrypt_pii(extra_data.get("passport_number")) or "",
             }
 
             rules = preloaded_rules if preloaded_rules is not None else LocalStore.get_org_field_rules(org_id)
@@ -16105,6 +18015,11 @@ class LocalStore:
                     cursor.execute("DELETE FROM club_memberships WHERE id = ?", (sm["cm_id"],))
                     removed_records.append(sm)
             conn.commit()
+        for uid in expired_uids:
+            try:
+                LocalStore.ensure_user_primary_club(uid)
+            except Exception:
+                pass
 
         return {
             "org_id": org_id,
@@ -16523,6 +18438,12 @@ class LocalStore:
             elif not clean_gobi and merged_extra.get("gobi_experience"):
                 clean_gobi = str(merged_extra["gobi_experience"]).strip()
 
+            clean_passport = decrypt_pii(merged_extra.get("passport_number")) or ""
+            if clean_passport:
+                merged_extra["passport_number"] = encrypt_pii(clean_passport)
+            elif "passport_number" in merged_extra:
+                merged_extra["passport_number"] = ""
+
             # Check field rules
             rules = LocalStore.get_org_field_rules(org_id)
             field_values = {
@@ -16533,7 +18454,8 @@ class LocalStore:
                 "gobi_experience": clean_gobi or merged_extra.get("gobi_experience", ""),
                 "phone": clean_phone,
                 "id_card": clean_id_card,
-                **merged_extra
+                **merged_extra,
+                "passport_number": clean_passport,
             }
             missing_fields = []
             for r in rules:
@@ -16734,9 +18656,21 @@ class LocalStore:
             else:
                 clean_gobi = merged_extra.get("gobi_experience", "")
 
-            for extra_k in ["emergency_contact", "clothing_size", "shoe_size", "health_declaration"]:
+            for extra_k in ["emergency_contact", "clothing_size", "shoe_size", "health_declaration", "passport_number"]:
                 if data.get(extra_k) is not None:
                     merged_extra[extra_k] = data[extra_k]
+
+            if data.get("passport_number") is not None:
+                clean_passport = str(data.get("passport_number") or "").strip()
+            elif data.get("extra_data") and "passport_number" in data["extra_data"] and data["extra_data"]["passport_number"] is not None:
+                clean_passport = str(data["extra_data"]["passport_number"] or "").strip()
+            else:
+                clean_passport = decrypt_pii(merged_extra.get("passport_number")) or ""
+
+            if clean_passport:
+                merged_extra["passport_number"] = encrypt_pii(clean_passport)
+            elif "passport_number" in merged_extra:
+                merged_extra["passport_number"] = ""
 
             clean_class = data.get("class_name")
             if clean_program:
@@ -16761,7 +18695,8 @@ class LocalStore:
                 "gobi_experience": clean_gobi or merged_extra.get("gobi_experience", ""),
                 "phone": clean_phone,
                 "id_card": clean_id_card,
-                **merged_extra
+                **merged_extra,
+                "passport_number": clean_passport,
             }
             missing_fields = []
             for r in rules:
@@ -16818,6 +18753,51 @@ class LocalStore:
                     id_card = CASE WHEN ? != '' THEN ? ELSE id_card END
                 WHERE id = ?
             """, (enc_real_name, clean_gender, enc_dob, enc_phone, enc_phone, enc_id_card, enc_id_card, user_id))
+
+            # Sync updated org profile into existing org_member_archives row so org archive never shadows newer edits
+            try:
+                has_oma = cursor.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='org_member_archives' LIMIT 1"
+                ).fetchone()
+                if has_oma:
+                    canon_uid = LocalStore.resolve_user_id(user_id)
+                    existing_oma = cursor.execute(
+                        "SELECT id FROM org_member_archives WHERE org_id = ? AND user_id = ? LIMIT 1",
+                        (org_id, canon_uid),
+                    ).fetchone()
+                    if existing_oma:
+                        enc_passport = encrypt_pii(clean_passport) if clean_passport else ""
+                        enc_ec = encrypt_pii(str(merged_extra.get("emergency_contact") or "").strip()) if merged_extra.get("emergency_contact") else ""
+                        cursor.execute("""
+                            UPDATE org_member_archives
+                            SET real_name = CASE WHEN ? != '' THEN ? ELSE real_name END,
+                                gender = CASE WHEN ? != '' THEN ? ELSE gender END,
+                                date_of_birth = CASE WHEN ? != '' THEN ? ELSE date_of_birth END,
+                                phone = CASE WHEN ? != '' THEN ? ELSE phone END,
+                                id_card = CASE WHEN ? != '' THEN ? ELSE id_card END,
+                                passport_number = CASE WHEN ? != '' THEN ? ELSE passport_number END,
+                                emergency_contact = CASE WHEN ? != '' THEN ? ELSE emergency_contact END,
+                                clothing_size = CASE WHEN ? != '' THEN ? ELSE clothing_size END,
+                                shoe_size = CASE WHEN ? != '' THEN ? ELSE shoe_size END,
+                                marathon_pb = CASE WHEN ? != '' THEN ? ELSE marathon_pb END,
+                                updated_at = ?
+                            WHERE id = ?
+                        """, (
+                            enc_real_name, enc_real_name,
+                            clean_gender, clean_gender,
+                            enc_dob, enc_dob,
+                            enc_phone, enc_phone,
+                            enc_id_card, enc_id_card,
+                            enc_passport, enc_passport,
+                            enc_ec, enc_ec,
+                            str(merged_extra.get("clothing_size") or ""), str(merged_extra.get("clothing_size") or ""),
+                            str(merged_extra.get("shoe_size") or ""), str(merged_extra.get("shoe_size") or ""),
+                            str(merged_extra.get("marathon_pb") or ""), str(merged_extra.get("marathon_pb") or ""),
+                            now_iso,
+                            existing_oma["id"],
+                        ))
+            except Exception:
+                pass
 
             conn.commit()
 
@@ -16923,6 +18903,7 @@ class LocalStore:
                 VALUES (?, ?, ?, COALESCE((SELECT role FROM club_memberships WHERE id = ?), 'member'), 'active', ?, 1)
             """, (membership_id, club_id, user_id, membership_id, now))
             conn.commit()
+        LocalStore.ensure_user_primary_club(canonical_uid)
         if not was_already_active:
             LocalStore._notify_club_members_of_new_join(club_id, user_id)
         return club_dict
@@ -17020,7 +19001,11 @@ class LocalStore:
                         extra = json.loads(d["extra_data"])
                     except Exception:
                         pass
+                dec_passport = decrypt_pii(extra.get("passport_number")) or ""
+                if "passport_number" in extra:
+                    extra["passport_number"] = dec_passport
                 d["extra_data"] = extra
+                d["passport_number"] = dec_passport
                 d["program"] = extra.get("program", "")
                 d["class_detail"] = extra.get("class_detail", "")
                 d["gobi_experience"] = extra.get("gobi_experience", "")
@@ -17049,7 +19034,7 @@ class LocalStore:
                 FROM clubs c
                 LEFT JOIN profiles p ON c.owner_id = p.id
                 WHERE c.org_id = ?
-                ORDER BY c.created_at ASC
+                ORDER BY COALESCE(c.is_org_official, 0) DESC, c.created_at ASC
             """, (org_id,))
             rows = cursor.fetchall()
             
@@ -17066,6 +19051,7 @@ class LocalStore:
             for r in rows:
                 d = dict(r)
                 d.pop("invite_code", None)
+                d["is_org_official"] = bool(d.get("is_org_official"))
                 d["is_member"] = d["id"] in user_club_ids
                 c_status = d.get("status") or "active"
                 if c_status == "paused":
@@ -17141,7 +19127,11 @@ class LocalStore:
                         extra = json.loads(d["extra_data"])
                     except Exception:
                         pass
+                dec_passport = decrypt_pii(extra.get("passport_number")) or ""
+                if "passport_number" in extra:
+                    extra["passport_number"] = dec_passport
                 d["extra_data"] = extra
+                d["passport_number"] = dec_passport
                 d["program"] = extra.get("program", "")
                 d["class_detail"] = extra.get("class_detail", "")
                 d["gobi_experience"] = extra.get("gobi_experience", "")
@@ -17165,6 +19155,80 @@ class LocalStore:
                 d["sub_clubs"] = [dict(sc) for sc in cursor.fetchall()]
                 result.append(d)
             return result
+
+    @staticmethod
+    def reconcile_org_primary_clubs(
+        org_id: str,
+        extra_club_id: Optional[str] = None,
+        conn: Optional[sqlite3.Connection] = None,
+    ) -> int:
+        """Re-evaluates primary_club_id for all org members and affected club members."""
+        from contextlib import nullcontext
+
+        owns_conn = conn is None
+        reconciled = 0
+        with (sqlite3.connect(DB_PATH) if owns_conn else nullcontext(conn)) as active_conn:
+            cur = active_conn.cursor()
+            uids = {
+                str(r[0])
+                for r in cur.execute(
+                    "SELECT DISTINCT user_id FROM organization_members WHERE org_id = ?",
+                    (org_id,),
+                ).fetchall()
+                if r[0]
+            }
+            if extra_club_id:
+                uids.update(
+                    str(r[0])
+                    for r in cur.execute(
+                        "SELECT DISTINCT user_id FROM club_memberships WHERE club_id = ? AND status = 'active'",
+                        (extra_club_id,),
+                    ).fetchall()
+                    if r[0]
+                )
+            for uid in uids:
+                LocalStore.ensure_user_primary_club(uid, conn=active_conn)
+                reconciled += 1
+            if owns_conn:
+                active_conn.commit()
+        return reconciled
+
+    @staticmethod
+    def set_org_sub_club_official(
+        org_id: str,
+        club_id: str,
+        is_official: bool,
+        operator_uid: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Allows Org Owner / Org Admin / Super Admin to designate or unmark an official sub-club of the org."""
+        if operator_uid and not LocalStore.is_org_organizer(org_id, operator_uid):
+            raise PermissionError("无权限：仅大群主理人、大群管理员或超级管理员可设定大群官方跑团")
+        org = LocalStore.get_organization(org_id)
+        if not org:
+            raise ValueError("大群不存在")
+        club = LocalStore.get_club(club_id)
+        if not club or club.get("org_id") != org_id:
+            raise ValueError("目标跑团不存在或不属于本大群")
+        if str(club.get("club_type") or "regular") in ("race_squad", "system_standalone"):
+            raise ValueError("赛事临时团/系统虚拟团不支持设为大群官方跑团")
+
+        flag = 1 if is_official else 0
+        with sqlite3.connect(DB_PATH) as conn:
+            conn.row_factory = sqlite3.Row
+            cur = conn.cursor()
+            cur.execute("UPDATE clubs SET is_org_official = ? WHERE id = ? AND org_id = ?", (flag, club_id, org_id))
+            reconciled = LocalStore.reconcile_org_primary_clubs(org_id, extra_club_id=club_id, conn=conn)
+            conn.commit()
+
+        return {
+            "success": True,
+            "org_id": org_id,
+            "club_id": club_id,
+            "club_name": club.get("name"),
+            "is_org_official": bool(is_official),
+            "reconciled_users": reconciled,
+            "message": f"已将【{club.get('name')}】{'设为大群官方跑团' if is_official else '取消大群官方跑团标识'}！",
+        }
 
     @staticmethod
     def assign_org_member_to_sub_club(
@@ -17220,11 +19284,12 @@ class LocalStore:
         if trail_mode_val not in ("include", "exclude_pace", "exclude_all"):
             trail_mode_val = "include"
         trail_mode_labels = {
-            "include": "包含越野跑（默认）",
-            "exclude_pace": "仅去除越野配速（保留越野跑量）",
-            "exclude_all": "去除越野跑量与配速（仅统计路跑）",
+            "include": "包含全部跑步记录（默认）",
+            "exclude_pace": "仅去除越野配速（同时剔除慢于9'00\"/km配速，保留跑量）",
+            "exclude_all": "去除越野跑量与配速（同时剔除慢于9'00\"/km记录）",
         }
         trail_mode_label = trail_mode_labels[trail_mode_val]
+        slow_rule_notice = "选择「仅去越野配速」或「去越野跑量/配速」时，系统将同时剔除配速慢于 9'00\"/km 的跑步记录。"
 
         today = get_beijing_today()
         now_year = today.year
@@ -17342,10 +19407,13 @@ class LocalStore:
 
         all_uids = list(all_uid_meta.keys())
 
-        # Fetch watch connection status & goals & activities for all_uids
+        # Fetch watch connection status & primary_club_id & goals & activities for all_uids
         watch_map: Dict[str, bool] = {}
+        primary_club_map: Dict[str, Optional[str]] = {}
+        primary_club_name_map: Dict[str, str] = {}
         act_rows: List[Dict[str, Any]] = []
         pace_act_rows: List[Dict[str, Any]] = []
+        raw_acts: List[Dict[str, Any]] = []
         if all_uids:
             with sqlite3.connect(DB_PATH) as conn:
                 conn.row_factory = sqlite3.Row
@@ -17353,20 +19421,34 @@ class LocalStore:
                 placeholders = ",".join(["?"] * len(all_uids))
                 cursor.execute(
                     f"""
-                    SELECT id, garmin_connected, coros_connected, apple_watch_connected, huawei_connected, suunto_connected
-                    FROM profiles
-                    WHERE id IN ({placeholders})
+                    SELECT p.id, p.primary_club_id, c.name AS primary_club_name,
+                           p.garmin_connected, p.coros_connected, p.apple_watch_connected, p.huawei_connected, p.suunto_connected
+                    FROM profiles p
+                    LEFT JOIN clubs c ON c.id = p.primary_club_id
+                    WHERE p.id IN ({placeholders})
                     """,
                     all_uids,
                 )
                 for pr in cursor.fetchall():
-                    watch_map[pr["id"]] = bool(
+                    uid_k = pr["id"]
+                    watch_map[uid_k] = bool(
                         pr["garmin_connected"]
                         or pr["coros_connected"]
                         or pr["apple_watch_connected"]
                         or pr["huawei_connected"]
                         or pr["suunto_connected"]
                     )
+                    p_cid = pr["primary_club_id"]
+                    if not p_cid:
+                        p_cid = LocalStore.ensure_user_primary_club(uid_k, conn=conn)
+                        if p_cid:
+                            c_row = cursor.execute("SELECT name FROM clubs WHERE id = ? LIMIT 1", (p_cid,)).fetchone()
+                            primary_club_name_map[uid_k] = str(c_row["name"] or "") if c_row else ""
+                        else:
+                            primary_club_name_map[uid_k] = ""
+                    else:
+                        primary_club_name_map[uid_k] = str(pr["primary_club_name"] or "")
+                    primary_club_map[uid_k] = p_cid
 
                 cursor.execute(
                     f"""
@@ -17382,29 +19464,49 @@ class LocalStore:
                 raw_acts = [dict(r) for r in cursor.fetchall()]
 
             if trail_mode_val == "exclude_all":
-                act_rows = [a for a in raw_acts if not LocalStore.is_trail_activity(a)]
+                act_rows = [a for a in raw_acts if not LocalStore.is_excluded_by_trail_or_slow(a)]
             else:
                 act_rows = raw_acts
 
             if trail_mode_val in ("exclude_pace", "exclude_all"):
-                pace_act_rows = [a for a in act_rows if not LocalStore.is_trail_activity(a)]
+                pace_act_rows = [a for a in act_rows if not LocalStore.is_excluded_by_trail_or_slow(a)]
             else:
                 pace_act_rows = act_rows
+
+        slow_acts_org = [
+            a for a in raw_acts
+            if not LocalStore.is_trail_activity(a) and LocalStore.is_slow_activity_for_report(a)
+        ]
+        slow_activities_count = len(slow_acts_org)
+        slow_distance_km = round(sum(float(a.get("distance_meters") or 0) for a in slow_acts_org) / 1000.0, 1)
+        excluded_slow_acts_org = [a for a in raw_acts if LocalStore.is_slow_activity_for_report(a)]
+        excluded_slow_activities_count = len(excluded_slow_acts_org) if trail_mode_val in ("exclude_pace", "exclude_all") else 0
+        excluded_slow_distance_km = (
+            round(sum(float(a.get("distance_meters") or 0) for a in excluded_slow_acts_org) / 1000.0, 1)
+            if trail_mode_val in ("exclude_pace", "exclude_all")
+            else 0.0
+        )
 
         # Compute per-user stats
         user_stats: Dict[str, Dict[str, Any]] = {}
         for uid, meta in all_uid_meta.items():
             g = LocalStore.get_goal(uid)
-            tgts = g.get("monthly_targets") or [200.0] * 12
+            tgts = g.get("monthly_targets") or [0.0] * 12
             m_idx = (start_date_obj.month - 1) if start_date_obj else (now_month - 1)
-            month_tgt = float(tgts[m_idx] if m_idx < len(tgts) else 200.0)
+            month_tgt = float(tgts[m_idx] if m_idx < len(tgts) else (g.get("target_distance") or 0.0))
             if month_tgt <= 0:
-                month_tgt = 200.0
-            period_tgt = round(month_tgt, 1) if str(period_type) == "month" else round(month_tgt / 4.33, 1)
+                month_tgt = 0.0
+            if str(period_type) == "month":
+                period_tgt = round(month_tgt, 1)
+            else:
+                wk_t = g.get("current_week_target") if g.get("current_week_target") is not None else g.get("weekly_target")
+                period_tgt = round(float(wk_t), 1) if wk_t is not None and float(wk_t) > 0 else round(month_tgt / 4.33, 1)
             clubs_for_u = user_sub_clubs_map.get(uid) or []
             user_stats[uid] = {
                 **meta,
                 "watch_connected": bool(watch_map.get(uid, False)),
+                "primary_club_id": primary_club_map.get(uid),
+                "primary_club_name": primary_club_name_map.get(uid, ""),
                 "sub_clubs": clubs_for_u,
                 "sub_club_ids": [c["id"] for c in clubs_for_u],
                 "sub_club_names": [c["name"] for c in clubs_for_u],
@@ -17457,17 +19559,37 @@ class LocalStore:
             st["avg_pace"] = st["avg_pace_str"]
             st["watch_bound"] = bool(st.get("watch_connected"))
             st["watch_brand"] = st.get("watch_brand") or ("已绑定" if st["watch_bound"] else "")
-            tgt = st["target_km"] or 45.0
+            tgt = float(st["target_km"] or 0.0)
             comp = round((dkm / tgt) * 100.0, 1) if tgt > 0 else 0.0
             st["completion_rate"] = comp
             st["is_achieved"] = dkm >= tgt and tgt > 0
 
-        # 1. Sub-club PK rankings
-        sub_club_rankings: List[Dict[str, Any]] = []
+        # 1. Sub-club PK rankings (STRICTLY official sub-clubs of this org, primary-club members only)
+        all_sub_clubs_meta: List[Dict[str, Any]] = []
+        pk_sub_clubs: List[Dict[str, Any]] = []
         for sc in sub_clubs:
             cid = sc["id"]
+            is_off = bool(sc.get("is_org_official"))
             cm_list = sub_club_members_map.get(cid) or []
-            c_uids = [m["user_id"] for m in cm_list]
+            all_sub_clubs_meta.append({
+                "club_id": cid,
+                "id": cid,
+                "club_name": sc.get("name") or "分跑团",
+                "city": sc.get("city") or "上海",
+                "logo_url": sc.get("logo_url") or "",
+                "owner_name": sc.get("owner_name") or "团长",
+                "status": sc.get("status") or "active",
+                "is_org_official": is_off,
+                "total_club_member_count": len(cm_list),
+            })
+            if is_off:
+                pk_sub_clubs.append(sc)
+
+        sub_club_rankings: List[Dict[str, Any]] = []
+        for sc in pk_sub_clubs:
+            cid = sc["id"]
+            cm_list = sub_club_members_map.get(cid) or []
+            c_uids = [m["user_id"] for m in cm_list if primary_club_map.get(m["user_id"]) == cid]
             c_stats_list = [user_stats[u] for u in c_uids if u in user_stats]
             c_stats_list.sort(key=lambda x: (x["distance_km"], x["completion_rate"]), reverse=True)
 
@@ -17501,7 +19623,10 @@ class LocalStore:
                 "logo_url": sc.get("logo_url") or "",
                 "owner_name": sc.get("owner_name") or "团长",
                 "status": sc.get("status") or "active",
+                "is_org_official": True,
                 "member_count": m_cnt,
+                "primary_member_count": m_cnt,
+                "total_club_member_count": len(cm_list),
                 "active_member_count": act_cnt,
                 "active_count": act_cnt,
                 "attendance_rate_pct": att_rate,
@@ -17566,21 +19691,25 @@ class LocalStore:
         lines = [
             f"🏛️ 【{org_name}】{period_label} · 分跑团 PK 战报",
             f"📅 统计周期：{date_range_str}（已按人跨团去重）",
+        ]
+        if trail_mode_val != "include":
+            lines.append(f"🏔️ 统计口径：{trail_mode_label}")
+        lines.extend([
             f"━━━━━━━━━━━━━━━━━━",
             f"📊 全群总跑量：{total_distance_km} km（人均 {avg_distance_km} km）",
             f"🏃 出勤活跃率：{active_members_count}/{total_members_count} 人（{attendance_rate_pct}%）",
             f"🏅 达标总人数：{achieved_members_count} 人 | 15km+ LSD：{lsd_15k_total} 人次",
             f"━━━━━━━━━━━━━━━━━━",
-            f"🏆 【下属分跑团 PK 排行榜】",
-        ]
+            f"🏆 【官方分跑团 PK 排行榜（仅官方跑团参赛 · 仅统计主跑团成员）】",
+        ])
         if sub_club_rankings:
             for c in sub_club_rankings:
                 medal = "🥇" if c["rank"] == 1 else ("🥈" if c["rank"] == 2 else ("🥉" if c["rank"] == 3 else f"#{c['rank']}"))
                 lines.append(
-                    f"{medal} {c['club_name']}：人均 {c['avg_distance_km']} km | 总跑量 {c['total_distance_km']} km | 出勤 {c['active_member_count']}/{c['member_count']}人 ({c['attendance_rate_pct']}%)"
+                    f"{medal} {c['club_name']}：人均 {c['avg_distance_km']} km | 总跑量 {c['total_distance_km']} km | 主团出勤 {c['active_member_count']}/{c['member_count']}人 ({c['attendance_rate_pct']}%)"
                 )
         else:
-            lines.append("暂无下属分跑团数据")
+            lines.append("暂未设定官方分跑团或暂无官方分跑团 PK 数据")
 
         lines.append("━━━━━━━━━━━━━━━━━━")
         lines.append("👑 【全群个人里程 TOP 5】")
@@ -17607,7 +19736,17 @@ class LocalStore:
             "is_past_period": is_past_period,
             "trail_mode": trail_mode_val,
             "trail_mode_label": trail_mode_label,
+            "slow_pace_threshold_str": "9:00 /km",
+            "report_rule_notice": slow_rule_notice,
+            "pk_scope": "official_primary_only",
+            "pk_rule_notice": "大群跑团 PK 仅限大群官方跑团参与，且仅统计将该官方跑团设为「主跑团」的成员；大群内跑友须设官方跑团为主跑团。",
+            "slow_activities_count": slow_activities_count,
+            "slow_distance_km": slow_distance_km,
+            "excluded_slow_activities_count": excluded_slow_activities_count,
+            "excluded_slow_distance_km": excluded_slow_distance_km,
             "sub_clubs_count": len(sub_clubs),
+            "official_sub_clubs_count": len(pk_sub_clubs),
+            "all_sub_clubs": all_sub_clubs_meta,
             "total_members_count": total_members_count,
             "affiliated_members_count": total_members_count - len(unaffiliated_members),
             "unaffiliated_members_count": len(unaffiliated_members),
@@ -17629,6 +19768,7 @@ class LocalStore:
                 "avg_distance_km": avg_distance_km,
                 "total_runs": total_runs_count,
                 "sub_clubs_count": len(sub_clubs),
+                "official_sub_clubs_count": len(pk_sub_clubs),
                 "total_members": total_members_count,
                 "unaffiliated_count": len(unaffiliated_members),
                 "attendance_rate": attendance_rate_pct,
@@ -18434,10 +20574,15 @@ class LocalStore:
         has_detail = bool(profile.get("date_of_birth") or profile.get("height_cm") or profile.get("weight_kg"))
         profile_done = has_name and (has_gender or has_detail)
 
-        # Step 2: Club (Joined at least 1 club, or explicitly chose solo runner)
+        # Step 2: Club (Joined at least 1 active regular club, or explicitly chose solo runner)
         user_clubs = preloaded_clubs if preloaded_clubs is not None else LocalStore.get_user_clubs(canonical_uid)
+        regular_clubs = [
+            c for c in user_clubs
+            if (c.get("club_type") or "regular") == "regular"
+            and (c.get("status") or "active") not in ("closed", "pending_publish")
+        ]
         is_solo = bool(profile.get("is_solo_runner"))
-        club_done = len(user_clubs) > 0 or is_solo
+        club_done = len(regular_clubs) > 0 or is_solo
 
         # Step 3: Device (Watch: Garmin, COROS, Apple Watch, Huawei Watch, or Suunto connected, or explicitly skipped)
         has_garmin = bool(profile.get("garmin_connected"))
@@ -18450,7 +20595,7 @@ class LocalStore:
 
         # Steps 4 & 5 (+ optional unread notification count) in at most 1 SQLite connection
         goal = preloaded_goal if preloaded_goal is not None else LocalStore.get_goal(canonical_uid)
-        target_dist = float(goal.get("target_distance") or 200.0)
+        target_dist = float(goal.get("target_distance") or 0.0)
         if preloaded_goal is not None and "is_default" in goal:
             goals_done = (not bool(goal.get("is_default"))) and float(goal.get("target_distance") or 0) > 0
             need_goal_query = False
@@ -18507,8 +20652,8 @@ class LocalStore:
                 "height_cm": profile.get("height_cm") or 175.0,
                 "weight_kg": profile.get("weight_kg") or 65.0,
                 "years_running": profile.get("years_running") or 1,
-                "has_club": len(user_clubs) > 0,
-                "user_clubs": [{"id": c["id"], "name": c["name"]} for c in user_clubs],
+                "has_club": len(regular_clubs) > 0,
+                "user_clubs": [{"id": c["id"], "name": c["name"]} for c in regular_clubs],
                 "is_solo_runner": is_solo,
                 "garmin_connected": has_garmin,
                 "coros_connected": has_coros,
@@ -18520,7 +20665,7 @@ class LocalStore:
                 "device_skipped": device_skipped,
                 "activity_count": act_count,
                 "history_skipped": history_skipped,
-                "target_distance": target_dist or 200.0,
+                "target_distance": target_dist or 0.0,
                 "hide_gps_route": bool(profile.get("hide_gps_route")),
                 "hide_biometrics": bool(profile.get("hide_biometrics")),
                 "canova_critique_visibility": LocalStore.normalize_canova_critique_visibility(
@@ -19423,9 +21568,9 @@ class LocalStore:
         month_m = LocalStore.get_month_distance_meters(uid, month_start)
         month_km = round(month_m / 1000.0, 1)
         goal_data = LocalStore.get_goal(uid) or {}
-        monthly_targets = goal_data.get("monthly_targets") or [200.0] * 12
+        monthly_targets = goal_data.get("monthly_targets") or [0.0] * 12
         cur_m_idx = today.month - 1
-        target_km = float(monthly_targets[cur_m_idx] if cur_m_idx < len(monthly_targets) else goal_data.get("target_distance") or 200.0)
+        target_km = float(monthly_targets[cur_m_idx] if cur_m_idx < len(monthly_targets) else goal_data.get("target_distance") or 0.0)
         completion_rate = round((month_km / target_km) * 100.0, 1) if target_km > 0 else 0.0
 
         recent_acts = LocalStore.get_recent_activities(uid, limit=60) or []
@@ -19975,12 +22120,6 @@ class LocalStore:
 
         # Fetch recent 15 running activities (critique filtered by runner's canova_critique_visibility)
         raw_acts = LocalStore.get_recent_activities(s_uid, limit=15) or []
-        try:
-            from utils.captain_cheer import enrich_activities_with_captain_cheer
-
-            enrich_activities_with_captain_cheer(raw_acts, club_id=None, db_path=DB_PATH)
-        except Exception as cc_ex:
-            logger.warning(f"Batch captain cheer enrichment in get_mentee_full_detail skipped: {cc_ex}")
         recent_activities = []
         crit_cache: Dict[str, Dict[str, Any]] = {}
         for a in raw_acts:
@@ -20009,8 +22148,8 @@ class LocalStore:
                 "trimp": a.get("trimp"),
                 "ai_journal": filtered_journal or "",
                 "is_critique_hidden": is_critique_hidden,
-                "captain_cheer": a.get("captain_cheer"),
-                "captain_cheer_meta": a.get("captain_cheer_meta"),
+                "captain_cheer": None,
+                "captain_cheer_meta": None,
                 "has_gps_track": has_gps,
                 "map_image_url": a.get("map_image_url"),
             })
@@ -22711,12 +24850,25 @@ class LocalStore:
         if norm_scope not in ("club", "org", "public"):
             norm_scope = "org"
 
+        def _normalize_city_name(raw_city: Optional[str]) -> str:
+            ct = str(raw_city or "").strip()
+            if not ct or ct in ("全部", "全部城市", "不限", "全国", "全局", "all"):
+                return ""
+            if ct.endswith("特别行政区"):
+                ct = ct[:-5]
+            elif len(ct) >= 3 and ct.endswith("市"):
+                ct = ct[:-1]
+            return ct
+
         viewer_prof = LocalStore.get_profile(canonical_viewer) or {}
         viewer_is_synth = LocalStore.is_synthetic_test_user(viewer_prof)
         viewer_vdot = LocalStore._compute_candidate_vdot(canonical_viewer, viewer_prof)
-        viewer_city = str(viewer_prof.get("city") or "").strip()
         viewer_landmarks = set(LocalStore.parse_running_landmarks(viewer_prof.get("running_landmarks")))
         viewer_clubs = LocalStore.get_user_clubs(canonical_viewer) or []
+        viewer_city = _normalize_city_name(
+            str(viewer_prof.get("city") or "").strip()
+            or (str(viewer_clubs[0].get("city") or "").strip() if viewer_clubs else "")
+        )
         viewer_club_ids = {c["id"] for c in viewer_clubs if c.get("id")}
         viewer_orgs = LocalStore.get_user_organizations(canonical_viewer) or []
         viewer_org_ids = {
@@ -22826,7 +24978,8 @@ class LocalStore:
         # Preserve test data visibility when tests create fixtures
         non_synth_exist = any(not LocalStore.is_synthetic_test_user(r) for r in all_rows)
         results: List[Dict[str, Any]] = []
-        target_city = str(city or "").strip()
+        discovered_cities: set = set()
+        target_city = _normalize_city_name(city)
         target_landmark = str(landmark or "").strip().lower()
         target_age_bracket = LocalStore.normalize_age_group_filter(age_group)
         target_gender = str(gender or "").strip().lower()
@@ -22864,6 +25017,11 @@ class LocalStore:
             if buddy_scope == "org_and_clubs" and not (shared_club_ids or shared_org_ids):
                 continue
 
+            cand_city = str(row.get("city") or "").strip() or (str(c_clubs[0].get("club_city") or "").strip() if c_clubs else "")
+            cand_city_norm = _normalize_city_name(cand_city)
+            if cand_city_norm:
+                discovered_cities.add(cand_city_norm)
+
             cand_bracket = LocalStore.compute_age_bracket_5y(row.get("date_of_birth"))
             if target_age_bracket and target_age_bracket not in ("全部", "all") and cand_bracket != target_age_bracket:
                 continue
@@ -22887,9 +25045,8 @@ class LocalStore:
             if monthly_km_max is not None and m30_km > float(monthly_km_max):
                 continue
 
-            cand_city = str(row.get("city") or "").strip() or (str(c_clubs[0].get("club_city") or "") if c_clubs else "")
-            if target_city and target_city not in ("全部", "all"):
-                if target_city not in cand_city and cand_city not in target_city:
+            if target_city:
+                if not cand_city_norm or (target_city not in cand_city_norm and cand_city_norm not in target_city):
                     continue
 
             cand_lms = LocalStore.parse_running_landmarks(row.get("running_landmarks"))
@@ -22962,12 +25119,33 @@ class LocalStore:
         results.sort(key=lambda x: (-x["match_score"], -x["monthly_km_30d"]))
         total = len(results)
         sliced = results[max(0, offset): max(0, offset) + max(1, min(100, limit))]
+
+        priority_cities = [
+            "上海", "北京", "深圳", "广州", "杭州", "南京", "成都", "武汉",
+            "苏州", "西安", "厦门", "重庆", "天津", "长沙", "青岛", "宁波",
+            "无锡", "合肥", "郑州", "大连",
+        ]
+        city_options: List[str] = []
+        if viewer_city:
+            city_options.append(viewer_city)
+        for p in priority_cities:
+            if p in discovered_cities and p not in city_options:
+                city_options.append(p)
+        for ct in sorted(discovered_cities):
+            if ct not in city_options:
+                city_options.append(ct)
+        for p in priority_cities:
+            if p not in city_options:
+                city_options.append(p)
+
         return {
             "scope": norm_scope,
             "viewer_vdot": viewer_vdot,
+            "viewer_city": viewer_city,
             "total": total,
             "candidates": sliced,
             "age_bracket_options": list(LocalStore.AGE_BRACKET_OPTIONS),
+            "city_options": city_options,
         }
 
     @staticmethod
@@ -23250,6 +25428,7 @@ class LocalStore:
         - Within each scope tier, decorated showcases (cover/photos/brand profile) rank first,
           then clubs/coaches with highest recent 30-day check-in & club event activity.
         """
+        LocalStore._maybe_close_expired_race_squads()
         canonical_viewer = LocalStore.resolve_user_id(viewer_uid) if viewer_uid else None
         is_admin_viewer = bool(canonical_viewer and canonical_viewer in ("admin", "super_admin"))
         viewer_org_ids: set = set()
@@ -23264,6 +25443,11 @@ class LocalStore:
         viewer_has_org = bool(viewer_org_ids)
 
         visible_clubs = LocalStore.list_public_clubs(user_id=canonical_viewer, city=city, search=None)
+        visible_clubs = [
+            c for c in visible_clubs
+            if (c.get("status") or "active") not in ("closed", "pending_publish")
+            and c.get("club_type") != "system_standalone"
+        ]
         if not is_admin_viewer:
             visible_clubs = [
                 c for c in visible_clubs
@@ -23532,11 +25716,19 @@ class LocalStore:
             if target_lm and not any(target_lm in l.lower() for l in h_lms):
                 continue
             if kw:
-                hay = " ".join([c.get("name") or "", c.get("description") or "", sc.get("slogan") or "", c.get("org_name") or "", " ".join(h_lms)]).lower()
+                hay = " ".join([
+                    c.get("name") or "",
+                    c.get("race_name") or "",
+                    c.get("race_location") or "",
+                    c.get("description") or "",
+                    sc.get("slogan") or "",
+                    c.get("org_name") or "",
+                    " ".join(h_lms),
+                ]).lower()
                 if kw not in hay:
                     continue
             leaders = club_leaders_map.get(cid, [])
-            club_cards.append({
+            card_obj = {
                 "club_id": cid,
                 "name": c.get("name"),
                 "logo_url": c.get("logo_url"),
@@ -23548,6 +25740,17 @@ class LocalStore:
                 "is_member": bool(c.get("is_member")),
                 "join_mode": c.get("join_mode") or "free",
                 "status": c.get("status") or "active",
+                "club_type": c.get("club_type") or "regular",
+                "race_name": c.get("race_name"),
+                "race_date": c.get("race_date"),
+                "race_end_date": c.get("race_end_date"),
+                "race_start_time": c.get("race_start_time"),
+                "race_distance_km": c.get("race_distance_km"),
+                "race_distances_json": c.get("race_distances_json"),
+                "race_location": c.get("race_location"),
+                "location_unrestricted": bool(c.get("location_unrestricted")),
+                "auto_close_at": c.get("auto_close_at"),
+                "calendar_race_id": c.get("calendar_race_id"),
                 "slogan": sc.get("slogan") or (c.get("description") or "")[:64],
                 "hero_cover_url": cover_url,
                 "style_tags": s_tags,
@@ -23579,7 +25782,13 @@ class LocalStore:
                     "recent_30d_events": recent_30d_events,
                     "recent_30d_event_participants": recent_30d_event_participants,
                 },
-            })
+            }
+            if card_obj["club_type"] == "race_squad":
+                card_obj["race_phase"] = c.get("race_phase")
+                card_obj["days_until_start"] = c.get("days_until_start")
+                card_obj["days_until_close"] = c.get("days_until_close")
+                card_obj["primary_event_id"] = c.get("primary_event_id")
+            club_cards.append(card_obj)
 
         club_cards.sort(key=lambda item: club_sort_keys.get(item["club_id"], (0, 0, 0, 0.0, 0, 0, 0.0)), reverse=True)
 
@@ -25240,6 +27449,10 @@ class LocalStore:
                 d.setdefault(k, v)
             out.append(d)
         return out
+
+
+init_db()
+
 
 
 

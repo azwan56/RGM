@@ -22,34 +22,35 @@
         <!-- #endif -->
       </view>
 
-      <!-- 已登录身份卡 + 右侧手表状态胶囊 -->
+      <!-- 已登录身份卡（两层清晰排版：身份信息 + 状态徽章与绑表入口） -->
       <view v-else class="rgm-card p3-identity-card" @click="openEditProfileModal">
-        <view class="p3-id-left">
+        <view class="p3-id-top">
           <view class="p3-avatar-wrap">
             <image class="p3-avatar" :src="profile?.avatar_url || user?.avatar_url || defaultAvatar" mode="aspectFill" />
             <view class="p3-cam-dot">
-              <RgmIcon name="camera" :size="18" color="#ffffff" />
+              <RgmIcon name="camera" :size="20" color="#ffffff" />
             </view>
           </view>
           <view class="p3-id-meta">
-            <view class="p3-name-row">
-              <text class="p3-name">{{ profile?.display_name || user?.display_name || "微信跑者" }}</text>
-              <text v-if="userVdot" class="p3-vdot-tag">VDOT {{ userVdot }}</text>
-            </view>
+            <text class="p3-name">{{ profile?.display_name || user?.display_name || "微信跑者" }}</text>
             <text class="p3-sub-line">
               {{ userClub?.name ? `${userClub.name}${userClubs.length > 1 ? ` 等${userClubs.length}团` : ''}` : '自由跑者 · 点击编辑名片' }}
             </text>
           </view>
+          <text class="p3-edit-hint">编辑 ›</text>
         </view>
-        <view
-          class="p3-watch-pill"
-          :class="{ 'is-bound': garminConnected || corosConnected || appleWatchConnected || huaweiConnected || suuntoConnected }"
-          @click.stop="openSection('device')"
-        >
-          <view class="p3-watch-dot" />
-          <text class="p3-watch-txt">
-            {{ (garminConnected || corosConnected || appleWatchConnected || huaweiConnected || suuntoConnected) ? deviceStatusText : '去绑表 ›' }}
-          </text>
+        <view class="p3-id-badges">
+          <text v-if="userVdot" class="p3-vdot-tag">VDOT {{ userVdot }}</text>
+          <view
+            class="p3-watch-pill"
+            :class="{ 'is-bound': garminConnected || corosConnected || appleWatchConnected || huaweiConnected || suuntoConnected }"
+            @click.stop="openSection('device')"
+          >
+            <view class="p3-watch-dot" />
+            <text class="p3-watch-txt">
+              {{ (garminConnected || corosConnected || appleWatchConnected || huaweiConnected || suuntoConnected) ? deviceStatusText : '去绑表 ›' }}
+            </text>
+          </view>
         </view>
       </view>
 
@@ -107,7 +108,7 @@
             <text class="p3-year-total">{{ yearMileageStats.totalKm }} <text class="p3-unit">km</text></text>
           </view>
           <view class="p3-report-pill" @click="showPersonalReportModal = true">
-            <RgmIcon name="trophy" :size="24" color="brand" />
+            <RgmIcon name="trophy" :size="26" color="brand" />
             <text class="p3-report-txt">周/月报海报 ›</text>
           </view>
         </view>
@@ -148,35 +149,66 @@
         </view>
       </view>
 
-      <!-- 5个极简设置行 + 主题/字号内联胶囊 -->
+      <!-- 紧凑万跑积分卡 -->
+      <view v-if="user" class="rgm-card p3-points-card" @click="goToPointsPage">
+        <view class="p3-points-head">
+          <view class="p3-points-left">
+            <text class="p3-points-title">✨ 我的万跑积分</text>
+            <text class="p3-points-sub">跑步 · 赛事双倍 · 绑表 · 点评自动累计</text>
+          </view>
+          <text class="p3-sub-link">明细与榜单 ›</text>
+        </view>
+        <view class="p3-points-stats">
+          <view class="p3-pt-cell">
+            <text class="p3-pt-val is-brand">{{ pointsOverview.lifetime_points }}</text>
+            <text class="p3-pt-lbl">累计总积分</text>
+          </view>
+          <view class="p3-pt-cell">
+            <text class="p3-pt-val">{{ pointsOverview.available_points }}</text>
+            <text class="p3-pt-lbl">可用积分</text>
+          </view>
+          <view class="p3-pt-cell">
+            <text class="p3-pt-val">+{{ pointsOverview.month_points }}</text>
+            <text class="p3-pt-lbl">本月新增</text>
+          </view>
+        </view>
+      </view>
+
+      <!-- 极简设置行 + 主题/字号内联胶囊 -->
       <view class="section-card profile-menu-card">
+        <view class="pm-item" @click="goToRaceCalendarPage">
+          <view class="p3-pm-ico"><RgmIcon name="calendar" :size="34" color="green" /></view>
+          <view class="pm-meta"><text class="pm-title">🏁 全球赛事日历与开放约跑</text></view>
+          <text class="pm-status">赛事团 · 广场</text>
+          <text class="pm-arrow">›</text>
+        </view>
         <view class="pm-item" @click="openSection('device')">
-          <view class="p3-pm-ico"><RgmIcon name="watch" :size="30" color="blue" /></view>
+          <view class="p3-pm-ico"><RgmIcon name="watch" :size="34" color="blue" /></view>
           <view class="pm-meta"><text class="pm-title">手表连接与数据同步</text></view>
           <text class="pm-status" :class="{ ok: garminConnected || corosConnected || appleWatchConnected || huaweiConnected || suuntoConnected, warn: !garminConnected && !corosConnected && !appleWatchConnected && !huaweiConnected && !suuntoConnected }">{{ deviceStatusText }}</text>
           <text class="pm-arrow">›</text>
         </view>
         <view class="pm-item" @click="openSection('training')">
-          <view class="p3-pm-ico"><RgmIcon name="trophy" :size="30" color="brand" /></view>
+          <view class="p3-pm-ico"><RgmIcon name="trophy" :size="34" color="brand" /></view>
           <view class="pm-meta"><text class="pm-title">赛事档案与周/月目标</text></view>
           <text class="pm-status">{{ races.length }} 场赛事</text>
           <text class="pm-arrow">›</text>
         </view>
         <view class="pm-item" @click="openSection('personal')">
-          <view class="p3-pm-ico"><RgmIcon name="shield" :size="30" color="green" /></view>
+          <view class="p3-pm-ico"><RgmIcon name="shield" :size="34" color="green" /></view>
           <view class="pm-meta"><text class="pm-title">隐私设定与大群实名</text></view>
           <text v-if="personalNeedsAttention" class="pm-status warn">待补齐</text>
           <text v-else class="pm-status ok">{{ privacySummaryBadge }}</text>
           <text class="pm-arrow">›</text>
         </view>
         <view class="pm-item" @click="openSection('notifications')">
-          <view class="p3-pm-ico"><RgmIcon name="bell" :size="30" color="amber" /></view>
+          <view class="p3-pm-ico"><RgmIcon name="bell" :size="34" color="amber" /></view>
           <view class="pm-meta"><text class="pm-title">消息与微信推送提醒</text></view>
           <text class="pm-status" :class="{ ok: wechatSubscribeEnabled }">{{ wechatSubscribeEnabled ? '已开启' : '未开启' }}</text>
           <text class="pm-arrow">›</text>
         </view>
         <view class="pm-item">
-          <view class="p3-pm-ico"><RgmIcon :name="currentTheme === 'dark' ? 'moon' : 'sun'" :size="30" color="purple" /></view>
+          <view class="p3-pm-ico"><RgmIcon :name="currentTheme === 'dark' ? 'moon' : 'sun'" :size="34" color="purple" /></view>
           <view class="pm-meta"><text class="pm-title">界面主题</text></view>
           <view class="app-seg-group">
             <view class="app-seg-pill" :class="{ active: currentTheme === 'dark' }" @click="setTheme('dark')">深色</view>
@@ -184,7 +216,7 @@
           </view>
         </view>
         <view class="pm-item">
-          <view class="p3-pm-ico"><RgmIcon name="sliders" :size="30" color="muted" /></view>
+          <view class="p3-pm-ico"><RgmIcon name="sliders" :size="34" color="muted" /></view>
           <view class="pm-meta"><text class="pm-title">字号大小</text></view>
           <view class="app-seg-group">
             <view
@@ -197,17 +229,17 @@
           </view>
         </view>
         <view class="pm-item" @click="goToTeamPage">
-          <view class="p3-pm-ico"><RgmIcon name="users" :size="30" color="ink" /></view>
+          <view class="p3-pm-ico"><RgmIcon name="users" :size="34" color="ink" /></view>
           <view class="pm-meta"><text class="pm-title">{{ userClub ? `我的跑团 (${userClub.name})` : '发现 / 凭码入团' }}</text></view>
           <text class="pm-status" @click.stop="showJoinModal = true">凭码 ›</text>
         </view>
         <view class="pm-item" @click="goToManual">
-          <view class="p3-pm-ico"><RgmIcon name="file" :size="30" color="ink" /></view>
+          <view class="p3-pm-ico"><RgmIcon name="file" :size="34" color="ink" /></view>
           <view class="pm-meta"><text class="pm-title">使用手册与帮助</text></view>
           <text class="pm-status" @click.stop="openSection('support')">在线客服 ›</text>
         </view>
         <view class="pm-item pm-item-last" @click="goToSharePage">
-          <view class="p3-pm-ico"><RgmIcon name="share" :size="30" color="ink" /></view>
+          <view class="p3-pm-ico"><RgmIcon name="share" :size="34" color="ink" /></view>
           <view class="pm-meta"><text class="pm-title">分享给跑友 / 新手向导</text></view>
           <text class="pm-status" @click.stop="goToOnboarding(1)">向导 ›</text>
         </view>
@@ -604,7 +636,7 @@
               首页显示「搭子周 PK」
             </text>
             <text style="font-size: 21rpx; color: var(--rgm-ink-2); line-height: 1.4;">
-              默认关闭；关闭后首页隐藏搭子 PK 卡片，保留「寻搭子」与「选团展厅」
+              默认关闭；关闭后首页隐藏搭子 PK 卡片，保留下方所选的 2 个发现入口
             </text>
           </view>
           <switch
@@ -612,6 +644,34 @@
             color="#fc4c02"
             @change="(e: any) => handleToggleHomeBuddyPk(!!e.detail.value)"
           />
+        </view>
+
+        <!-- 首页发现入口（4 选 2）：选团展厅与万跑积分默认关闭 -->
+        <view class="privacy-critique-box" style="margin-top: 16rpx;">
+          <view style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 6rpx;">
+            <text class="pc-label" style="margin-bottom: 0;">🧭 首页发现入口（4 选 2）</text>
+            <text
+              style="font-size: 20rpx; font-weight: 800; padding: 2rpx 12rpx; border-radius: 999rpx;"
+              :style="profileHomeEntries.length === 2 ? 'background: rgba(16, 185, 129, 0.16); color: #10b981;' : 'background: rgba(245, 158, 11, 0.18); color: #f59e0b;'"
+            >
+              已选 {{ profileHomeEntries.length }}/2
+            </text>
+          </view>
+          <text style="font-size: 21rpx; color: var(--rgm-ink-2); line-height: 1.4; display: block; margin-bottom: 12rpx;">
+            默认显示「寻搭子」与「赛事日历」，「选团展厅」与「万跑积分」默认关闭
+          </text>
+          <view class="profile-entry-grid">
+            <view
+              v-for="opt in HOME_ENTRY_OPTIONS"
+              :key="opt.key"
+              class="profile-entry-chip"
+              :class="{ active: profileHomeEntries.includes(opt.key) }"
+              @click="handleToggleProfileHomeEntry(opt.key)"
+            >
+              <text class="profile-entry-chip-title">{{ opt.label }}</text>
+              <text class="profile-entry-chip-state">{{ profileHomeEntries.includes(opt.key) ? '✓ 已选' : '点击开启' }}</text>
+            </view>
+          </view>
         </view>
 
         <!-- M11.4 同频寻搭子与跑团招募检索授权 + 地标标签 -->
@@ -1359,7 +1419,7 @@
           class="support-contact-btn"
           open-type="contact"
           :session-from="supportSessionFrom"
-          send-message-title="万跑跑团助手 · 技术支持"
+          send-message-title="万跑团 · 技术支持"
         >
           💬 联系客服
         </button>
@@ -1611,7 +1671,7 @@
       <view class="slider-wrapper" :class="{ disabled: goalMode === 'custom' }">
         <slider
           :value="targetDistance"
-          :min="50"
+          :min="0"
           :max="600"
           :step="10"
           :disabled="goalMode === 'custom'"
@@ -1684,7 +1744,7 @@
         <view class="slider-wrapper">
           <slider
             :value="weeklyTarget"
-            :min="10"
+            :min="0"
             :max="160"
             :step="5"
             activeColor="#10b981"
@@ -2146,7 +2206,7 @@
           <view class="modal-body">
           <view class="wx-brand-hero">
             <image class="wx-hero-logo" src="/static/logo-square.png" mode="aspectFit" />
-            <text class="wx-hero-title">万跑跑团助手</text>
+            <text class="wx-hero-title">万跑团</text>
           </view>
 
           <!-- 1. 当前已登录会话简况 -->
@@ -2420,7 +2480,7 @@
                 placeholder-class="placeholder-style"
                 v-model="inputMfaCode"
               />
-              <button class="large-primary-btn" :loading="binding" @click="handleBindGarmin">
+              <button class="large-primary-btn" :loading="binding" :disabled="binding" @click="handleBindGarmin">
                 确认绑定
               </button>
               <button class="text-cancel-btn" @click="needsMfa = false">
@@ -2470,7 +2530,7 @@
                 v-model="inputPassword"
               />
 
-              <button class="large-primary-btn" :loading="binding" @click="handleBindGarmin">
+              <button class="large-primary-btn" :loading="binding" :disabled="binding" @click="handleBindGarmin">
                 连接佳明
               </button>
             </view>
@@ -3296,6 +3356,12 @@ import {
   type ThemeMode,
 } from "../../utils/theme";
 import { explainTerm } from "../../utils/glossary";
+import {
+  HOME_ENTRY_OPTIONS,
+  readHomeEntryTilesPref,
+  saveHomeEntryTilesPref,
+  type HomeEntryKey,
+} from "../../utils/homeEntryPrefs";
 import { trackClick, trackModal, trackFunnelStep } from "../../utils/telemetry";
 import PrivacyPopup from "../../components/PrivacyPopup.vue";
 import PersonalShareCardModal from "../../components/PersonalShareCardModal.vue";
@@ -3581,7 +3647,7 @@ function handleCopyDiagnosticInfo() {
     const sys = uni.getSystemInfoSync();
     sysStr = `${sys.brand || ""} ${sys.model || ""} (${sys.system || ""})`.trim();
   } catch (e) {}
-  const text = `【万跑跑团助手 · 诊断信息】\n跑者昵称：${name}\n跑者ID：${uid}\n绑定手表：${deviceStatusText.value}\n所属跑团：${clubNames}${sysStr ? `\n手机型号：${sysStr}` : ""}`;
+  const text = `【万跑团 · 诊断信息】\n跑者昵称：${name}\n跑者ID：${uid}\n绑定手表：${deviceStatusText.value}\n所属跑团：${clubNames}${sysStr ? `\n手机型号：${sysStr}` : ""}`;
   uni.setClipboardData({
     data: text,
     success: () => {
@@ -3658,6 +3724,17 @@ function openSection(key: ProfileSection) {
 function closeSection() {
   activeSection.value = "";
   uni.pageScrollTo({ scrollTop: 0, duration: 0 });
+}
+const pointsOverview = ref({
+  lifetime_points: 0,
+  available_points: 0,
+  month_points: 0,
+});
+function goToPointsPage() {
+  uni.navigateTo({ url: "/pages/points/points" });
+}
+function goToRaceCalendarPage() {
+  uni.navigateTo({ url: "/pages/race-calendar/race-calendar" });
 }
 // 退出登录后回到「我的」首页
 watch(user, (u) => {
@@ -3857,6 +3934,9 @@ const raceTypeOptions = [
   "越野跑 50K",
   "越野跑 100K",
   "越野跑 100英里",
+  "戈壁挑战赛 (4天121K)",
+  "戈壁友谊赛 (3天88K)",
+  "人车接力赛 (团队接力)",
   "其他公路跑",
   "其他越野跑",
 ];
@@ -4197,12 +4277,14 @@ const isAnyProfilePageModalOpen = computed(() =>
 watch(isAnyProfilePageModalOpen, (open) => setTabBarHidden(open, "profile_page"));
 
 const currentCalendarMonth = new Date().getMonth() + 1;
-const targetDistance = ref(200);
-const weeklyTarget = ref(50);
-const currentWeekLockedTarget = ref(50);
+const targetDistance = ref(0);
+const weeklyTarget = ref(0);
+const currentWeekLockedTarget = ref(0);
 const savingWeekly = ref(false);
-const monthlyTargets = ref<number[]>(Array(12).fill(200));
+const monthlyTargets = ref<number[]>(Array(12).fill(0));
 const goalMode = ref<"uniform" | "custom">("uniform");
+const isDefaultGoal = ref(true);
+const goalDirty = ref(false);
 const saving = ref(false);
 
 function handleLockedMonthTap(m: number) {
@@ -4214,27 +4296,34 @@ function handleLockedMonthTap(m: number) {
 
 function setGoalMode(mode: "uniform" | "custom") {
   goalMode.value = mode;
+  goalDirty.value = true;
   if (mode === "uniform") {
+    const cutoff = isDefaultGoal.value ? currentCalendarMonth - 1 : currentCalendarMonth;
     monthlyTargets.value = monthlyTargets.value.map((oldVal, idx) =>
-      idx + 1 <= currentCalendarMonth ? oldVal : Number(targetDistance.value)
+      idx + 1 <= cutoff ? oldVal : Number(targetDistance.value)
     );
   }
 }
 
 function onTargetSliderChange(val: number) {
   if (goalMode.value === "custom") return;
-  targetDistance.value = val;
+  const numVal = Math.max(0, Number(val) || 0);
+  targetDistance.value = numVal;
+  goalDirty.value = true;
+  const cutoff = isDefaultGoal.value ? currentCalendarMonth - 1 : currentCalendarMonth;
   monthlyTargets.value = monthlyTargets.value.map((oldVal, idx) =>
-    idx + 1 <= currentCalendarMonth ? oldVal : Number(val)
+    idx + 1 <= cutoff ? oldVal : numVal
   );
 }
 
 function setWeeklyTarget(km: number) {
   weeklyTarget.value = km;
+  goalDirty.value = true;
 }
 
 function onWeeklySliderChange(val: number) {
-  weeklyTarget.value = Number(val) || 50;
+  weeklyTarget.value = Math.max(0, Number(val) || 0);
+  goalDirty.value = true;
 }
 
 async function handleSaveWeeklyOnly() {
@@ -4243,18 +4332,32 @@ async function handleSaveWeeklyOnly() {
     uni.showToast({ title: "请先登录", icon: "none" });
     return;
   }
+  const wkVal = Number(weeklyTarget.value) || 0;
+  if (isDefaultGoal.value && wkVal <= 0) {
+    uni.showToast({ title: "请先选择周跑量计划", icon: "none" });
+    return;
+  }
   savingWeekly.value = true;
   try {
+    const wasDefault = isDefaultGoal.value;
     const res: any = await request(`/api/profile/${encodeURIComponent(uid)}/goal`, "PUT", {
-      weekly_target: Number(weeklyTarget.value),
-      next_weekly_target: Number(weeklyTarget.value),
-      target_period: "next_week",
+      weekly_target: wkVal,
+      next_weekly_target: wkVal,
+      ...(wasDefault ? { current_week_target: wkVal } : {}),
+      target_period: wasDefault ? "this_week" : "next_week",
       enforce_started_lock: true,
     });
-    if (res?.data?.current_week_target) {
+    if (res?.data?.current_week_target != null) {
       currentWeekLockedTarget.value = Number(res.data.current_week_target);
     }
-    uni.showToast({ title: `下周计划已设为 ${weeklyTarget.value}km（本周已锁定不变）`, icon: "none" });
+    isDefaultGoal.value = false;
+    goalDirty.value = false;
+    uni.showToast({
+      title: wasDefault
+        ? `本周起周计划已设为 ${wkVal}km`
+        : `下周计划已设为 ${wkVal}km（本周已锁定不变）`,
+      icon: "none",
+    });
   } catch (err: any) {
     uni.showToast({ title: err?.message || "保存失败", icon: "none" });
   } finally {
@@ -4263,8 +4366,10 @@ async function handleSaveWeeklyOnly() {
 }
 
 function syncUniformToAll() {
+  goalDirty.value = true;
+  const cutoff = isDefaultGoal.value ? currentCalendarMonth - 1 : currentCalendarMonth;
   monthlyTargets.value = monthlyTargets.value.map((oldVal, idx) =>
-    idx + 1 <= currentCalendarMonth ? oldVal : Number(targetDistance.value)
+    idx + 1 <= cutoff ? oldVal : Number(targetDistance.value)
   );
   uni.showToast({ title: `已将未开始月份设为 ${targetDistance.value}km（已开始月份锁定不变）`, icon: "none" });
 }
@@ -4328,7 +4433,7 @@ function closeAuthModal() {
 function showTermsModal() {
   uni.showModal({
     title: "用户服务协议",
-    content: "欢迎使用万跑跑团助手。本小程序提供科学耐力训练、心率与体能分析及跑团互动服务。我们承诺严格保护您的个人运动健康隐私，数据仅用于训练分析与展示。",
+    content: "欢迎使用万跑团。本小程序提供科学耐力训练、心率与体能分析及跑团互动服务。我们承诺严格保护您的个人运动健康隐私，数据仅用于训练分析与展示。",
     showCancel: false,
   });
 }
@@ -4336,7 +4441,7 @@ function showTermsModal() {
 function showPrivacyModal() {
   uni.showModal({
     title: "隐私政策",
-    content: "万跑跑团助手严格遵循法律法规保护用户隐私。您的 Garmin 账号、跑步轨迹、心率等生理指标仅在您主动授权绑定后同步，绝不对外共享。",
+    content: "万跑团严格遵循法律法规保护用户隐私。您的 Garmin 账号、跑步轨迹、心率等生理指标仅在您主动授权绑定后同步，绝不对外共享。",
     showCancel: false,
   });
 }
@@ -4559,6 +4664,22 @@ async function loadProfileData() {
     }
 
     if (res?.profile) {
+      pointsOverview.value = {
+        lifetime_points: Number(res.profile.lifetime_points ?? pointsOverview.value.lifetime_points ?? 0),
+        available_points: Number(res.profile.available_points ?? pointsOverview.value.available_points ?? 0),
+        month_points: Number(pointsOverview.value.month_points ?? 0),
+      };
+      request(`/api/points/me?uid=${encodeURIComponent(uid)}&limit=1`)
+        .then((ptsRes: any) => {
+          if (ptsRes && typeof ptsRes.lifetime_points !== "undefined") {
+            pointsOverview.value = {
+              lifetime_points: Number(ptsRes.lifetime_points ?? 0),
+              available_points: Number(ptsRes.available_points ?? 0),
+              month_points: Number(ptsRes.month_points ?? 0),
+            };
+          }
+        })
+        .catch(() => {});
       profile.value = {
         ...res.profile,
         canova_critique_visibility: res.profile.canova_critique_visibility || "self",
@@ -4624,16 +4745,19 @@ async function loadProfileData() {
     }
 
     if (res?.goal) {
-      targetDistance.value = res.goal.target_distance || 200;
-      const fallbackWk = Math.round((res.goal.target_distance || 200) / 4) || 50;
-      weeklyTarget.value = res.goal.next_weekly_target || res.goal.weekly_target || fallbackWk;
-      currentWeekLockedTarget.value = res.goal.current_week_target || res.goal.weekly_target || fallbackWk;
+      const td = Number(res.goal.target_distance ?? 0);
+      targetDistance.value = td;
+      const fallbackWk = td > 0 ? Math.round(td / 4) : 0;
+      weeklyTarget.value = Number(res.goal.next_weekly_target ?? res.goal.weekly_target ?? fallbackWk);
+      currentWeekLockedTarget.value = Number(res.goal.current_week_target ?? res.goal.weekly_target ?? fallbackWk);
+      isDefaultGoal.value = Boolean(res.goal.is_default);
+      goalDirty.value = false;
       if (res.goal.monthly_targets && Array.isArray(res.goal.monthly_targets)) {
         monthlyTargets.value = res.goal.monthly_targets;
-        const allSame = res.goal.monthly_targets.every((v: number) => v === res.goal.target_distance);
+        const allSame = res.goal.monthly_targets.every((v: number) => v === td);
         goalMode.value = allSame ? "uniform" : "custom";
       } else {
-        monthlyTargets.value = Array(12).fill(targetDistance.value);
+        monthlyTargets.value = Array(12).fill(td);
         goalMode.value = "uniform";
       }
     }
@@ -5230,7 +5354,7 @@ async function handleModalAutoFetchRaceInfo() {
         ...raceForm.value.race_info,
         ...res.race_info,
       };
-      if (res.race_category === "trail" && !raceForm.value.race_type.includes("越野")) {
+      if (res.race_category === "trail" && !raceForm.value.race_type.includes("越野") && !raceForm.value.race_type.includes("戈壁")) {
         const dist = res.race_info.race_distance_km ? `${res.race_info.race_distance_km}K` : "50K";
         raceForm.value.race_type = `越野跑 ${dist}`;
       }
@@ -5250,7 +5374,7 @@ async function handleModalAutoFetchRaceInfo() {
 function isTrail(raceType: string): boolean {
   if (!raceType) return false;
   const t = raceType.toLowerCase();
-  return t.includes("trail") || t.includes("越野") || t.includes("山地");
+  return t.includes("trail") || t.includes("越野") || t.includes("山地") || t.includes("戈壁") || t.includes("gobi");
 }
 
 function hasRaceInfo(race: any): boolean {
@@ -5430,6 +5554,7 @@ function onMonthTargetInput(idx: number, val: string) {
   const num = parseInt(val, 10) || 0;
   monthlyTargets.value[idx] = num;
   monthlyTargets.value = [...monthlyTargets.value];
+  goalDirty.value = true;
 }
 
 function onInputMaxHr(e: any) {
@@ -5713,27 +5838,39 @@ async function handleSaveAll() {
       allow_club_search_scope: profile.value?.allow_club_search_scope || "same_org",
     });
 
-    const finalMonthlyTargets = monthlyTargets.value.map((v, idx) => {
-      if (idx + 1 <= currentCalendarMonth) return Number(v) || 0;
-      return goalMode.value === "uniform" ? Number(targetDistance.value) : (Number(v) || 0);
-    });
+    if (goalDirty.value) {
+      const lockMonthCutoff = isDefaultGoal.value ? currentCalendarMonth - 1 : currentCalendarMonth;
+      const finalMonthlyTargets = monthlyTargets.value.map((v, idx) => {
+        if (idx + 1 <= lockMonthCutoff) return Number(v) || 0;
+        return goalMode.value === "uniform" ? Number(targetDistance.value) : (Number(v) || 0);
+      });
 
-    const goalRes: any = await request(`/api/profile/${encodeURIComponent(uid)}/goal`, "PUT", {
-      target_distance: Number(targetDistance.value),
-      weekly_target: Number(weeklyTarget.value),
-      next_weekly_target: Number(weeklyTarget.value),
-      period_type: "monthly",
-      monthly_targets: finalMonthlyTargets,
-      enforce_started_lock: true,
-    });
-    if (goalRes?.data?.monthly_targets) {
-      monthlyTargets.value = goalRes.data.monthly_targets;
-    }
-    if (goalRes?.data?.current_week_target) {
-      currentWeekLockedTarget.value = Number(goalRes.data.current_week_target);
+      const hasAnyPositiveGoal =
+        Number(targetDistance.value) > 0 ||
+        Number(weeklyTarget.value) > 0 ||
+        finalMonthlyTargets.some((v) => v > 0);
+      if (!isDefaultGoal.value || hasAnyPositiveGoal) {
+        const goalRes: any = await request(`/api/profile/${encodeURIComponent(uid)}/goal`, "PUT", {
+          target_distance: Number(targetDistance.value),
+          weekly_target: Number(weeklyTarget.value),
+          next_weekly_target: Number(weeklyTarget.value),
+          ...(isDefaultGoal.value ? { current_week_target: Number(weeklyTarget.value) } : {}),
+          period_type: "monthly",
+          monthly_targets: finalMonthlyTargets,
+          enforce_started_lock: true,
+        });
+        if (goalRes?.data?.monthly_targets) {
+          monthlyTargets.value = goalRes.data.monthly_targets;
+        }
+        if (goalRes?.data?.current_week_target != null) {
+          currentWeekLockedTarget.value = Number(goalRes.data.current_week_target);
+        }
+        isDefaultGoal.value = !hasAnyPositiveGoal;
+        goalDirty.value = false;
+      }
     }
 
-    uni.showToast({ title: "个人资料与未开始周/月计划已保存", icon: "success" });
+    uni.showToast({ title: "个人资料与训练档案已保存", icon: "success" });
   } catch (err: any) {
     uni.showToast({ title: err?.message || "保存失败", icon: "none" });
   } finally {
@@ -5897,6 +6034,7 @@ async function executePurgePrivacy() {
 }
 
 async function handleBindGarmin() {
+  if (binding.value) return;
   if (!inputEmail.value.trim() || !inputPassword.value.trim()) {
     uni.showToast({ title: "请输入账号和密码", icon: "none" });
     return;
@@ -6291,6 +6429,28 @@ function readHomeBuddyPkPref(): boolean {
   }
 }
 const showHomeBuddyPk = ref<boolean>(readHomeBuddyPkPref());
+const profileHomeEntries = ref<HomeEntryKey[]>(readHomeEntryTilesPref());
+
+function handleToggleProfileHomeEntry(key: HomeEntryKey) {
+  const cur = [...profileHomeEntries.value];
+  const idx = cur.indexOf(key);
+  if (idx >= 0) {
+    profileHomeEntries.value = cur.filter((k) => k !== key);
+    uni.showToast({ title: "请再选 1 项即可应用到首页", icon: "none" });
+    return;
+  }
+  if (cur.length >= 2) {
+    uni.showToast({ title: "最多选择 2 项，请先点选取消 1 项", icon: "none" });
+    return;
+  }
+  const next = [...cur, key];
+  profileHomeEntries.value = next;
+  if (next.length === 2) {
+    profileHomeEntries.value = saveHomeEntryTilesPref(next);
+    trackClick("profile_save_home_entries", "个人页更新首页发现入口", { entries: next.join(",") });
+    uni.showToast({ title: "已更新首页展示入口", icon: "success" });
+  }
+}
 
 function handleToggleHomeBuddyPk(nextVal: boolean) {
   const flag = Boolean(nextVal);
@@ -6308,6 +6468,7 @@ let lastProfileLoadedAt = 0;
 
 onShow(() => {
   showHomeBuddyPk.value = readHomeBuddyPkPref();
+  profileHomeEntries.value = readHomeEntryTilesPref();
   applySystemTheme(currentTheme.value);
   syncTabBarIndex(4);
   const autoBrand = uni.getStorageSync("auto_open_device_brand");
@@ -6713,14 +6874,16 @@ async function handleSelectSearchScope(
 
 /* ── 「我的」功能菜单 ── */
 .profile-menu-card {
-  padding: 8rpx 28rpx;
+  padding: 8rpx 30rpx;
+  border-radius: 28rpx;
+  margin-bottom: 24rpx;
 }
 
 .pm-item {
   display: flex;
   flex-direction: row;
   align-items: center;
-  padding: 28rpx 0;
+  padding: 30rpx 0;
   border-bottom: 1rpx solid var(--rgm-line, rgba(255, 255, 255, 0.06));
   gap: 20rpx;
 }
@@ -6744,14 +6907,15 @@ async function handleSelectSearchScope(
 }
 
 .pm-title {
-  font-size: 29rpx;
-  font-weight: 600;
+  font-size: 30rpx;
+  font-weight: 700;
   color: var(--rgm-text, #ffffff);
 }
 
 
 .pm-status {
-  font-size: 22rpx;
+  font-size: 25rpx;
+  font-weight: 600;
   color: var(--rgm-text-3, #8e8e93);
   white-space: nowrap;
 }
@@ -6786,9 +6950,9 @@ async function handleSelectSearchScope(
 }
 
 .app-seg-pill {
-  padding: 10rpx 20rpx;
+  padding: 12rpx 22rpx;
   border-radius: 13rpx;
-  font-size: 24rpx;
+  font-size: 25rpx;
   font-weight: 600;
   line-height: 1.2;
   color: var(--rgm-text-2, #a1a1aa);
@@ -6897,8 +7061,8 @@ async function handleSelectSearchScope(
 .profile-page {
   min-height: 100vh;
   background-color: var(--rgm-bg, #0B0B0E);
-  padding: 24rpx 28rpx calc(130rpx + constant(safe-area-inset-bottom)) 28rpx;
-  padding: 24rpx 28rpx calc(130rpx + env(safe-area-inset-bottom)) 28rpx;
+  padding: 24rpx 28rpx calc(176rpx + constant(safe-area-inset-bottom)) 28rpx;
+  padding: 24rpx 28rpx calc(176rpx + env(safe-area-inset-bottom)) 28rpx;
   box-sizing: border-box;
   --rgm-text: var(--rgm-ink); --rgm-text-2: var(--rgm-ink-2); --rgm-text-3: var(--rgm-ink-3);
 }
@@ -10904,22 +11068,40 @@ async function handleSelectSearchScope(
 
 /* ── Minimalist Profile L1 + E3 Styles ── */
 .p3-identity-card {
+  padding: 28rpx 30rpx;
+  margin-bottom: 24rpx;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 20rpx;
+}
+.p3-id-top {
   display: flex;
   flex-direction: row;
   align-items: center;
-  justify-content: space-between;
-  gap: 14rpx;
-  margin-bottom: 18rpx;
+  gap: 20rpx;
 }
-.p3-id-left { display: flex; flex-direction: row; align-items: center; gap: 16rpx; min-width: 0; flex: 1; }
-.p3-avatar-wrap { position: relative; width: 88rpx; height: 88rpx; flex-shrink: 0; }
-.p3-avatar { width: 88rpx; height: 88rpx; border-radius: 50%; border: 2rpx solid var(--rgm-line); background: var(--rgm-card-2); }
+.p3-id-badges {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12rpx;
+}
+.p3-edit-hint {
+  font-size: 24rpx;
+  font-weight: 600;
+  color: var(--rgm-ink-3);
+  flex-shrink: 0;
+}
+.p3-avatar-wrap { position: relative; width: 100rpx; height: 100rpx; flex-shrink: 0; }
+.p3-avatar { width: 100rpx; height: 100rpx; border-radius: 50%; border: 2rpx solid var(--rgm-line); background: var(--rgm-card-2); }
 .p3-cam-dot {
   position: absolute;
   right: -2rpx;
   bottom: -2rpx;
-  width: 30rpx;
-  height: 30rpx;
+  width: 34rpx;
+  height: 34rpx;
   border-radius: 50%;
   background: var(--rgm-brand);
   display: flex;
@@ -10927,26 +11109,25 @@ async function handleSelectSearchScope(
   justify-content: center;
   border: 2rpx solid var(--rgm-card);
 }
-.p3-id-meta { display: flex; flex-direction: column; gap: 6rpx; min-width: 0; flex: 1; }
-.p3-name-row { display: flex; flex-direction: row; align-items: center; gap: 10rpx; min-width: 0; }
-.p3-name { font-size: 32rpx; font-weight: 800; color: var(--rgm-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.p3-id-meta { display: flex; flex-direction: column; gap: 8rpx; min-width: 0; flex: 1; }
+.p3-name { font-size: 38rpx; font-weight: 800; line-height: 1.25; color: var(--rgm-ink); word-break: break-all; }
 .p3-vdot-tag {
-  font-size: 19rpx;
+  font-size: 24rpx;
   font-weight: 800;
-  padding: 2rpx 12rpx;
+  padding: 8rpx 18rpx;
   border-radius: 999rpx;
   background: var(--rgm-brand-tint);
   color: var(--rgm-brand-text);
   border: 1rpx solid var(--rgm-brand-line);
   flex-shrink: 0;
 }
-.p3-sub-line { font-size: 21rpx; color: var(--rgm-ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.p3-sub-line { font-size: 25rpx; color: var(--rgm-ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .p3-watch-pill {
   display: inline-flex;
   flex-direction: row;
   align-items: center;
   gap: 8rpx;
-  padding: 10rpx 18rpx;
+  padding: 10rpx 20rpx;
   border-radius: 999rpx;
   background: var(--rgm-brand-tint);
   border: 1rpx solid var(--rgm-brand-line);
@@ -10955,7 +11136,7 @@ async function handleSelectSearchScope(
 .p3-watch-pill.is-bound { background: var(--rgm-green-tint); border-color: var(--rgm-green-line); }
 .p3-watch-dot { width: 12rpx; height: 12rpx; border-radius: 50%; background: var(--rgm-brand); }
 .p3-watch-pill.is-bound .p3-watch-dot { background: var(--rgm-green); }
-.p3-watch-txt { font-size: 21rpx; font-weight: 700; color: var(--rgm-brand-text); white-space: nowrap; }
+.p3-watch-txt { font-size: 24rpx; font-weight: 700; color: var(--rgm-brand-text); white-space: nowrap; }
 .p3-watch-pill.is-bound .p3-watch-txt { color: var(--rgm-green); }
 
 .p3-org-alert-strip {
@@ -10963,41 +11144,41 @@ async function handleSelectSearchScope(
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
-  padding: 16rpx 22rpx;
-  margin-bottom: 18rpx;
+  padding: 20rpx 24rpx;
+  margin-bottom: 24rpx;
   border-radius: 18rpx;
   background: var(--rgm-amber-tint);
   border: 1rpx solid var(--rgm-amber-line);
 }
 .p3-oa-left { display: flex; flex-direction: row; align-items: center; gap: 10rpx; min-width: 0; flex: 1; }
-.p3-oa-txt { font-size: 22rpx; font-weight: 700; color: var(--rgm-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.p3-oa-link { font-size: 22rpx; font-weight: 800; color: var(--rgm-amber); white-space: nowrap; margin-left: 10rpx; }
+.p3-oa-txt { font-size: 25rpx; font-weight: 700; color: var(--rgm-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.p3-oa-link { font-size: 25rpx; font-weight: 800; color: var(--rgm-amber); white-space: nowrap; margin-left: 10rpx; }
 
-.p3-year-card { margin-bottom: 18rpx; }
-.p3-card-head { display: flex; flex-direction: row; align-items: center; justify-content: space-between; margin-bottom: 18rpx; }
+.p3-year-card { padding: 28rpx 30rpx; margin-bottom: 24rpx; }
+.p3-card-head { display: flex; flex-direction: row; align-items: center; justify-content: space-between; margin-bottom: 22rpx; }
 .p3-yh-left { display: flex; flex-direction: row; align-items: baseline; gap: 12rpx; }
-.p3-card-title { font-size: 26rpx; font-weight: 800; color: var(--rgm-ink); }
-.p3-year-total { font-size: 32rpx; font-weight: 800; color: var(--rgm-ink); font-variant-numeric: tabular-nums; }
-.p3-unit { font-size: 20rpx; font-weight: 600; color: var(--rgm-ink-3); }
+.p3-card-title { font-size: 32rpx; font-weight: 800; color: var(--rgm-ink); }
+.p3-year-total { font-size: 38rpx; font-weight: 800; color: var(--rgm-ink); font-variant-numeric: tabular-nums; }
+.p3-unit { font-size: 24rpx; font-weight: 600; color: var(--rgm-ink-3); }
 .p3-report-pill {
   display: inline-flex;
   flex-direction: row;
   align-items: center;
   gap: 6rpx;
-  padding: 8rpx 16rpx;
+  padding: 10rpx 20rpx;
   border-radius: 999rpx;
   background: var(--rgm-brand-tint);
   border: 1rpx solid var(--rgm-brand-line);
 }
-.p3-report-txt { font-size: 21rpx; font-weight: 700; color: var(--rgm-brand-text); white-space: nowrap; }
-.p3-sub-link { font-size: 22rpx; font-weight: 700; color: var(--rgm-brand-text); }
+.p3-report-txt { font-size: 24rpx; font-weight: 700; color: var(--rgm-brand-text); white-space: nowrap; }
+.p3-sub-link { font-size: 25rpx; font-weight: 700; color: var(--rgm-brand-text); }
 
 .p3-bars-row {
   display: flex;
   flex-direction: row;
   align-items: flex-end;
-  gap: 8rpx;
-  height: 112rpx;
+  gap: 10rpx;
+  height: 140rpx;
 }
 .p3-bar-col {
   flex: 1;
@@ -11007,7 +11188,7 @@ async function handleSelectSearchScope(
   flex-direction: column;
   align-items: center;
   justify-content: flex-end;
-  gap: 6rpx;
+  gap: 8rpx;
 }
 .p3-bar-track {
   width: 100%;
@@ -11026,26 +11207,26 @@ async function handleSelectSearchScope(
 }
 .p3-bar-fill.is-cur { background: var(--rgm-brand); }
 .p3-bar-fill.is-empty { background: var(--rgm-track); }
-.p3-bar-lbl { font-size: 17rpx; color: var(--rgm-ink-3); font-variant-numeric: tabular-nums; }
+.p3-bar-lbl { font-size: 20rpx; color: var(--rgm-ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .p3-bar-lbl.is-cur { color: var(--rgm-brand-text); font-weight: 800; }
 
-.p3-ability-card { margin-bottom: 18rpx; }
-.p3-ability-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12rpx; }
+.p3-ability-card { padding: 28rpx 30rpx; margin-bottom: 24rpx; }
+.p3-ability-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14rpx; }
 .p3-ab-tile {
-  padding: 16rpx 12rpx;
+  padding: 22rpx 12rpx;
   border-radius: 18rpx;
   background: var(--rgm-card-2);
   border: 1rpx solid var(--rgm-line);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6rpx;
+  gap: 8rpx;
 }
-.p3-ab-val { font-size: 30rpx; font-weight: 800; color: var(--rgm-ink); font-variant-numeric: tabular-nums; }
+.p3-ab-val { font-size: 34rpx; font-weight: 800; color: var(--rgm-ink); font-variant-numeric: tabular-nums; }
 .p3-ab-val.is-brand { color: var(--rgm-brand-text); }
-.p3-ab-lbl { font-size: 20rpx; color: var(--rgm-ink-3); }
+.p3-ab-lbl { font-size: 24rpx; color: var(--rgm-ink-3); }
 
-.p3-pm-ico { width: 44rpx; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.p3-pm-ico { width: 52rpx; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
 
 .p3-trail-4grid {
   display: grid;
@@ -11071,6 +11252,67 @@ async function handleSelectSearchScope(
 .scope-pill-btn { padding: 8rpx 16rpx; border-radius: 999rpx; font-size: 21rpx; font-weight: 700; background: var(--rgm-card-2); color: var(--rgm-ink-2); border: 1rpx solid var(--rgm-line); }
 .scope-pill-btn.active { background: var(--rgm-brand); color: #ffffff; border-color: var(--rgm-brand); }
 .scope-inp { height: 64rpx; padding: 0 16rpx; border-radius: 14rpx; background: var(--rgm-card-2); border: 1rpx solid var(--rgm-line); color: var(--rgm-ink); font-size: 22rpx; }
+
+.profile-entry-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10rpx; }
+.profile-entry-chip { display: flex; align-items: center; justify-content: space-between; gap: 8rpx; padding: 14rpx 16rpx; border-radius: 14rpx; background: var(--rgm-card-2); border: 1.5rpx solid var(--rgm-line); box-sizing: border-box; }
+.profile-entry-chip.active { background: var(--rgm-brand-tint, rgba(252, 76, 2, 0.14)); border-color: var(--rgm-brand, #fc4c02); }
+.profile-entry-chip-title { font-size: 23rpx; font-weight: 800; color: var(--rgm-ink); }
+.profile-entry-chip-state { font-size: 19rpx; font-weight: 700; color: var(--rgm-ink-3); }
+.profile-entry-chip.active .profile-entry-chip-state { color: var(--rgm-brand, #fc4c02); }
+
+.p3-points-card {
+  margin-bottom: 24rpx;
+  padding: 28rpx 30rpx;
+}
+.p3-points-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: 18rpx;
+  gap: 10rpx;
+}
+.p3-points-left {
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+}
+.p3-points-title {
+  font-size: 32rpx;
+  font-weight: 800;
+  color: var(--rgm-ink);
+}
+.p3-points-sub {
+  font-size: 24rpx;
+  color: var(--rgm-ink-3);
+}
+.p3-points-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14rpx;
+}
+.p3-pt-cell {
+  padding: 20rpx 10rpx;
+  border-radius: 16rpx;
+  background: var(--rgm-card-2);
+  border: 1rpx solid var(--rgm-line);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8rpx;
+}
+.p3-pt-val {
+  font-size: 34rpx;
+  font-weight: 800;
+  color: var(--rgm-ink);
+  font-variant-numeric: tabular-nums;
+}
+.p3-pt-val.is-brand {
+  color: var(--rgm-brand-text, var(--rgm-brand));
+}
+.p3-pt-lbl {
+  font-size: 24rpx;
+  color: var(--rgm-ink-3);
+}
 
 </style>
 

@@ -474,9 +474,31 @@ def _extract_normalized_splits(
             ).upper()
             if raw_kind.startswith("RWD_"):
                 continue
+            itype = str(item.get("intensity_type") or item.get("intensityType") or raw_kind or "AUTO").upper()
+            if "WARMUP" in itype:
+                itype = "WARMUP"
+            elif "COOLDOWN" in itype:
+                itype = "COOLDOWN"
+            elif "RECOVERY" in itype or "REST" in itype:
+                itype = "RECOVERY"
+            elif "ACTIVE" in itype and itype != "INTERVAL":
+                itype = "ACTIVE"
+            else:
+                itype = "AUTO"
+
             dist_m = float(item.get("distance_m") or item.get("distance") or 0.0)
             dur_s = float(item.get("duration_s") or item.get("movingDuration") or item.get("duration") or 0.0)
-            if dist_m <= 5.0 and dur_s <= 2.0:
+            elap_s = float(item.get("elapsed_s") or item.get("elapsedDuration") or dur_s)
+            if item.get("pause_s") is not None:
+                pause_s = max(0.0, float(item.get("pause_s") or 0.0))
+            elif item.get("pauseTime") is not None:
+                pause_s = max(0.0, float(item.get("pauseTime") or 0.0) / 100.0)
+            else:
+                pause_s = max(0.0, elap_s - dur_s)
+            if elap_s < dur_s + pause_s and item.get("elapsed_s") is None and item.get("elapsedDuration") is None:
+                elap_s = dur_s + pause_s
+
+            if dist_m <= 5.0 and dur_s <= 2.0 and not (itype == "RECOVERY" and (dur_s >= 10.0 or pause_s >= 10.0)) and pause_s <= 5.0:
                 continue
             p_sec = item.get("pace_sec")
             if p_sec is None:
@@ -497,17 +519,6 @@ def _extract_normalized_splits(
             avg_hr = item.get("avg_hr") or item.get("averageHR") or item.get("avgHr")
             max_hr = item.get("max_hr") or item.get("maxHR") or item.get("maxHr")
             cad = item.get("avg_cadence") or item.get("averageRunCadence") or item.get("avgCadence")
-            itype = str(item.get("intensity_type") or item.get("intensityType") or "AUTO").upper()
-            if "WARMUP" in itype:
-                itype = "WARMUP"
-            elif "COOLDOWN" in itype:
-                itype = "COOLDOWN"
-            elif "RECOVERY" in itype or "REST" in itype:
-                itype = "RECOVERY"
-            elif "ACTIVE" in itype and itype != "INTERVAL":
-                itype = "ACTIVE"
-            else:
-                itype = "AUTO"
 
             start_km = round(cum_km, 2)
             cum_km += dist_m / 1000.0
@@ -520,6 +531,8 @@ def _extract_normalized_splits(
                 "distance_m": round(dist_m, 1),
                 "distance_km": round(dist_m / 1000.0, 2),
                 "duration_s": round(dur_s, 1),
+                "elapsed_s": round(max(elap_s, dur_s), 1),
+                "pause_s": round(pause_s, 1),
                 "pace_sec": int(p_sec) if p_sec is not None else None,
                 "pace_str": fmt_pace_sec(p_sec),
                 "gap_sec": int(gap_sec) if gap_sec is not None else None,
@@ -592,6 +605,8 @@ def _extract_normalized_splits(
                     "distance_m": round(seg_dist_m, 1),
                     "distance_km": round(seg_dist_m / 1000.0, 2),
                     "duration_s": round(dur_s, 1),
+                    "elapsed_s": round(dur_s, 1),
+                    "pause_s": 0.0,
                     "pace_sec": p_sec,
                     "pace_str": fmt_pace_sec(p_sec),
                     "gap_sec": gap_s,
@@ -622,6 +637,8 @@ def _extract_normalized_splits(
                     "distance_m": round(rem_m, 1),
                     "distance_km": round(rem_m / 1000.0, 2),
                     "duration_s": round(dur_s, 1),
+                    "elapsed_s": round(dur_s, 1),
+                    "pause_s": 0.0,
                     "pace_sec": p_sec,
                     "pace_str": fmt_pace_sec(p_sec),
                     "gap_sec": p_sec,
@@ -781,6 +798,540 @@ def _has_explicit_interval_intent(
     return False
 
 
+def _extract_pause_summary(
+    activity: Dict[str, Any],
+    primary_laps: List[Dict[str, Any]],
+    telemetry: List[Dict[str, Any]],
+    track_data: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Extracts deduplicated pause events and total pause duration from track/laps/telemetry/header."""
+    events: List[Dict[str, Any]] = []
+
+    def _add_event(at_km: float, pause_s: float, elapsed_s: Optional[float] = None) -> None:
+        if pause_s < 15.0:
+            return
+        for ex in events:
+            if abs(ex["at_km"] - at_km) <= 0.08:
+                if pause_s > ex["pause_s"]:
+                    ex["pause_s"] = round(pause_s, 1)
+                if ex.get("elapsed_s") is None and elapsed_s is not None:
+                    ex["elapsed_s"] = round(elapsed_s, 1)
+                return
+        events.append({
+            "at_km": round(float(at_km), 2),
+            "pause_s": round(float(pause_s), 1),
+            "elapsed_s": round(float(elapsed_s), 1) if elapsed_s is not None else None,
+        })
+
+    td_pauses = track_data.get("pause_events") if isinstance(track_data, dict) else None
+    if isinstance(td_pauses, list):
+        for pe in td_pauses:
+            if not isinstance(pe, dict):
+                continue
+            ps = float(pe.get("pause_s") or 0.0)
+            ak = float(pe.get("at_km") or 0.0)
+            es = float(pe["elapsed_s"]) if pe.get("elapsed_s") is not None else None
+            _add_event(ak, ps, es)
+
+    for l in primary_laps or []:
+        lp_ps = float(l.get("pause_s") or 0.0)
+        if lp_ps >= 15.0:
+            _add_event(float(l.get("end_km") or 0.0), lp_ps, None)
+
+    if not td_pauses and len(telemetry) >= 2:
+        for idx in range(1, len(telemetry)):
+            prev_pt = telemetry[idx - 1]
+            curr_pt = telemetry[idx]
+            ep = prev_pt.get("elapsed_s")
+            ec = curr_pt.get("elapsed_s")
+            if ep is None or ec is None or float(ec) <= float(ep):
+                continue
+            ep_f, ec_f = float(ep), float(ec)
+            dp = float(prev_pt.get("dist_km") or 0.0)
+            dc = float(curr_pt.get("dist_km") or 0.0)
+            mp = prev_pt.get("moving_s")
+            mc = curr_pt.get("moving_s")
+            if mp is not None and mc is not None:
+                extra_p = (ec_f - ep_f) - max(0.0, float(mc) - float(mp))
+                if extra_p >= 15.0:
+                    _add_event(dp, extra_p, ep_f)
+            elif (ec_f - ep_f) >= 18.0 and abs(dc - dp) <= 0.025:
+                _add_event(dp, ec_f - ep_f, ep_f)
+
+    events.sort(key=lambda x: x["at_km"])
+    events_total = sum(e["pause_s"] for e in events)
+    header_mov = float(activity.get("moving_time_seconds") or 0.0)
+    header_elp = float(activity.get("elapsed_time_seconds") or 0.0)
+    header_pause = max(0.0, header_elp - header_mov) if (header_elp > header_mov > 0) else 0.0
+    total_pause_s = int(round(max(events_total, header_pause)))
+    return {
+        "total_pause_s": total_pause_s,
+        "pause_count": len(events),
+        "pauses": events,
+    }
+
+
+def _build_interval_phase_result(
+    work_reps: List[Dict[str, Any]],
+    rest_reps: List[Dict[str, Any]],
+    telemetry: List[Dict[str, Any]],
+    *,
+    start_km: float,
+    end_km: float,
+    label: str,
+    rest_mode: str,
+    avg_rest_sec: Optional[int],
+    detection_source: str,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Builds unified interval phase aggregate + interval_detail metadata."""
+    work_agg = _aggregate_laps(work_reps, "intervals", label, telemetry)
+    rest_agg = _aggregate_laps(rest_reps, "recovery", "🫧 间歇恢复", telemetry) if rest_reps else {}
+    rep_paces = [l["pace_str"].replace("/km", "") for l in work_reps if l.get("pace_sec")]
+    rep_secs = [int(l["pace_sec"]) for l in work_reps if l.get("pace_sec")]
+    fade_s = (rep_secs[-1] - rep_secs[0]) if len(rep_secs) >= 2 else 0
+    hr_drop = (
+        (work_agg["steady_hr"] - rest_agg["avg_hr"])
+        if (work_agg.get("steady_hr") and rest_agg.get("avg_hr"))
+        else None
+    )
+    if rest_mode == "paused" and avg_rest_sec is not None:
+        rest_pace_disp = f"停表休 {avg_rest_sec}秒"
+    elif rest_mode == "standing" and avg_rest_sec is not None:
+        rest_pace_disp = f"原地休 {avg_rest_sec}秒"
+    else:
+        rest_pace_disp = rest_agg.get("pace_str") or "—"
+
+    avg_rep_km = round(
+        sum(float(x.get("distance_m") or 0.0) for x in work_reps) / max(1, len(work_reps)) / 1000.0,
+        2,
+    )
+    interval_meta = {
+        "rep_count": len(work_reps),
+        "avg_rep_km": avg_rep_km,
+        "work_pace_sec": work_agg["pace_sec"],
+        "work_pace_str": work_agg["pace_str"],
+        "work_steady_hr": work_agg["steady_hr"],
+        "rest_pace_str": rest_pace_disp,
+        "rest_avg_hr": rest_agg.get("avg_hr"),
+        "hr_recovery_drop": hr_drop,
+        "rep_paces": rep_paces[:12],
+        "fade_sec": fade_s,
+        "rest_mode": rest_mode,
+        "avg_rest_sec": avg_rest_sec,
+        "detection_source": detection_source,
+    }
+    work_agg["start_km"] = round(float(start_km), 2)
+    work_agg["end_km"] = round(float(end_km), 2)
+    work_agg["range_str"] = f"{round(work_agg['start_km'], 1)}~{round(work_agg['end_km'], 1)}km"
+    work_agg["interval_detail"] = interval_meta
+    return work_agg, interval_meta
+
+
+def _telemetry_bout_to_lap(
+    pts: List[Dict[str, Any]],
+    lap_index: int,
+    intensity_type: str = "AUTO",
+) -> Optional[Dict[str, Any]]:
+    if len(pts) < 2:
+        return None
+    start_km = float(pts[0].get("dist_km") or 0.0)
+    end_km = float(pts[-1].get("dist_km") or start_km)
+    dist_m = max(0.0, (end_km - start_km) * 1000.0)
+
+    mov_vals = [float(p["moving_s"]) for p in pts if p.get("moving_s") is not None]
+    elap_vals = [float(p["elapsed_s"]) for p in pts if p.get("elapsed_s") is not None]
+    paces = [int(p["pace_sec"]) for p in pts if p.get("pace_sec") is not None]
+    hrs = [int(p["hr"]) for p in pts if p.get("hr") is not None]
+    elevs = [float(p["elevation_m"]) for p in pts if p.get("elevation_m") is not None]
+
+    if len(mov_vals) >= 2 and mov_vals[-1] > mov_vals[0]:
+        dur_s = mov_vals[-1] - mov_vals[0]
+    elif len(elap_vals) >= 2 and elap_vals[-1] > elap_vals[0]:
+        dur_s = elap_vals[-1] - elap_vals[0]
+    elif paces and dist_m > 10.0:
+        dur_s = (sum(paces) / len(paces)) * (dist_m / 1000.0)
+    else:
+        return None
+
+    if dist_m >= 30.0 and dur_s > 0:
+        p_sec = int(round(dur_s / (dist_m / 1000.0)))
+    elif paces:
+        p_sec = int(round(sum(paces) / len(paces)))
+    else:
+        p_sec = None
+    if p_sec is not None and not (90 <= p_sec <= 1200):
+        p_sec = None
+
+    eg = sum(max(0.0, b - a) for a, b in zip(elevs, elevs[1:])) if len(elevs) >= 2 else 0.0
+    el = sum(max(0.0, a - b) for a, b in zip(elevs, elevs[1:])) if len(elevs) >= 2 else 0.0
+    return {
+        "lap_index": lap_index,
+        "start_km": round(start_km, 2),
+        "end_km": round(end_km, 2),
+        "distance_m": round(dist_m, 1),
+        "distance_km": round(dist_m / 1000.0, 2),
+        "duration_s": round(dur_s, 1),
+        "elapsed_s": round(dur_s, 1),
+        "pause_s": 0.0,
+        "pace_sec": p_sec,
+        "pace_str": fmt_pace_sec(p_sec),
+        "gap_sec": compute_gap_sec(p_sec, dist_m, eg, el) if p_sec else None,
+        "avg_hr": int(round(sum(hrs) / len(hrs))) if hrs else None,
+        "max_hr": max(hrs) if hrs else None,
+        "avg_cadence": None,
+        "elev_gain_m": round(eg, 1),
+        "elev_loss_m": round(el, 1),
+        "intensity_type": intensity_type,
+    }
+
+
+def _detect_telemetry_intervals(
+    telemetry: List[Dict[str, Any]],
+    pause_events: List[Dict[str, Any]],
+    *,
+    range_start_km: float,
+    range_end_km: float,
+    is_explicit_interval: bool,
+    aerobic_ceiling: float,
+) -> Optional[Tuple[Dict[str, Any], Dict[str, Any]]]:
+    """Detects unlapped short intervals via telemetry pause gaps or pace square-wave alternation."""
+    core_pts = [
+        p for p in telemetry
+        if p.get("dist_km") is not None
+        and float(p["dist_km"]) >= range_start_km - 0.02
+        and float(p["dist_km"]) <= range_end_km + 0.02
+    ]
+    if len(core_pts) < 16:
+        return None
+
+    # Sub-branch A: Telemetry pause-separated intervals (e.g. 5x800m + 90s watch pause, auto-1km lap only)
+    in_range_pauses: List[Dict[str, Any]] = [
+        pe for pe in (pause_events or [])
+        if range_start_km + 0.15 <= float(pe.get("at_km") or 0.0) <= range_end_km - 0.05
+        and 25.0 <= float(pe.get("pause_s") or 0.0) <= 540.0
+    ]
+    if not in_range_pauses:
+        for idx in range(1, len(core_pts)):
+            prev_pt, curr_pt = core_pts[idx - 1], core_pts[idx]
+            ep, ec = prev_pt.get("elapsed_s"), curr_pt.get("elapsed_s")
+            if ep is None or ec is None or float(ec) <= float(ep):
+                continue
+            ep_f, ec_f = float(ep), float(ec)
+            dp, dc = float(prev_pt["dist_km"]), float(curr_pt["dist_km"])
+            mp, mc = prev_pt.get("moving_s"), curr_pt.get("moving_s")
+            ps = None
+            if mp is not None and mc is not None:
+                extra = (ec_f - ep_f) - max(0.0, float(mc) - float(mp))
+                if 25.0 <= extra <= 540.0:
+                    ps = extra
+            elif 25.0 <= (ec_f - ep_f) <= 540.0 and abs(dc - dp) <= 0.03:
+                ps = ec_f - ep_f
+            if ps is not None:
+                in_range_pauses.append({"at_km": round(dp, 2), "pause_s": round(ps, 1)})
+
+    if len(in_range_pauses) >= 2:
+        p_kms = sorted(float(p["at_km"]) for p in in_range_pauses)
+        bouts_pts: List[List[Dict[str, Any]]] = []
+        cur_bout: List[Dict[str, Any]] = []
+        cut_idx = 0
+        for pt in core_pts:
+            dk = float(pt["dist_km"])
+            cur_bout.append(pt)
+            if cut_idx < len(p_kms) and dk >= p_kms[cut_idx] - 0.01:
+                bouts_pts.append(cur_bout)
+                cur_bout = [pt]
+                cut_idx += 1
+        if len(cur_bout) >= 2:
+            bouts_pts.append(cur_bout)
+
+        work_bouts = []
+        for idx, b_pts in enumerate(bouts_pts, start=1):
+            lap_b = _telemetry_bout_to_lap(b_pts, idx, "ACTIVE")
+            if lap_b and 200.0 <= float(lap_b["distance_m"]) <= 3500.0 and lap_b.get("pace_sec"):
+                work_bouts.append(lap_b)
+
+        if len(work_bouts) >= 3 and len(in_range_pauses) >= len(work_bouts) - 1:
+            p_vals = [float(x["pause_s"]) for x in in_range_pauses]
+            min_p, max_p = min(p_vals), max(p_vals)
+            d_vals = [float(x["distance_m"]) for x in work_bouts]
+            min_d, max_d = min(d_vals), max(d_vals)
+            wp_vals = [int(x["pace_sec"]) for x in work_bouts if x.get("pace_sec")]
+            avg_wp = sum(wp_vals) / len(wp_vals) if wp_vals else 999
+            wp_spread = (max(wp_vals) - min(wp_vals)) if len(wp_vals) >= 2 else 999
+            hr_vals = [int(x["avg_hr"]) for x in work_bouts if x.get("avg_hr")]
+            avg_hr = (sum(hr_vals) / len(hr_vals)) if hr_vals else None
+
+            pause_ok = max_p <= max(min_p * 4.0, min_p + 180.0)
+            dist_ok = (max_d / max(1.0, min_d) <= 1.35) or is_explicit_interval
+            pace_ok = avg_wp <= (360 if is_explicit_interval else 320) and wp_spread <= 30
+            hr_ok = bool(is_explicit_interval or avg_hr is None or avg_hr >= aerobic_ceiling - 8)
+            if pause_ok and dist_ok and pace_ok and hr_ok:
+                avg_rest = int(round(sum(p_vals) / len(p_vals)))
+                return _build_interval_phase_result(
+                    work_bouts,
+                    [],
+                    telemetry,
+                    start_km=work_bouts[0]["start_km"],
+                    end_km=work_bouts[-1]["end_km"],
+                    label=f"⚡ 间歇主课 ({len(work_bouts)}组)",
+                    rest_mode="paused",
+                    avg_rest_sec=avg_rest,
+                    detection_source="telemetry_pause",
+                )
+
+    # Sub-branch B: Telemetry Pace Square-Wave Alternation (e.g. 6x400m fast + 200m jog with 1km auto-laps)
+    pace_pts = [p for p in core_pts if p.get("pace_sec") is not None]
+    if len(pace_pts) < 20:
+        return None
+    raw_paces = [int(p["pace_sec"]) for p in pace_pts]
+    smoothed: List[int] = []
+    for i in range(len(raw_paces)):
+        win = sorted(raw_paces[max(0, i - 1): min(len(raw_paces), i + 2)])
+        smoothed.append(win[len(win) // 2])
+    s_sorted = sorted(smoothed)
+    p25 = s_sorted[max(0, int((len(s_sorted) - 1) * 0.25))]
+    p80 = s_sorted[max(0, int((len(s_sorted) - 1) * 0.80))]
+    if (p80 - p25) < 45 or p25 > (350 if is_explicit_interval else 315):
+        return None
+
+    cut = p25 + int((p80 - p25) * 0.45)
+    raw_runs: List[Tuple[str, List[Dict[str, Any]]]] = []
+    for pt, sp in zip(pace_pts, smoothed):
+        flag = "F" if sp <= cut else "S"
+        if not raw_runs or raw_runs[-1][0] != flag:
+            raw_runs.append((flag, [pt]))
+        else:
+            raw_runs[-1][1].append(pt)
+
+    # Merge micro-blips (< 45m) into previous run and coalesce adjacent matching runs
+    cleaned_runs: List[Tuple[str, List[Dict[str, Any]]]] = []
+    for flag, r_pts in raw_runs:
+        span_km = max(0.0, float(r_pts[-1]["dist_km"]) - float(r_pts[0]["dist_km"]))
+        if cleaned_runs and span_km < 0.045:
+            cleaned_runs[-1][1].extend(r_pts)
+        elif cleaned_runs and cleaned_runs[-1][0] == flag:
+            cleaned_runs[-1][1].extend(r_pts)
+        else:
+            cleaned_runs.append((flag, list(r_pts)))
+
+    fast_bouts: List[Dict[str, Any]] = []
+    slow_bouts: List[Dict[str, Any]] = []
+    seq_labels: List[str] = []
+    idx_counter = 1
+    for flag, r_pts in cleaned_runs:
+        lap_b = _telemetry_bout_to_lap(r_pts, idx_counter, "ACTIVE" if flag == "F" else "RECOVERY")
+        if not lap_b:
+            continue
+        dm = float(lap_b["distance_m"])
+        ds = float(lap_b["duration_s"])
+        if flag == "F" and dm >= 150.0:
+            fast_bouts.append(lap_b)
+            seq_labels.append("F")
+            idx_counter += 1
+        elif flag == "S" and (dm >= 80.0 or ds >= 25.0):
+            slow_bouts.append(lap_b)
+            seq_labels.append("S")
+            idx_counter += 1
+
+    min_fast = 3 if is_explicit_interval else 4
+    if len(fast_bouts) < min_fast or len(slow_bouts) < len(fast_bouts) - 1:
+        return None
+    # Verify alternating F/S transitions
+    transitions = sum(1 for a, b in zip(seq_labels, seq_labels[1:]) if a != b)
+    if transitions < (len(fast_bouts) * 2 - 2):
+        return None
+
+    f_dists = [float(b["distance_m"]) for b in fast_bouts]
+    avg_fast_km = (sum(f_dists) / len(f_dists)) / 1000.0
+    f_paces = [int(b["pace_sec"]) for b in fast_bouts if b.get("pace_sec")]
+    s_paces = [int(b["pace_sec"]) for b in slow_bouts if b.get("pace_sec")]
+    if not f_paces or not s_paces:
+        return None
+    avg_fp = sum(f_paces) / len(f_paces)
+    avg_sp = sum(s_paces) / len(s_paces)
+    f_spread = max(f_paces) - min(f_paces)
+    f_hrs = [int(b["avg_hr"]) for b in fast_bouts if b.get("avg_hr")]
+    avg_f_hr = (sum(f_hrs) / len(f_hrs)) if f_hrs else None
+
+    if not (0.18 <= avg_fast_km <= 2.2):
+        return None
+    if (max(f_dists) / max(1.0, min(f_dists)) > 1.45) and not is_explicit_interval:
+        return None
+    if f_spread > 28 or (avg_sp - avg_fp) < 45 or avg_sp > 660:
+        return None
+    if not is_explicit_interval and avg_f_hr is not None and avg_f_hr < aerobic_ceiling - 6:
+        return None
+
+    return _build_interval_phase_result(
+        fast_bouts,
+        slow_bouts,
+        telemetry,
+        start_km=fast_bouts[0]["start_km"],
+        end_km=max(fast_bouts[-1]["end_km"], slow_bouts[-1]["end_km"]),
+        label=f"⚡ 变速/间歇主课 ({len(fast_bouts)}组)",
+        rest_mode="jog",
+        avg_rest_sec=None,
+        detection_source="telemetry_wave",
+    )
+
+
+def _aggregate_bout_laps(
+    bout_laps: List[Dict[str, Any]],
+    bout_idx: int,
+) -> Optional[Dict[str, Any]]:
+    clean_laps = [l for l in bout_laps if float(l.get("distance_m") or 0.0) >= 120.0]
+    if not clean_laps:
+        return None
+    dist_m = sum(float(l.get("distance_m") or 0.0) for l in clean_laps)
+    dur_s = sum(float(l.get("duration_s") or 0.0) for l in clean_laps)
+    if dist_m < 350.0 or dur_s <= 0.0:
+        return None
+    p_sec = int(round(dur_s / (dist_m / 1000.0)))
+    eg = sum(float(l.get("elev_gain_m") or 0.0) for l in clean_laps)
+    el = sum(float(l.get("elev_loss_m") or 0.0) for l in clean_laps)
+    hr_num = sum(float(l["avg_hr"]) * float(l.get("duration_s") or 1.0) for l in clean_laps if l.get("avg_hr"))
+    hr_den = sum(float(l.get("duration_s") or 1.0) for l in clean_laps if l.get("avg_hr"))
+    avg_hr = int(round(hr_num / hr_den)) if hr_den > 0 else None
+    max_hrs = [int(l["max_hr"]) for l in clean_laps if l.get("max_hr")]
+    cads = [int(l["avg_cadence"]) for l in clean_laps if l.get("avg_cadence")]
+    return {
+        "lap_index": bout_idx,
+        "start_km": round(float(clean_laps[0].get("start_km") or 0.0), 2),
+        "end_km": round(float(clean_laps[-1].get("end_km") or 0.0), 2),
+        "distance_m": round(dist_m, 1),
+        "distance_km": round(dist_m / 1000.0, 2),
+        "duration_s": round(dur_s, 1),
+        "elapsed_s": round(dur_s, 1),
+        "pause_s": 0.0,
+        "pace_sec": p_sec,
+        "pace_str": fmt_pace_sec(p_sec),
+        "gap_sec": compute_gap_sec(p_sec, dist_m, eg, el),
+        "avg_hr": avg_hr,
+        "max_hr": max(max_hrs) if max_hrs else avg_hr,
+        "avg_cadence": int(round(sum(cads) / len(cads))) if cads else None,
+        "elev_gain_m": round(eg, 1),
+        "elev_loss_m": round(el, 1),
+        "intensity_type": "ACTIVE",
+    }
+
+
+def _detect_lap_group_pause_intervals(
+    core_laps: List[Dict[str, Any]],
+    telemetry: List[Dict[str, Any]],
+    pause_events: List[Dict[str, Any]],
+    *,
+    is_explicit_interval: bool,
+    aerobic_ceiling: float,
+) -> Optional[Tuple[Dict[str, Any], Dict[str, Any]]]:
+    """
+    Groups multi-lap (1km auto-split) work bouts separated by deliberate manual watch pauses
+    or short slow walk+pause separator laps (e.g. 2kmx4, 5kmx3).
+    """
+    n = len(core_laps)
+    if n < 4:
+        return None
+
+    bouts_raw: List[List[Dict[str, Any]]] = []
+    cur_bout: List[Dict[str, Any]] = []
+    rest_laps: List[Dict[str, Any]] = []
+    sep_pauses: List[float] = []
+
+    for i, lap in enumerate(core_laps):
+        lp_ps = float(lap.get("pause_s") or 0.0)
+        if pause_events:
+            l_end = float(lap.get("end_km") or 0.0)
+            for pe in pause_events:
+                if abs(float(pe.get("at_km") or 0.0) - l_end) <= 0.08:
+                    lp_ps = max(lp_ps, float(pe.get("pause_s") or 0.0))
+
+        dist_m = float(lap.get("distance_m") or 0.0)
+        p_sec = lap.get("pace_sec")
+        is_short_slow_rest = bool(dist_m < 350.0 and (p_sec is None or int(p_sec) >= 460))
+        is_pause_sep = (40.0 <= lp_ps <= 540.0) and (is_short_slow_rest or (dist_m >= 350.0 and i < n - 1))
+
+        if not is_pause_sep:
+            cur_bout.append(lap)
+            continue
+
+        if is_short_slow_rest:
+            if cur_bout:
+                bouts_raw.append(cur_bout)
+                cur_bout = []
+            rest_laps.append(lap)
+            sep_pauses.append(lp_ps)
+            continue
+
+        # Full moving lap carrying pause (i < n - 1): decide start-of-lap vs end-of-lap via HR drop
+        prev_hr = core_laps[i - 1].get("avg_hr") if i > 0 else None
+        curr_hr = lap.get("avg_hr")
+        start_of_lap = bool(i > 0 and prev_hr and curr_hr and (float(prev_hr) - float(curr_hr) >= 8.0))
+        if start_of_lap:
+            if cur_bout:
+                bouts_raw.append(cur_bout)
+            sep_pauses.append(lp_ps)
+            cur_bout = [lap]
+        else:
+            cur_bout.append(lap)
+            bouts_raw.append(cur_bout)
+            sep_pauses.append(lp_ps)
+            cur_bout = []
+
+    if cur_bout:
+        bouts_raw.append(cur_bout)
+
+    work_bouts: List[Dict[str, Any]] = []
+    for idx, b_laps in enumerate(bouts_raw, start=1):
+        agg = _aggregate_bout_laps(b_laps, idx)
+        if agg:
+            work_bouts.append(agg)
+
+    if len(work_bouts) < 3 or len(sep_pauses) < len(work_bouts) - 1:
+        return None
+
+    bout_kms = [float(b["distance_km"]) for b in work_bouts]
+    if any(not (0.35 <= dk <= 8.5) for dk in bout_kms):
+        return None
+
+    min_d = min(float(b["distance_m"]) for b in work_bouts)
+    max_d = max(float(b["distance_m"]) for b in work_bouts)
+    max_dist_ratio = 3.2 if is_explicit_interval else 1.55
+    if max_d / max(1.0, min_d) > max_dist_ratio:
+        return None
+
+    min_p, max_p = min(sep_pauses), max(sep_pauses)
+    if min_p < 40.0 or max_p > 540.0 or max_p > max(min_p * 4.0, min_p + 180.0):
+        return None
+
+    wp_vals = [int(b["pace_sec"]) for b in work_bouts if b.get("pace_sec")]
+    if len(wp_vals) < len(work_bouts):
+        return None
+    avg_wp = sum(wp_vals) / len(wp_vals)
+    wp_spread = max(wp_vals) - min(wp_vals)
+    max_avg_wp = 360 if is_explicit_interval else 310
+    max_wp_spread = 35 if is_explicit_interval else 28
+    if avg_wp > max_avg_wp or wp_spread > max_wp_spread:
+        return None
+
+    work_tmp = _aggregate_laps(work_bouts, "intervals", f"⚡ 间歇主课 ({len(work_bouts)}组)", telemetry)
+    w_hr = work_tmp.get("steady_hr") or work_tmp.get("avg_hr")
+    min_hr = aerobic_ceiling - (10 if is_explicit_interval else 6)
+    if w_hr is not None and w_hr < min_hr:
+        return None
+
+    avg_rest_s = int(round(sum(sep_pauses) / len(sep_pauses)))
+    return _build_interval_phase_result(
+        work_bouts,
+        rest_laps,
+        telemetry,
+        start_km=core_laps[0]["start_km"],
+        end_km=core_laps[-1]["end_km"],
+        label=f"⚡ 间歇主课 ({len(work_bouts)}组)",
+        rest_mode="paused",
+        avg_rest_sec=avg_rest_s,
+        detection_source="lap_group_pause",
+    )
+
+
 def segment_workout_phases(
     primary_laps: List[Dict[str, Any]],
     telemetry: List[Dict[str, Any]],
@@ -789,6 +1340,7 @@ def segment_workout_phases(
     is_trail: bool = False,
     is_explicit_interval: bool = False,
     aerobic_ceiling: float = 152.0,
+    pause_events: Optional[List[Dict[str, Any]]] = None,
 ) -> Tuple[List[Dict[str, Any]], Optional[Dict[str, Any]]]:
     """
     Segments a training session into ordered phases (Warm-up, Main Cruise / Progression / Intervals, Cool-down).
@@ -824,50 +1376,76 @@ def segment_workout_phases(
             phases.append(_aggregate_laps(leading_wu, "warmup", "🔥 热身激活", telemetry))
 
         work_reps = [l for l in core_laps if l.get("intensity_type") in ("ACTIVE", "AUTO")]
-        # Exclude stationary/near-zero-distance pause records (< 40m or > 13:00/km) from valid interval recovery joggers
-        valid_rest_reps = [
-            l for l in core_laps
-            if l.get("intensity_type") == "RECOVERY"
-            and float(l.get("distance_m") or 0.0) >= 40.0
-            and (l.get("pace_sec") is None or int(l["pace_sec"]) <= 780)
-        ]
+        # Support both jogging recovery reps (>=40m, <=13:00/km) and standing/walking recovery reps (15..420s)
+        valid_rest_reps = []
+        for l in core_laps:
+            if l.get("intensity_type") != "RECOVERY":
+                continue
+            d_m = float(l.get("distance_m") or 0.0)
+            dur_r = float(l.get("duration_s") or 0.0)
+            p_r_sec = l.get("pace_sec")
+            ps_r = float(l.get("pause_s") or 0.0)
+            el_r = float(l.get("elapsed_s") or dur_r)
+            eff_rest_s = max(dur_r, el_r, ps_r)
+            if d_m >= 40.0 and (p_r_sec is None or int(p_r_sec) <= 780):
+                valid_rest_reps.append(l)
+            elif (dur_r >= 15.0 or ps_r >= 15.0) and eff_rest_s <= 420.0:
+                valid_rest_reps.append(l)
+
+        standing_rest_count = sum(1 for l in valid_rest_reps if float(l.get("distance_m") or 0.0) < 40.0)
+        is_standing_rest = bool(valid_rest_reps) and standing_rest_count >= max(1, len(valid_rest_reps) / 2.0)
+
+        max_consec_work = 0
+        cur_w = 0
+        valid_rest_ids = {id(x) for x in valid_rest_reps}
+        for l in core_laps:
+            if l.get("intensity_type") in ("ACTIVE", "AUTO"):
+                cur_w += 1
+                if cur_w > max_consec_work:
+                    max_consec_work = cur_w
+            elif id(l) in valid_rest_ids:
+                cur_w = 0
+
+        min_work_reps = 2 if (is_explicit_interval or not is_standing_rest) else 3
         has_paired_recoveries = (
-            len(work_reps) >= 2
+            len(work_reps) >= min_work_reps
             and len(valid_rest_reps) >= max(1, len(work_reps) - 1)
+            and (not is_standing_rest or max_consec_work <= 1)
         )
         interval_meta: Optional[Dict[str, Any]] = None
         if has_paired_recoveries:
-            work_agg = _aggregate_laps(work_reps, "intervals", f"⚡ 间歇主课 ({len(work_reps)}组)", telemetry)
-            rest_agg = _aggregate_laps(valid_rest_reps, "recovery", "🫧 间歇慢跑/休息", telemetry)
-            w_p = work_agg.get("pace_sec") or 999
-            r_p = rest_agg.get("pace_sec") or 0
+            work_agg_tmp = _aggregate_laps(work_reps, "intervals", f"⚡ 间歇主课 ({len(work_reps)}组)", telemetry)
+            rest_agg_tmp = _aggregate_laps(valid_rest_reps, "recovery", "🫧 间歇慢跑/休息", telemetry)
+            w_p = work_agg_tmp.get("pace_sec") or 999
+            r_p = rest_agg_tmp.get("pace_sec") or 0
             # Ensure work reps are genuinely faster than recovery reps and not slow walking/hiking
             max_allowed_work_pace = 400 if is_explicit_interval else 360
-            if w_p <= max_allowed_work_pace and (r_p == 0 or r_p - w_p >= 15):
-                rep_paces = [l["pace_str"].replace("/km", "") for l in work_reps if l.get("pace_sec")]
-                rep_secs = [int(l["pace_sec"]) for l in work_reps if l.get("pace_sec")]
-                fade_s = (rep_secs[-1] - rep_secs[0]) if len(rep_secs) >= 2 else 0
-                hr_drop = (
-                    (work_agg["steady_hr"] - rest_agg["avg_hr"])
-                    if (work_agg.get("steady_hr") and rest_agg.get("avg_hr"))
+            rest_pace_ok = is_standing_rest or r_p == 0 or (r_p - w_p >= 15)
+            if w_p <= max_allowed_work_pace and rest_pace_ok:
+                avg_rest_s = (
+                    int(
+                        round(
+                            sum(
+                                max(float(x.get("duration_s") or 0.0), float(x.get("pause_s") or 0.0), float(x.get("elapsed_s") or 0.0))
+                                for x in valid_rest_reps
+                            )
+                            / len(valid_rest_reps)
+                        )
+                    )
+                    if is_standing_rest
                     else None
                 )
-                interval_meta = {
-                    "rep_count": len(work_reps),
-                    "avg_rep_km": round(sum(float(x["distance_m"]) for x in work_reps) / len(work_reps) / 1000.0, 2),
-                    "work_pace_sec": work_agg["pace_sec"],
-                    "work_pace_str": work_agg["pace_str"],
-                    "work_steady_hr": work_agg["steady_hr"],
-                    "rest_pace_str": rest_agg["pace_str"],
-                    "rest_avg_hr": rest_agg["avg_hr"],
-                    "hr_recovery_drop": hr_drop,
-                    "rep_paces": rep_paces[:12],
-                    "fade_sec": fade_s,
-                }
-                work_agg["start_km"] = round(float(core_laps[0]["start_km"]), 2)
-                work_agg["end_km"] = round(float(core_laps[-1]["end_km"]), 2)
-                work_agg["range_str"] = f"{round(work_agg['start_km'], 1)}~{round(work_agg['end_km'], 1)}km"
-                work_agg["interval_detail"] = interval_meta
+                work_agg, interval_meta = _build_interval_phase_result(
+                    work_reps,
+                    valid_rest_reps,
+                    telemetry,
+                    start_km=core_laps[0]["start_km"],
+                    end_km=core_laps[-1]["end_km"],
+                    label=f"⚡ 间歇主课 ({len(work_reps)}组)",
+                    rest_mode="standing" if is_standing_rest else "jog",
+                    avg_rest_sec=avg_rest_s,
+                    detection_source="watch_tags",
+                )
                 phases.append(work_agg)
 
         if interval_meta is None and core_laps:
@@ -1019,31 +1597,92 @@ def segment_workout_phases(
                 # Unlabeled laps must not be low-HR Zone 1/2 easy jogging masquerading as intervals
                 hr_ok = bool(is_explicit_interval or w_hr is None or w_hr >= aerobic_ceiling - 10)
                 if hr_ok:
-                    rep_paces = [l["pace_str"].replace("/km", "") for l in fast_laps if l.get("pace_sec")]
-                    rep_secs = [int(l["pace_sec"]) for l in fast_laps if l.get("pace_sec")]
-                    fade_s = (rep_secs[-1] - rep_secs[0]) if len(rep_secs) >= 2 else 0
-                    hr_drop = (
-                        (work_agg["steady_hr"] - rest_agg["avg_hr"])
-                        if (work_agg.get("steady_hr") and rest_agg.get("avg_hr"))
-                        else None
+                    work_agg, interval_meta = _build_interval_phase_result(
+                        fast_laps,
+                        slow_laps,
+                        telemetry,
+                        start_km=core_laps[0]["start_km"],
+                        end_km=core_laps[-1]["end_km"],
+                        label=f"⚡ 变速/间歇主课 ({len(fast_laps)}组)",
+                        rest_mode="jog",
+                        avg_rest_sec=None,
+                        detection_source="lap_alternation",
                     )
-                    interval_meta = {
-                        "rep_count": len(fast_laps),
-                        "avg_rep_km": round(sum(float(x["distance_m"]) for x in fast_laps) / len(fast_laps) / 1000.0, 2),
-                        "work_pace_sec": work_agg["pace_sec"],
-                        "work_pace_str": work_agg["pace_str"],
-                        "work_steady_hr": work_agg["steady_hr"],
-                        "rest_pace_str": rest_agg["pace_str"],
-                        "rest_avg_hr": rest_agg["avg_hr"],
-                        "hr_recovery_drop": hr_drop,
-                        "rep_paces": rep_paces[:12],
-                        "fade_sec": fade_s,
-                    }
-                    work_agg["start_km"] = round(float(core_laps[0]["start_km"]), 2)
-                    work_agg["end_km"] = round(float(core_laps[-1]["end_km"]), 2)
-                    work_agg["range_str"] = f"{round(work_agg['start_km'], 1)}~{round(work_agg['end_km'], 1)}km"
-                    work_agg["interval_detail"] = interval_meta
                     phases.append(work_agg)
+
+    # 2C-bis. Manual-Lap + Watch-Pause "停表休" Intervals (regular work laps separated by >= 25s watch pauses)
+    if interval_meta is None and not is_trail and len(core_laps) >= 3:
+        lap_pauses: List[float] = []
+        for l in core_laps:
+            lp_ps = float(l.get("pause_s") or 0.0)
+            if lp_ps < 25.0 and pause_events:
+                l_end = float(l.get("end_km") or 0.0)
+                for pe in pause_events:
+                    if abs(float(pe.get("at_km") or 0.0) - l_end) <= 0.08:
+                        lp_ps = max(lp_ps, float(pe.get("pause_s") or 0.0))
+            lap_pauses.append(lp_ps)
+
+        paused_vals = [p for p in lap_pauses if 25.0 <= p <= 360.0]
+        min_required_pauses = max(2, len(core_laps) - 1)
+        if len(paused_vals) >= min_required_pauses:
+            min_p, max_p = min(paused_vals), max(paused_vals)
+            rep_dists = [float(l.get("distance_m") or 0.0) for l in core_laps]
+            min_d, max_d = min(rep_dists), max(rep_dists)
+            avg_rep_km = (sum(rep_dists) / len(rep_dists)) / 1000.0
+            rep_paces = [int(l.get("gap_sec") or l["pace_sec"]) for l in core_laps if (l.get("gap_sec") or l.get("pace_sec"))]
+            if (
+                len(rep_paces) >= len(core_laps) - 1
+                and rep_paces
+                and max_p <= max(min_p * 3.0, min_p + 90.0)
+                and 0.20 <= avg_rep_km <= 3.5
+                and ((max_d / max(1.0, min_d) <= 1.35) or is_explicit_interval)
+            ):
+                avg_wp = sum(rep_paces) / len(rep_paces)
+                wp_spread = max(rep_paces) - min(rep_paces)
+                work_tmp = _aggregate_laps(core_laps, "intervals", f"⚡ 间歇主课 ({len(core_laps)}组)", telemetry)
+                w_hr = work_tmp.get("steady_hr") or work_tmp.get("avg_hr")
+                hr_ok = bool(is_explicit_interval or w_hr is None or w_hr >= aerobic_ceiling - 8)
+                if avg_wp <= (360 if is_explicit_interval else 325) and wp_spread <= 28 and hr_ok:
+                    avg_rest_s = int(round(sum(paused_vals) / len(paused_vals)))
+                    work_agg, interval_meta = _build_interval_phase_result(
+                        core_laps,
+                        [],
+                        telemetry,
+                        start_km=core_laps[0]["start_km"],
+                        end_km=core_laps[-1]["end_km"],
+                        label=f"⚡ 间歇主课 ({len(core_laps)}组)",
+                        rest_mode="paused",
+                        avg_rest_sec=avg_rest_s,
+                        detection_source="lap_pause",
+                    )
+                    phases.append(work_agg)
+
+    # 2C-group. Multi-Lap Pause-Separated Intervals (e.g. auto-1km 2kmx4 or 5kmx3 with watch pauses)
+    if interval_meta is None and not is_trail and len(core_laps) >= 4:
+        grp_res = _detect_lap_group_pause_intervals(
+            core_laps,
+            telemetry,
+            pause_events or [],
+            is_explicit_interval=is_explicit_interval,
+            aerobic_ceiling=aerobic_ceiling,
+        )
+        if grp_res:
+            work_agg, interval_meta = grp_res
+            phases.append(work_agg)
+
+    # 2C-ter. Telemetry Fallback for Unlapped Auto-1km Short Intervals (400m/800m repeats)
+    if interval_meta is None and not is_trail and len(telemetry) >= 16 and core_laps:
+        tel_res = _detect_telemetry_intervals(
+            telemetry,
+            pause_events or [],
+            range_start_km=float(core_laps[0].get("start_km") or 0.0),
+            range_end_km=float(core_laps[-1].get("end_km") or 0.0),
+            is_explicit_interval=is_explicit_interval,
+            aerobic_ceiling=aerobic_ceiling,
+        )
+        if tel_res:
+            work_agg, interval_meta = tel_res
+            phases.append(work_agg)
 
     # 2D. Non-interval Core: Check Progression vs Steady Cruise vs Late Fade
     # Filter out single-lap pause outliers (e.g. traffic light / water stop > fast_ref_sec + 75s) when comparing thirds
@@ -1333,6 +1972,7 @@ def analyze_activity_segments(
     is_track = _detect_track_loop(track_data, dist_km)
 
     primary_laps, km_splits, telemetry = _extract_normalized_splits(activity, track_data)
+    pause_summary = _extract_pause_summary(activity, primary_laps, telemetry, track_data)
 
     # ── MODE 1: Preset Race Diagnosis (strictly for user's preset races) ──
     if preset_race:
@@ -1349,6 +1989,7 @@ def analyze_activity_segments(
             "race_diagnosis": race_diag,
             "plan_comparison": None,
             "km_splits": (km_splits or primary_laps)[:50],
+            "pause_summary": pause_summary,
             "concise_critique": race_diag["concise_critique"],
         }
 
@@ -1397,6 +2038,7 @@ def analyze_activity_segments(
         is_trail=is_trail,
         is_explicit_interval=is_explicit_interval,
         aerobic_ceiling=aerobic_ceiling,
+        pause_events=pause_summary["pauses"],
     )
 
     # Fallback single-phase when activity only has summary metrics (e.g. screenshot import without splits)
@@ -1557,8 +2199,17 @@ def analyze_activity_segments(
             mp["status_tag"] = pace_status
             if interval_meta and mp["phase_type"] == "intervals":
                 reps_txt = " / ".join(interval_meta["rep_paces"][:6])
+                rest_note = (
+                    f"，组间停表休 {interval_meta['avg_rest_sec']}秒"
+                    if interval_meta.get("rest_mode") == "paused" and interval_meta.get("avg_rest_sec")
+                    else (
+                        f"，组间原地休 {interval_meta['avg_rest_sec']}秒"
+                        if interval_meta.get("rest_mode") == "standing" and interval_meta.get("avg_rest_sec")
+                        else ""
+                    )
+                )
                 mp["comment"] = (
-                    f"快跑组均速 {interval_meta['work_pace_str']}（各组：{reps_txt}）"
+                    f"快跑组均速 {interval_meta['work_pace_str']}（各组：{reps_txt}）{rest_note}"
                     + (f"，组间心率回落 {interval_meta['hr_recovery_drop']}bpm。" if interval_meta.get("hr_recovery_drop") else "。")
                 )
             else:
@@ -1627,6 +2278,7 @@ def analyze_activity_segments(
             "plan_comparison": plan_comp,
             "race_diagnosis": None,
             "km_splits": (km_splits or primary_laps)[:50],
+            "pause_summary": pause_summary,
             "concise_critique": concise_critique,
         }
 
@@ -1687,7 +2339,16 @@ def analyze_activity_segments(
         elif ptype == "intervals" and interval_meta:
             p["status_tag"] = f"⚡ {interval_meta['rep_count']}组高质量刺激"
             reps_txt = " / ".join(interval_meta["rep_paces"][:6])
-            p["comment"] = f"快跑均速 {interval_meta['work_pace_str']}（{reps_txt}），有效刺激最大摄氧量与步频神经募集。"
+            rest_note = (
+                f"，组间停表休 {interval_meta['avg_rest_sec']}秒"
+                if interval_meta.get("rest_mode") == "paused" and interval_meta.get("avg_rest_sec")
+                else (
+                    f"，组间原地休 {interval_meta['avg_rest_sec']}秒"
+                    if interval_meta.get("rest_mode") == "standing" and interval_meta.get("avg_rest_sec")
+                    else ""
+                )
+            )
+            p["comment"] = f"快跑均速 {interval_meta['work_pace_str']}（{reps_txt}）{rest_note}，有效刺激最大摄氧量与步频神经募集。"
         elif ptype == "progression":
             p["status_tag"] = "🚀 后程提速"
             p["comment"] = f"后段提速至 {p['pace_str']}" + (f"（稳态心率 {p['steady_hr']}bpm），抗疲劳收尾极佳。" if p.get("steady_hr") else "，余力充沛。")
@@ -1741,5 +2402,6 @@ def analyze_activity_segments(
         "plan_comparison": None,
         "race_diagnosis": None,
         "km_splits": (km_splits or primary_laps)[:50],
+        "pause_summary": pause_summary,
         "concise_critique": concise_critique,
     }

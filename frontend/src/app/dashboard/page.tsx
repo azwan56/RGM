@@ -1428,7 +1428,7 @@ export default function DashboardPage() {
                   {
                     label: "本周目标",
                     cur: Number(weeklyProgress.current_week_km ?? 0),
-                    tgt: Number(weeklyProgress.target_week_km ?? 50),
+                    tgt: Number(weeklyProgress.target_week_km ?? 0),
                     pct: Number(weeklyProgress.progress_pct ?? 0),
                     color: "#FC4C02",
                     unit: "km",
@@ -1436,7 +1436,7 @@ export default function DashboardPage() {
                   {
                     label: `${currentMonthNow}月目标`,
                     cur: Number(dashboardData?.progress?.current_month_km ?? 0),
-                    tgt: Number(dashboardData?.progress?.target_month_km ?? 200),
+                    tgt: Number(dashboardData?.progress?.target_month_km ?? 0),
                     pct: Number(dashboardData?.progress?.progress_pct ?? 0),
                     color: "#10B981",
                     unit: "km",
@@ -1444,7 +1444,7 @@ export default function DashboardPage() {
                   {
                     label: "全年目标",
                     cur: Math.round(Number(yearlyStats.total_km ?? 0)),
-                    tgt: Math.round(Number(yearlyStats.target_year_km ?? 2400)),
+                    tgt: Math.round(Number(yearlyStats.target_year_km ?? 0)),
                     pct: Number(yearlyStats.progress_pct ?? 0),
                     color: "#38BDF8",
                     unit: "km",
@@ -1607,7 +1607,7 @@ export default function DashboardPage() {
                     {(activeGoalTab === "week"
                       ? [
                           { label: "本周已跑", value: `${weeklyProgress.current_week_km ?? 0} km`, cls: "text-emerald-400" },
-                          { label: "周度目标", value: `${weeklyProgress.target_week_km ?? 50} km`, cls: "text-white" },
+                          { label: "周度目标", value: `${weeklyProgress.target_week_km ?? 0} km`, cls: "text-white" },
                           { label: "剩余里程", value: `${weeklyProgress.remaining_km ?? 0} km`, cls: "text-zinc-300" },
                           { label: "日均需跑", value: `${weeklyProgress.daily_required_km ?? 0} km`, cls: "text-amber-400" },
                         ]
@@ -1620,7 +1620,7 @@ export default function DashboardPage() {
                           },
                           {
                             label: "月度目标",
-                            value: `${dashboardData?.progress?.target_month_km ?? 200} km`,
+                            value: `${dashboardData?.progress?.target_month_km ?? 0} km`,
                             cls: "text-white",
                           },
                           {
@@ -1636,7 +1636,7 @@ export default function DashboardPage() {
                         ]
                       : [
                           { label: "累计跑量", value: `${yearlyStats.total_km ?? 0} km`, cls: "text-rose-400" },
-                          { label: "年度目标", value: `${yearlyStats.target_year_km ?? 2400} km`, cls: "text-white" },
+                          { label: "年度目标", value: `${yearlyStats.target_year_km ?? 0} km`, cls: "text-white" },
                           { label: "总跑次", value: `${yearlyStats.total_runs ?? 0} 次`, cls: "text-zinc-300" },
                           { label: "年终预测", value: `${yearlyStats.projected_year_km ?? 0} km`, cls: "text-emerald-400" },
                         ]
@@ -2390,15 +2390,6 @@ export default function DashboardPage() {
                           </div>
                         )}
 
-                        {mode !== "excluded" && act.captain_cheer && (
-                          <div className="bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] rounded-xl px-3.5 py-2.5 text-xs text-[var(--rgm-text)] leading-relaxed">
-                            <strong className="font-bold text-[#FC4C02]">
-                              📣 {act.captain_cheer_meta?.captain_title || "团长加油"}：
-                            </strong>
-                            {act.captain_cheer}
-                          </div>
-                        )}
-
                         {expandedTrackId === act.id && (
                           <div className="pt-2 animate-in fade-in duration-200">
                             <RouteMapPreview
@@ -2410,8 +2401,6 @@ export default function DashboardPage() {
                               elevationGain={act.elevation_gain_meters}
                               avgPace={act.avg_pace_str}
                               eagerFetch={true}
-                              captainCheer={act.captain_cheer}
-                              captainCheerMeta={act.captain_cheer_meta}
                             />
                           </div>
                         )}

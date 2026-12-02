@@ -115,7 +115,7 @@
       </view>
       <!-- #ifdef MP-WEIXIN -->
       <button class="m3-act-btn is-outline" style="margin-top: 14rpx; width: 100%;" open-type="share">
-        推荐万跑跑团助手给跑友
+        推荐万跑团给跑友
       </button>
       <!-- #endif -->
     </view>
@@ -164,7 +164,7 @@ const guidesData = [
     items: [
       { title: "自建与邀请入团", desc: "支持公开或邀请码准入；跑团成员可查看月度英雄榜、打卡动态、师徒结对及配速列车分队。" },
       { title: "约跑海报与完赛战报", desc: "约跑活动分赛前集结与赛后战报两阶段，支持配速分组选兔（官兔/摄影/补给）及高清海报分享。" },
-      { title: "VDOT 与 6 级配速区间", desc: "基于跑力与静息/最大心率自动生成每周周期课表，随每日 HRV 恢复状态动态调优强度。" },
+      { title: "VDOT 与 6 级配速区间", desc: "基于 VDOT 跑力公式与静息/最大心率匹配每周周期课表，随每日 HRV 恢复状态动态调优强度。" },
     ],
   },
   {

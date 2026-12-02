@@ -880,3 +880,45 @@ def test_showcase_club_and_coach_metadata_org_free_status_and_coached_clubs(isol
     assert c_clubs["club_locked"]["status"] == "locked"
 
 
+def test_public_buddy_discovery_city_options_and_strict_city_filter(isolated_env):
+    """Public discover returns viewer_city + city_options and strictly filters cities (excluding blank cities)."""
+    c = isolated_env["client"]
+
+    LocalStore.upsert_profile("u_pub_hz", {
+        "display_name": "杭州西湖跑友", "gender": "male", "city": "杭州市",
+        "allow_buddy_search_scope": "public", "allow_club_search_scope": "public",
+    })
+    LocalStore.upsert_profile("u_pub_wz", {
+        "display_name": "温州江滨跑友", "gender": "female", "city": "温州市",
+        "allow_buddy_search_scope": "public", "allow_club_search_scope": "public",
+    })
+    LocalStore.upsert_profile("u_pub_nocity", {
+        "display_name": "未填城市跑友", "gender": "male", "city": "",
+        "allow_buddy_search_scope": "public", "allow_club_search_scope": "public",
+    })
+
+    # Unfiltered public discovery returns all public runners + normalized city_options including 温州
+    r_all = c.get("/api/community/discover?viewer_uid=u_captain&scope=public&match_my_vdot=0", headers=_headers("u_captain"))
+    assert r_all.status_code == 200
+    body_all = r_all.json()
+    assert body_all["viewer_city"] == "上海"
+    assert "上海" in body_all["city_options"]
+    assert "杭州" in body_all["city_options"]
+    assert "温州" in body_all["city_options"]
+    all_uids = {x["user_id"] for x in body_all["candidates"]}
+    assert {"u_outsider", "u_pub_hz", "u_pub_wz", "u_pub_nocity"}.issubset(all_uids)
+
+    # Filtering by 杭州 matches 杭州市, excludes 上海 and blank city, and preserves city_options
+    r_hz = c.get("/api/community/discover?viewer_uid=u_captain&scope=public&match_my_vdot=0&city=杭州", headers=_headers("u_captain"))
+    assert r_hz.status_code == 200
+    body_hz = r_hz.json()
+    hz_uids = {x["user_id"] for x in body_hz["candidates"]}
+    assert "u_pub_hz" in hz_uids
+    assert "u_outsider" not in hz_uids
+    assert "u_pub_wz" not in hz_uids
+    assert "u_pub_nocity" not in hz_uids
+    assert "温州" in body_hz["city_options"]
+    assert "上海" in body_hz["city_options"]
+
+
+

@@ -11,7 +11,9 @@ import logging
 import os
 import re
 import tempfile
-from typing import Any, Dict, List, Optional
+import threading
+import time
+from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from starlette.concurrency import run_in_threadpool
@@ -147,12 +149,12 @@ ASSISTANT_WORKFLOWS: List[Dict[str, Any]] = [
     },
     {
         "id": "race-plans",
-        "title": "添加备赛比赛计划、AI 赛事情报与完赛照片",
+        "title": "添加备赛比赛计划、赛事情报与完赛照片",
         "breadcrumb": "跑者视角 ▸ 档案与隐私 ▸ 训练档案 ▸ 比赛计划",
         "role": "runner",
         "keywords": ["比赛计划", "备赛", "报名比赛", "赛事", "赛事情报", "完赛成绩", "完赛照片", "马拉松目标", "a类赛事", "b类赛事"],
         "phrases": ["添加备赛比赛", "查赛事情报", "上传完赛照片", "设置目标赛事"],
-        "default_reply": "正在前往「比赛计划」面板，可添加备赛赛事、联网检索 AI 赛事情报并记录完赛荣誉。",
+        "default_reply": "正在前往「比赛计划」面板，可添加备赛赛事、检索赛事情报并记录完赛荣誉。",
     },
     {
         "id": "data-purge",
@@ -166,7 +168,7 @@ ASSISTANT_WORKFLOWS: List[Dict[str, Any]] = [
     # ── Runner: Training & Science ──
     {
         "id": "generate-plan",
-        "title": "AI 生成或重新定制 Canova 周期训练课表",
+        "title": "定制或更新 Canova 周期训练课表",
         "breadcrumb": "跑者视角 ▸ Canova 训练 ▸ 定制训练计划",
         "role": "runner",
         "keywords": ["生成课表", "制定课表", "训练计划", "定制计划", "排课", "canova", "周期课表", "重新制定", "新课表"],
@@ -193,12 +195,12 @@ ASSISTANT_WORKFLOWS: List[Dict[str, Any]] = [
     },
     {
         "id": "ai-coach-chat",
-        "title": "呼出 Canova AI 教练实时对话与身体反应调课",
-        "breadcrumb": "全局右上角 / 浮标 ▸ Canova AI 教练对话舱",
+        "title": "呼出 Canova 教练实时对话与身体反应调课",
+        "breadcrumb": "全局右上角 / 浮标 ▸ Canova 教练对话舱",
         "role": "runner",
         "keywords": ["ai教练", "问教练", "调课", "身体反应", "疼", "累", "疲惫", "受伤", "酸痛", "睡眠不好", "对话", "聊", "感冒"],
-        "phrases": ["问问ai教练", "腿疼怎么调整课表", "身体不舒服调课", "和canova教练对话"],
-        "default_reply": "正在为您呼出 Canova AI 科学教练对话舱，点选身体反应标签即可结合负荷数据即时调课。",
+        "phrases": ["问问Canova教练", "腿疼怎么调整课表", "身体不舒服调课", "和canova教练对话"],
+        "default_reply": "正在为您呼出 Canova 科学教练对话舱，点选身体反应标签即可结合负荷数据即时调课。",
     },
     {
         "id": "coach-report",
@@ -529,12 +531,12 @@ ASSISTANT_WORKFLOWS: List[Dict[str, Any]] = [
     },
     {
         "id": "admin-support",
-        "title": "平台超管：设备同步与 AI 运维排障工单",
-        "breadcrumb": "管理视角 ▸ 超管控制台 ▸ 设备与AI运维",
+        "title": "平台超管：设备同步与运维排障工单",
+        "breadcrumb": "管理视角 ▸ 超管控制台 ▸ 设备与运维",
         "role": "super_admin",
         "keywords": ["工单", "反馈", "运维", "排障", "客服", "报错监控"],
-        "phrases": ["看用户反馈工单", "打开设备与ai运维"],
-        "default_reply": "正在打开「超管 · 设备同步与 AI 运维排障」台账。",
+        "phrases": ["看用户反馈工单", "打开设备与运维"],
+        "default_reply": "正在打开「超管 · 设备同步与运维排障」台账。",
     },
 ]
 
@@ -675,10 +677,22 @@ def _parse_llm_json(raw: str) -> Optional[Dict[str, Any]]:
         return None
 
 
-def _build_llm_catalog_prompt() -> str:
+_NAV_LLM_CACHE_LOCK = threading.Lock()
+_NAV_LLM_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+_NAV_LLM_CACHE_TTL_SEC = 21600  # 6 hours
+_NAV_LLM_CACHE_MAX_ITEMS = 512
+
+
+def clear_nav_llm_cache() -> None:
+    with _NAV_LLM_CACHE_LOCK:
+        _NAV_LLM_CACHE.clear()
+
+
+def _build_llm_catalog_prompt(candidates: Optional[List[Dict[str, Any]]] = None) -> str:
+    items = candidates if candidates is not None else ASSISTANT_WORKFLOWS
     lines = []
-    for wf in ASSISTANT_WORKFLOWS:
-        lines.append(f"- {wf['id']} | 角色:{wf['role']} | {wf['title']} | 关键词:{','.join(wf['keywords'][:6])}")
+    for wf in items:
+        lines.append(f"{wf['id']}|{wf['role']}|{wf['title']}")
     return "\n".join(lines)
 
 
@@ -693,7 +707,7 @@ def navigate_by_intent(payload: NavigateRequest, request: Request = None) -> Dic
         get_client_ip(request),
         max_calls=30,
         window_seconds=300,
-        detail="AI 向导请求过于频繁，请稍后再试",
+        detail="智能向导请求过于频繁，请稍后再试",
     )
     query = (payload.query or "").strip()[:200]
     if not query:
@@ -719,60 +733,77 @@ def navigate_by_intent(payload: NavigateRequest, request: Request = None) -> Dic
     second_score = float(ranked[1].get("score") or 0.0) if len(ranked) > 1 else 0.0
     strong_det_hit = (top_score >= 16.0) and ((top_score - second_score) >= 4.0)
 
-    # Short-circuit unambiguous deterministic matches to save tokens; invoke fast LLM for ambiguous queries
+    # Short-circuit unambiguous deterministic matches to save tokens; invoke fast LLM with Top-8 candidates + TTL cache
     if not strong_det_hit and llm_client._get_client() is not None and len(query) >= 2:
-        catalog_text = _build_llm_catalog_prompt()
-        role_summary = (
-            f"logged_in={bool(user_roles.get('logged_in'))}, "
-            f"is_coach_or_owner={bool(user_roles.get('is_coach_or_owner'))}, "
-            f"has_managed_org={bool(user_roles.get('has_managed_org'))}, "
-            f"is_super_admin={bool(user_roles.get('is_super_admin'))}"
+        norm_q = re.sub(r"\s+", "", query.lower())
+        role_mask = (
+            f"{int(bool(user_roles.get('logged_in')))}:"
+            f"{int(bool(user_roles.get('is_coach_or_owner')))}:"
+            f"{int(bool(user_roles.get('has_managed_org')))}:"
+            f"{int(bool(user_roles.get('is_super_admin')))}"
         )
-        system_prompt = (
-            "你是「万跑跑团助手」的 AI 操作向导。用户可能用口语或语音描述他们想完成的操作。\n"
-            "请从下面唯一的流程清单中选择最匹配的 1 个主推流程 primary_id 和 0~2 个相关备选 alternative_ids。\n"
-            "严格只输出合法 JSON 对象，格式为：\n"
-            '{"primary_id":"...","alternative_ids":["..."],"reply":"不超过45字的中文友好引导","confidence":0.92}\n\n'
-            f"流程清单：\n{catalog_text}"
-        )
-        user_prompt = (
-            f"用户当前页面：{payload.current_path or '/dashboard'}\n"
-            f"用户权限：{role_summary}\n"
-            f"用户操作目的：{query}"
-        )
-        try:
-            raw = llm_client.chat_completion(
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt},
-                ],
-                model=getattr(settings, "LLM_MODEL_FAST", "qwen-flash"),
-                temperature=0.1,
-                max_tokens=360,
-                disable_thinking=True,
+        nav_cache_key = f"{norm_q}|{role_mask}"
+        now_mono = time.monotonic()
+        cached_parsed: Optional[Dict[str, Any]] = None
+        with _NAV_LLM_CACHE_LOCK:
+            hit = _NAV_LLM_CACHE.get(nav_cache_key)
+            if hit and (now_mono - hit[0]) < _NAV_LLM_CACHE_TTL_SEC:
+                cached_parsed = dict(hit[1])
+
+        if cached_parsed and cached_parsed.get("primary_id") in WORKFLOW_MAP:
+            parsed = cached_parsed
+            used_llm = True
+        else:
+            top_candidates = [r["workflow"] for r in ranked[:8]]
+            catalog_text = _build_llm_catalog_prompt(top_candidates)
+            system_prompt = (
+                "你是「万跑团」向导。从下列候选流程选1个primary_id和0~2个alternative_ids，"
+                "仅输出JSON："
+                '{"primary_id":"...","alternative_ids":["..."],"reply":"≤40字中文引导","confidence":0.9}\n'
+                f"候选(id|角色|标题)：\n{catalog_text}"
             )
-            parsed = _parse_llm_json(raw)
-            if parsed and parsed.get("primary_id") in WORKFLOW_MAP:
-                chosen_primary_id = str(parsed["primary_id"])
-                raw_alts = parsed.get("alternative_ids") or []
-                valid_alts = [
-                    str(aid)
-                    for aid in raw_alts
-                    if isinstance(aid, str) and aid in WORKFLOW_MAP and aid != chosen_primary_id
-                ][:2]
-                chosen_alt_ids = valid_alts if valid_alts else [
-                    r["workflow"]["id"] for r in ranked if r["workflow"]["id"] != chosen_primary_id
-                ][:2]
-                if isinstance(parsed.get("reply"), str) and parsed["reply"].strip():
-                    chosen_reply = parsed["reply"].strip()
-                try:
-                    conf_val = float(parsed.get("confidence", 0.9))
-                    chosen_conf = max(0.2, min(0.99, round(conf_val, 2)))
-                except Exception:
-                    chosen_conf = 0.9
-                used_llm = True
-        except Exception as e:
-            logger.warning(f"[assistant] LLM navigation fallback to deterministic: {e}")
+            user_prompt = f"页面:{payload.current_path or '/dashboard'} | 权限:{role_mask} | 目的:{query}"
+            parsed = None
+            try:
+                raw = llm_client.chat_completion(
+                    messages=[
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                    model=getattr(settings, "LLM_MODEL_FAST", "qwen-flash"),
+                    temperature=0.1,
+                    max_tokens=200,
+                    disable_thinking=True,
+                    scene="assistant_navigate",
+                )
+                parsed = _parse_llm_json(raw)
+                if parsed and parsed.get("primary_id") in WORKFLOW_MAP:
+                    with _NAV_LLM_CACHE_LOCK:
+                        if len(_NAV_LLM_CACHE) >= _NAV_LLM_CACHE_MAX_ITEMS:
+                            _NAV_LLM_CACHE.pop(next(iter(_NAV_LLM_CACHE)), None)
+                        _NAV_LLM_CACHE[nav_cache_key] = (now_mono, dict(parsed))
+                    used_llm = True
+            except Exception as e:
+                logger.warning(f"[assistant] LLM navigation fallback to deterministic: {e}")
+
+        if used_llm and parsed and parsed.get("primary_id") in WORKFLOW_MAP:
+            chosen_primary_id = str(parsed["primary_id"])
+            raw_alts = parsed.get("alternative_ids") or []
+            valid_alts = [
+                str(aid)
+                for aid in raw_alts
+                if isinstance(aid, str) and aid in WORKFLOW_MAP and aid != chosen_primary_id
+            ][:2]
+            chosen_alt_ids = valid_alts if valid_alts else [
+                r["workflow"]["id"] for r in ranked if r["workflow"]["id"] != chosen_primary_id
+            ][:2]
+            if isinstance(parsed.get("reply"), str) and parsed["reply"].strip():
+                chosen_reply = parsed["reply"].strip()
+            try:
+                conf_val = float(parsed.get("confidence", 0.9))
+                chosen_conf = max(0.2, min(0.99, round(conf_val, 2)))
+            except Exception:
+                chosen_conf = 0.9
 
     primary_wf = WORKFLOW_MAP[chosen_primary_id]
     permission_ok = _has_role_permission(primary_wf["role"], user_roles)

@@ -484,18 +484,14 @@ def test_point3_forward_training_plan_race_countdown_and_share_card_privacy(isol
         assert "CTL" in opts_owner["phys"]
         assert "睡眠" in opts_owner["phys"] or "HRV" in opts_owner["phys"]
 
-        # Default critique visibility is 'self': unauthenticated public share-card viewer must not see commentary
+        # Unauthenticated public viewer must be rejected (401)
         LocalStore.upsert_profile(uid, {**profile, "hide_biometrics": True})
         res_public = client.get(
             f"/api/miniapp/personal-share-card/{uid}?activity_id=p3_act_nov13&target_date=2026-11-13",
         )
-        assert res_public.status_code == 200
-        d_public = res_public.json()
-        assert d_public["is_critique_hidden"] is True
-        assert d_public["canova_commentary"] == ""
-        assert d_public["commentary_options"] == []
+        assert res_public.status_code == 401
 
-        # Under 'all_clubs' + hide_biometrics=True, an authorized club teammate sees commentary with biometrics scrubbed
+        # Even under 'all_clubs', another club teammate is strictly forbidden from sharing runner's card (403)
         club_id = f"club_holistic_{ts}" if "ts" in locals() else f"club_holistic_{uid}"
         mate_uid = f"u_holistic_mate_{uid}"
         LocalStore.upsert_profile(mate_uid, {"id": mate_uid, "display_name": "同团跑友"})
@@ -522,14 +518,7 @@ def test_point3_forward_training_plan_race_countdown_and_share_card_privacy(isol
             f"/api/miniapp/personal-share-card/{uid}?activity_id=p3_act_nov13&target_date=2026-11-13&club_id={club_id}",
             headers={"Authorization": f"Bearer {_make_jwt(mate_uid)}"},
         )
-        assert res_mate.status_code == 200
-        d_mate = res_mate.json()
-        assert d_mate["is_critique_hidden"] is False
-        opts_mate = {item["key"]: item["text"] for item in d_mate["commentary_options"]}
-        assert "bpm" not in opts_mate["phys"]
-        assert "HRV" not in opts_mate["phys"]
-        assert "bpm" not in opts_mate["journal"]
-        assert "HRV" not in opts_mate["journal"]
+        assert res_mate.status_code == 403
     finally:
         if os.path.isdir(avatar_dir):
             for fname in os.listdir(avatar_dir):

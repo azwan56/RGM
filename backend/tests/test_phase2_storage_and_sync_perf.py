@@ -515,3 +515,97 @@ def test_unified_scheduler_and_nonblocking_screenshot_upload():
         )
     assert resp.status_code == 200
     assert called_in_threadpool["flag"] is True
+
+
+def test_screenshot_import_persists_resolved_uid_and_never_creates_null_rows():
+    import base64
+    from routers.sync import _verify_sync_caller
+
+    # 1. _verify_sync_caller must return resolved non-empty uid even when request is None
+    uid = "u_phase2_ocr_persist_user"
+    LocalStore.upsert_profile(uid, {"id": uid, "display_name": "截图落库验证员"})
+    assert _verify_sync_caller(None, f"  {uid}  ") == LocalStore.resolve_user_id(uid)
+
+    token = _make_jwt(uid)
+    client = TestClient(app)
+    fake_jpg = b"\xff\xd8\xff\xe0" + b"\x00" * 64 + b"\xff\xd9"
+
+    def _fake_extract_aw(_raw, filename="run.jpg"):
+        return [
+            {
+                "date": "2026-11-26",
+                "start_time_hm": "19:05",
+                "distance_km": 10.26,
+                "distance_meters": 10260.0,
+                "duration_seconds": 3000,
+                "has_exact_duration": True,
+                "average_heartrate": 152,
+                "avg_pace_str": "4:52 /km",
+                "average_cadence": 182,
+                "calories": 640,
+                "sport_name": "户外跑步",
+            }
+        ]
+
+    def _fake_extract_hw(_raw, filename="hw.jpg"):
+        return [
+            {
+                "date": "2026-11-25",
+                "start_time_hm": "19:27",
+                "distance_km": 11.21,
+                "distance_meters": 11210.0,
+                "duration_seconds": 4057,
+                "has_exact_duration": True,
+                "average_heartrate": 148,
+                "avg_pace_str": "6:02 /km",
+                "average_cadence": 176,
+                "calories": 710,
+                "sport_name": "操场跑步",
+            }
+        ]
+
+    with patch("routers.sync._extract_runs_from_screenshot_bytes", side_effect=_fake_extract_aw):
+        res_json = client.post(
+            "/api/sync/import-screenshot",
+            headers={"Authorization": f"Bearer {token}"},
+            json={
+                "uid": uid,
+                "image_base64": base64.b64encode(fake_jpg).decode("ascii"),
+                "filename": "aw.jpg",
+                "source_brand": "apple_watch",
+            },
+        )
+    assert res_json.status_code == 200, res_json.text
+    assert res_json.json()["imported"] == 1
+
+    with patch("routers.sync._extract_runs_from_screenshot_bytes", side_effect=_fake_extract_hw):
+        res_up = client.post(
+            "/api/sync/import-screenshot-upload",
+            headers={"Authorization": f"Bearer {token}"},
+            data={"uid": uid, "source_brand": "huawei"},
+            files={"file": ("hw.jpg", fake_jpg, "image/jpeg")},
+        )
+    assert res_up.status_code == 200, res_up.text
+    assert res_up.json()["imported"] == 1
+
+    with sqlite3.connect(ls_mod.DB_PATH) as conn:
+        rows = conn.execute(
+            "SELECT id, user_id, distance_meters FROM activities WHERE user_id = ? ORDER BY start_time ASC",
+            (uid,),
+        ).fetchall()
+        assert len(rows) == 2
+        assert all(r[1] == uid for r in rows)
+        null_acts = conn.execute(
+            "SELECT COUNT(*) FROM activities WHERE user_id IS NULL OR user_id = ''"
+        ).fetchone()[0]
+        assert null_acts == 0
+        null_profs = conn.execute(
+            "SELECT COUNT(*) FROM profiles WHERE id IS NULL OR id = ''"
+        ).fetchone()[0]
+        assert null_profs == 0
+
+    prof_after = LocalStore.get_profile(uid) or {}
+    assert prof_after.get("apple_watch_connected") == 1
+    assert prof_after.get("apple_watch_last_sync_at")
+    assert prof_after.get("huawei_connected") == 1
+    assert prof_after.get("huawei_last_sync_at")

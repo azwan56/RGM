@@ -410,7 +410,7 @@ class WeChatAPI:
         }
         PAGE_TITLES = {
             "pages/index/index": "首页（数据总览）",
-            "pages/coach/coach": "训练（周期课表与AI教练）",
+            "pages/coach/coach": "训练（周期课表与体能分析）",
             "pages/team/team": "跑团（主页与大群）",
             "pages/team/rank": "英雄榜与打卡动态（主包）",
             "pages/rank/rank": "英雄榜与打卡动态（分包）",

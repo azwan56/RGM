@@ -33,6 +33,20 @@ def setup_test_runner():
         "monthly_targets": [240.0] * 12
     })
 
+    from utils.points_engine import refresh_user_point_balances
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO user_points_ledger (
+                id, user_id, source_type, source_key, points, raw_score,
+                event_date, title, formula_desc, meta_json, created_at, updated_at
+            ) VALUES ('seed_align_pts', ?, 'admin_adjust', 'seed_align_pts', 1000, 1000.0, '2026-10-15', '测试积分', '测试积分', '{}', '2026-10-15T00:00:00+08:00', '2026-10-15T00:00:00+08:00')
+            """,
+            (TEST_UID,),
+        )
+        refresh_user_point_balances(conn, TEST_UID)
+        conn.commit()
+
     yield
 
     # Cleanup test data

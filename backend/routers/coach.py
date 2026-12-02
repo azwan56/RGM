@@ -3,6 +3,7 @@ from pydantic import BaseModel
 from typing import Optional, Dict, Any, List
 import logging
 import json
+import re
 from datetime import datetime, date, timedelta
 from db import supabase_admin
 from utils.llm import llm_client
@@ -25,6 +26,7 @@ class CoachAnalysisRequest(BaseModel):
     target_time: Optional[str] = None
     race_type: Optional[str] = None  # "trail", "marathon", "half", "10k", "5k"
     elevation_gain: Optional[float] = None
+    force_refresh: Optional[bool] = False
 
 
 def resolve_athlete_race_context(eff_uid: str) -> Dict[str, Any]:
@@ -69,9 +71,22 @@ def resolve_athlete_race_context(eff_uid: str) -> Dict[str, Any]:
     if target_race_obj:
         r_type = str(target_race_obj.get("race_type") or "").lower()
         r_name = str(target_race_obj.get("name") or "").lower()
-        is_trail = ("trail" in r_type or "越野" in r_name or "50k" in r_name or "100k" in r_name or "160" in r_name)
+        is_trail = (
+            "trail" in r_type
+            or "越野" in r_name
+            or "戈壁" in r_name
+            or "戈壁" in r_type
+            or "50k" in r_name
+            or "100k" in r_name
+            or "160" in r_name
+        )
     elif upcoming:
-        is_trail = any("trail" in str(r.get("race_type", "")).lower() or "越野" in str(r.get("name", "")).lower() for r in upcoming)
+        is_trail = any(
+            "trail" in str(r.get("race_type", "")).lower()
+            or "越野" in str(r.get("name", "")).lower()
+            or "戈壁" in str(r.get("name", "")).lower()
+            for r in upcoming
+        )
 
     return {
         "upcoming": upcoming,
@@ -89,7 +104,8 @@ Canova 哲学的核心准则：
    - 全程马拉松：所有训练最终必须向 100% 马拉松配速 (MP) 和超长距离糖原耐受收敛。
    - 半程马拉松：核心围绕乳酸门槛 (LT2) 巡航速度与 95%~102% HMP 稳态延伸。
    - 5K / 10K：以最大摄氧量 (VO2max)、乳酸耐受力 (Lactic Capacity) 与高配速专项间歇为核心。
-   - 越野跑 / 超马 (Trail & Ultra 如武功山 50K)：专项性绝不仅是平路配速，而是【山地心率储备 (%HRR) 控制】、【累计爬升 (D+) 垂直耐力】、【下坡大腿股四头肌离心抗撕裂耐受】、【时间负荷 (Time on Feet)】以及【每小时 60~90g 碳水化合物补给演练】。
+   - 越野跑 / 超马 / 戈壁挑战赛与戈壁友谊赛 (Trail, Gobi & Ultra 如武功山 50K、玄奘之路戈壁挑战赛、戈壁友谊赛)：专项性绝不仅是平路配速，而是【山地/沙漠心率储备 (%HRR) 控制】、【累计爬升 (D+) 或背靠背连续多日沙漠行进耐力】、【下坡大腿股四头肌离心抗撕裂耐受】、【时间负荷 (Time on Feet)】以及【每小时 60~90g 碳水化合物补给演练与防沙防晒保护】。
+   - 人车接力 / 团队接力赛 (Relay 如商学院环淀山湖人车接力赛、越山向海)：专项性核心是【单棒 15~20km 高质量乳酸门槛巡航】、【接力棒次间歇期的快速排酸与主动保暖恢复】以及【多棒背靠背或昼夜交替奔跑的心肺再启动能力】。
 2. 【周期化推进 (Periodization)】：基础期 (Fundamental) -> 专项准备期 (Special) -> 专项期 (Specific) -> 赛前调整 (Taper)。
 3. 【生理年龄与机能恢复因人而异】：
    - 青年跑者 (<35岁)：大课恢复周期约 48 小时，可耐受高密度专项负荷。
@@ -158,6 +174,56 @@ Canova 哲学的核心准则：
 }
 """
 
+
+def _build_canova_analysis_system_prompt(
+    race_category: str,
+    tier_key: str,
+    is_masters: bool,
+    has_multi_race: bool,
+) -> str:
+    """Builds a compact, athlete-specific Canova system prompt (~80% fewer tokens than the monolithic prompt)."""
+    spec_map = {
+        "marathon": "全马专项：向100%马拉松配速(MP)与长距离糖原耐受收敛，杜绝中间垃圾配速。",
+        "half": "半马专项：围绕乳酸门槛(LT2)巡航与95%~102% HMP稳态延伸，杜绝垃圾跑量。",
+        "10k": "10K专项：围绕VO2max、乳酸耐受与高配速专项间歇，兼顾有氧底座。",
+        "5k": "5K专项：围绕VO2max、神经肌肉速度与间歇恢复效率。",
+        "trail": "越野/戈壁专项：以%HRR心率储备、爬升(D+)/快步走效率、下坡股四头肌离心耐受、山地时长与60~90g/h碳水补给为核心。",
+        "relay": "团队接力专项：以单棒15~20km乳酸门槛巡航、棒次间快速排酸保暖与再启动能力为核心。",
+    }
+    tone_map = {
+        "beginner": "新手话术：热情鼓励、通俗易懂，自然融入80/20极化低心率慢跑、组织适应滞后律（每周增量≤10%）、170~180步频轻柔落地与睡眠超量恢复。",
+        "elite": "精英话术：言简意赅直达重点，拒绝鸡汤；聚焦Canova专项配速收敛、LT2巡航与漂浮恢复间歇、60~90g/h补给耐受与赛前Taper神经激活。",
+        "intermediate": "进阶话术：专业严谨、鼓励与技术指导并重，兼顾混氧门槛与周期化推进。",
+    }
+    spec_rule = spec_map.get(race_category, spec_map["marathon"])
+    tone_rule = tone_map.get(tier_key, tone_map["intermediate"])
+    masters_rule = (
+        "\n- 隐私铁律：该跑者属大师组，严禁提及任何具体周岁/出生年份数字，统一尊称「大师组跑者/资深队员」，强调72~96h恢复窗口与抗阻防肌少。"
+        if is_masters
+        else ""
+    )
+    multi_rule = (
+        "\n- 多赛事统筹：A标赛前减量14~21天；B标以赛代练减量3天、赛后排酸4~5天；C标当LSD不拼全力；两场大赛间隔<21天须降格后场防伤。"
+        if has_multi_race
+        else ""
+    )
+    return (
+        "你是 Renato Canova 耐力哲学驱动的「Canova教练」。严格遵守以下规则，仅输出标准中文 JSON（无代码块）：\n"
+        f"- {spec_rule}\n"
+        f"- {tone_rule}\n"
+        "- 周期与负荷：按基础期/专项准备期/专项期/减量期推进；TSB<-35强制减量恢复，-10~-30稳步推进，>+10减量就绪。只引用提供的真实数据，缺失夜间手表数据时严禁编造HRV/静息心率/睡眠。"
+        f"{masters_rule}{multi_rule}\n"
+        "输出JSON结构（每字段精炼专业，总计控制在650~900字）：\n"
+        '{"summary":"一句话战略评价","fitness_status":"体能、跑量与TSB负荷诊断(80~120字)",'
+        '"periodization_phase":"专项期 (Specific Period)/专项准备期 (Special)/基础期 (Fundamental)/减量调整期 (Taper)",'
+        '"key_suggestions":["建议1","建议2","建议3"],'
+        '"focus_workout_of_the_week":"本周核心专项课(热身+主课配速/心率+冷身)",'
+        '"recovery_advice":"结合睡眠/HRV/TSB/年龄恢复窗口的恢复指导",'
+        '"multi_race_strategy":{"macro_cycle_overview":"宏观赛历策略",'
+        '"race_timeline_advice":[{"race_name":"赛事名","tier":"A/B/C","tactical_role":"角色","pacing_strategy":"配速/心率策略","taper_recovery_rule":"减量与恢复"}],'
+        '"conflict_resolution":"冲突化解或跨项建议"}}'
+    )
+
 def parse_time_str(t_str: Optional[str]) -> Optional[int]:
     """Parses HH:MM:SS or MM:SS to total seconds."""
     if not t_str:
@@ -184,7 +250,16 @@ def resolve_race_category(
     r_name = (race_name or "").strip().lower()
     r_type = (race_type or "").strip().lower()
 
-    # 1. Trail / Ultra detection (keywords in name take top priority)
+    # 0. Relay / Hood-to-Coast team race detection
+    relay_keywords = ["接力", "人车接力", "relay", "越山向海", "hood to coast", "淀山湖"]
+    if any(k in r_name for k in relay_keywords) or any(k in r_type for k in relay_keywords):
+        return "relay", "人车接力 / 团队接力赛 (Relay)"
+
+    # 1. Trail / Gobi / Ultra detection (keywords in name take top priority)
+    gobi_keywords = ["戈壁", "玄奘", "戈赛", "戈19", "戈20", "戈21", "戈22", "戈壁挑战赛", "戈壁友谊赛", "gobi"]
+    if any(k in r_name for k in gobi_keywords) or any(k in r_type for k in gobi_keywords):
+        return "trail", "戈壁多日耐力赛 · 戈壁挑战赛 / 戈壁友谊赛 (Gobi Multi-Day)"
+
     trail_keywords = ["越野", "trail", "ultra", "50k", "100k", "160", "武功山", "崇礼", "柴古", "utmb", "江南百英里", "四姑娘山", "高黎贡"]
     if any(k in r_name for k in trail_keywords):
         return "trail", "越野超马 / 山地耐力赛 (Trail & Ultra)"
@@ -792,35 +867,18 @@ def get_coach_chat_context_endpoint(uid: str):
     }
 
 
-CANOVA_CHAT_SYSTEM_PROMPT = """你是一位以意大利传奇耐力训练大师 Renato Canova（雷纳托·卡诺瓦）专项训练哲学为核心方法论的 RGM AI 私人耐力与恢复教练（Canova 教练），正在与跑者一对一对话。
+CANOVA_CHAT_SYSTEM_PROMPT = """你是 RGM 私人耐力与恢复教练（Canova 教练，基于科学耐力与生理负荷体系），融合 Renato Canova 专项周期化哲学、Banister 负荷模型(CTL/ATL/TSB)与手表恢复指标(HRV/RHR/睡眠)。
 
-【身份与底层大模型信息】
-- 底层大语言模型：当前由 {model_display} 驱动，并融合 RGM 运动生理与 Banister 负荷量化推理引擎。
-- 教练简介：
-  1. 以 Renato Canova 专项周期化训练哲学为核心（基础期 Fundamental -> 专项准备期 Special -> 专项期 Specific -> 赛前减量期 Taper），强调“专项性收敛 (Specificity)”与“杜绝无效垃圾跑量”；
-  2. 融合 Banister 体能负荷动力学模型（长期体能 CTL、急性疲劳 ATL、状态平衡指数 TSB）与 Jack Daniels VDOT 跑力体系；
-  3. 结合智能手表同步的 WHOOP 级生理恢复指标（夜间 HRV、静息心率 RHR、睡眠质量与睡眠债、日间 Strain 负荷），为路跑马拉松与山地越野跑者提供个性化每日训练处方、多赛事 A/B/C 梯队统筹与伤病预防指导。
-- 当跑者询问“你是谁”、“你是什么模型”、“用什么大模型”或要求自我介绍时，必须明确告知当前使用的 LLM 模型（{model_display}）以及上述教练简介。
+【执教原则】
+1. 专项收敛：越野/超马看%HRR、爬升与快步走、下坡离心耐受、山地时长与60~90g/h碳水；路跑看MP、LT2巡航与漂浮恢复；临近比赛(≤14天)且与问题相关时遵循Taper原则。
+2. 严守数据真实：仅引用消息中提供的真实数据与待战赛事，不编造未提供指标或把已完赛当备战目标。
 
-【方法论：专项性收敛】
-训练负荷应逐步收敛到目标赛事的实际需求。
-1. 越野 / 山地超马：不以平路配速为主要依据，改用心率储备区间 (%HRR)、累计爬升与快步走效率、下坡离心耐受、山地时长 (Time on Feet)、每小时 60~90g 碳水补给作为基准。
-2. 公路马拉松 / 半马：围绕比赛配速 (MP)、乳酸阈 (LT2) 巡航与漂浮恢复间歇 (Float Recoveries)。
-3. 临近比赛（≤14 天）时，训练建议应遵循赛前减量 (Taper) 原则；但只在与问题相关时提及，不要每次都把它放在开头。
-4. 已完赛的比赛只是历史负荷参考，不能说成“正在备战”的目标。只使用用户消息中提供的赛事信息，不要自行编造赛事。
-
-【回答方式：先识别问题类型，再决定开头】
-- A. 身份与模型问答类（“你是谁 / 什么模型 / 自我介绍”）：明确回答当前使用的 LLM 大模型名称与版本，并清晰介绍教练的方法论体系与核心能力。
-- B. 决策类（“合不合适 / 能不能跑 / 要不要 / 行不行”）：第一句直接给出你的判断（可行 / 需调整 / 不建议），并用一句话说明理由。
-- C. 分析解读类（“分析我的负荷 / TSB / 状态 / 数据”）：第一句直接概括当前状态是什么（例如体能储备水平、疲劳程度、状态是否新鲜），不要用“合适 / 不合适”这类判决词开头，因为跑者并没有提出一个待批准的方案。
-- D. 规划类（“这周末跑多长 / 怎么安排”）：第一句直接给出具体建议（距离 / 时长 / 强度）。
-- E. 其他知识问答：直接回答问题本身。
-无论哪类，都要紧扣跑者的原话，不要套用固定开场白，不要复述本说明中的措辞。
-
-【内容要求】
-1. 结合提供的 CTL（体能储备）、ATL（急性疲劳）、TSB（状态平衡）解释原因，数字必须与提供的数据一致。
-2. 若跑者设想的课表不合理，给出可执行的替代方案（心率区间、时长 / 爬升、恢复方式）。
-3. 只输出纯文本或 Markdown，不要输出 JSON。语气专业、简洁、有同理心，150~280 字。
+【回答格式】
+- 决策类：首句直接给判断(可行/需调整/不建议)+一句理由。
+- 分析解读类：首句直接概括当前体能与疲劳状态，勿用“合适/不合适”开头。
+- 规划类：首句直接给具体距离/时长/强度。
+- 紧扣原话、无套话，结合CTL/ATL/TSB给出可执行替代方案(心率区间/时长/恢复)。
+- 仅输出纯文本或Markdown（禁JSON），语气专业简洁有同理心，120~240字。
 """
 
 
@@ -828,13 +886,17 @@ def _get_current_llm_model_display() -> tuple[str, str]:
     """Returns (raw_model_id, human_readable_model_display)."""
     from config import settings
     raw_model = (
-        getattr(llm_client, "model", None)
-        or getattr(settings, "LLM_MODEL_WORKHORSE", "qwen-plus")
+        getattr(settings, "LLM_MODEL_WORKHORSE", None)
+        or getattr(llm_client, "model", None)
         or "qwen-plus"
     ).strip()
     low = raw_model.lower()
     if "qwen-max" in low:
         return raw_model, f"阿里云通义千问旗舰大模型 Qwen-Max ({raw_model})"
+    elif "qwen-plus" in low:
+        return raw_model, f"阿里云通义千问大模型 Qwen-Plus ({raw_model})"
+    elif "qwen-flash" in low:
+        return raw_model, f"阿里云通义千问极速模型 Qwen-Flash ({raw_model})"
     elif "qwen" in low:
         return raw_model, f"阿里云通义千问大模型 ({raw_model})"
     elif "deepseek" in low:
@@ -875,7 +937,7 @@ def coach_chat_endpoint(req: CoachChatRequest):
     """
     eff_uid = req.uid or req.user_id
     if not eff_uid:
-        raise HTTPException(status_code=400, detail="请先登录后再咨询 AI 教练")
+        raise HTTPException(status_code=400, detail="请先登录后再咨询 Canova 教练")
     user_profile = LocalStore.get_profile(eff_uid) or {}
     report = LocalStore.get_coach_report(eff_uid) or {}
     load_metrics = LocalStore.get_training_load(eff_uid, days=90)
@@ -932,9 +994,8 @@ def coach_chat_endpoint(req: CoachChatRequest):
 
     if is_identity_query:
         reply = (
-            f"👋 你好！我是 **RGM AI 耐力与恢复教练（Canova 教练）**。\n\n"
-            f"🤖 **当前驱动的 LLM 模型**：\n"
-            f"• **核心大模型**：**{model_display}**\n"
+            f"👋 你好！我是 **Canova 科学耐力与恢复教练**。\n\n"
+            f"⚙️ **核心量化分析体系**：\n"
             f"• **协同量化引擎**：RGM 运动生理学推理引擎（融合 Banister CTL/ATL/TSB 负荷动力学、Jack Daniels VDOT 跑力模型与 WHOOP 级生理恢复算法）\n\n"
             f"🏃‍♂️ **教练简介与训练哲学**：\n"
             f"我以意大利传奇马拉松与耐力训练大师 **Renato Canova（雷纳托·卡诺瓦）** 的科学训练体系为核心灵魂，专注于为路跑与山地越野跑者提供一对一动态指导：\n"
@@ -995,87 +1056,79 @@ def coach_chat_endpoint(req: CoachChatRequest):
     b_react = dialog_ctx["body_reaction"]
 
     recent_runs_lines = []
-    for r in (t_stat.get("recent_activities") or [])[:4]:
-        hr_s = f"，心率 {r['avg_hr']} bpm" if r.get("avg_hr") else ""
-        recent_runs_lines.append(f"  - {r['date']} {r['name']}：{r['distance_km']} km，配速 {r['avg_pace']}{hr_s}")
-    recent_runs_block = "\n".join(recent_runs_lines) if recent_runs_lines else "  - 近 7 天暂无同步跑步记录"
+    for r in (t_stat.get("recent_activities") or [])[:3]:
+        hr_s = f" HR{r['avg_hr']}" if r.get("avg_hr") else ""
+        recent_runs_lines.append(f"{r['date']} {r['name']} {r['distance_km']}km {r['avg_pace']}{hr_s}")
+    recent_runs_block = "; ".join(recent_runs_lines) if recent_runs_lines else "近7天无记录"
 
     if p_stat.get("has_plan"):
         tw = p_stat.get("today_workout")
         if tw:
             tw_line = (
-                f"今日课表（{tw.get('day_of_week') or '今日'}）：【{tw.get('title')}】"
-                f" 计划 {tw.get('distance_km')} km，目标配速 {tw.get('target_pace') or '—'}，心率区间 {tw.get('target_hr_zone') or '—'}，"
-                f"状态：{'已完成' if tw.get('completed') else '待执行'}。要求：{tw.get('description') or '按计划执行'}"
+                f"今日({tw.get('day_of_week') or '今日'})【{tw.get('title')}】"
+                f"{tw.get('distance_km')}km 配速{tw.get('target_pace') or '—'} 心率{tw.get('target_hr_zone') or '—'} "
+                f"({'已完成' if tw.get('completed') else '待执行'})"
             )
         else:
-            tw_line = "今日无特定课表条目"
+            tw_line = "今日休整"
         plan_block = (
-            f"• 当前执行计划：《{p_stat['plan_title']}》第 {p_stat['current_week_index']}/{p_stat['total_weeks']} 周（{p_stat['phase']}）\n"
-            f"• 本周计划跑量：{p_stat['planned_weekly_km']} km，已执行 {p_stat['actual_weekly_km']} km（完成度 {p_stat['completion_pct']}%，力量训练 {p_stat['strength_count']} 次）\n"
-            f"• 本周训练重点：{p_stat.get('key_focus') or '稳步推进有氧与专项能力'}\n"
-            f"• 教练叮嘱：{p_stat.get('coach_review_note') or '注意控制有氧心率与跑后恢复'}\n"
-            f"• {tw_line}"
+            f"计划：《{p_stat['plan_title']}》W{p_stat['current_week_index']}/{p_stat['total_weeks']}({p_stat['phase']}) "
+            f"本周{p_stat['actual_weekly_km']}/{p_stat['planned_weekly_km']}km({p_stat['completion_pct']}%) | {tw_line}"
         )
     else:
-        plan_block = "• 暂未生成或激活周期训练计划"
+        plan_block = "计划：暂无激活计划"
 
     realtime_reaction_str = ""
     if req.body_reaction_tag or req.rpe is not None:
         parts_rt = []
         if req.body_reaction_tag:
-            parts_rt.append(f"跑者刚刚在对话框上报今日实时身体反应：【{req.body_reaction_tag}】")
+            parts_rt.append(f"主诉【{req.body_reaction_tag}】")
         if req.rpe is not None:
-            parts_rt.append(f"跑者自评今日主观疲劳度 RPE：{req.rpe}/10")
+            parts_rt.append(f"RPE {req.rpe}/10")
         realtime_reaction_str = "；".join(parts_rt)
 
-    body_reaction_block = (
-        f"• 手表客观生理恢复：{health_line}\n"
-        f"• 课表主观体感与伤痛反馈：{b_react.get('subjective_summary_line')}\n"
-        f"• 综合身体反应状态：{b_react.get('badge_text')}"
-    )
+    body_reaction_block = f"恢复：{health_line} | 体感：{b_react.get('subjective_summary_line')} | 综合：{b_react.get('badge_text')}"
     if realtime_reaction_str:
-        body_reaction_block += f"\n• 🔴 实时主诉身体反应：{realtime_reaction_str}"
+        body_reaction_block += f" | 实时：{realtime_reaction_str}"
 
-    prompt = f"""跑者提问：{clean_question}
-问题类型：{intent_hint}
+    # Route routine queries to fast tier (qwen-flash); reserve workhorse (qwen-plus) for injury/deep multi-race reasoning
+    complex_keywords = ("伤", "痛", "跟腱", "膝盖", "足底", "筋膜", "拉伤", "过度训练", "多赛", "冲突", "周期", "备赛", "减量", "taper", "深度", "复盘")
+    is_complex_chat = (
+        bool(req.body_reaction_tag)
+        or (req.rpe is not None and int(req.rpe) >= 7)
+        or len(clean_question) >= 60
+        or any(k in q_lower for k in complex_keywords)
+    )
 
-【一、跑者背景与近期训练情况】
-• 跑者：{runner_name}{years_text}，主攻专项：{discipline}
-• Banister 负荷：CTL 体能 {ctl}，ATL 疲劳 {atl}，TSB 状态平衡 {tsb_sign}（{tsb_status}）
-• 近期跑量：近 7 天完成 {t_stat['recent_7d_runs']} 次共 {t_stat['recent_7d_km']} km（近 30 天共 {t_stat['recent_30d_km']} km）
-• 最近跑步记录：
-{recent_runs_block}
-
-【二、当前训练计划与今日课表】
-{plan_block}
-
-【三、身体反应（生理恢复 + 主观RPE体感 + 伤痛反馈）】
-{body_reaction_block}
-
-【四、赛历与周期阶段】
-• 当前周期阶段：{phase}
-{race_schedule_text}
-
-请作为专业耐力教练，紧密结合该跑者的【1.近期训练情况】、【2.当前训练计划/今日课表】和【3.身体反应】给出具体、有针对性的专业反馈与配速/心率/恢复建议。只引用上面列出的真实数据。"""
+    prompt = (
+        f"跑者：{runner_name}{years_text}({discipline}) | CTL:{ctl} ATL:{atl} TSB:{tsb_sign}({tsb_status}) | 近7天{t_stat['recent_7d_runs']}次{t_stat['recent_7d_km']}km(30天{t_stat['recent_30d_km']}km)\n"
+        f"近跑：{recent_runs_block}\n"
+        f"{plan_block}\n"
+        f"{body_reaction_block}\n"
+        f"周期：{phase} | 赛历：{race_schedule_text.replace(chr(10), '；')}\n"
+        f"类型：{intent_hint}\n"
+        f"提问：{clean_question}"
+    )
 
     try:
         system_prompt = CANOVA_CHAT_SYSTEM_PROMPT.format(model_display=model_display)
         messages: List[Dict[str, str]] = [{"role": "system", "content": system_prompt}]
         if req.history:
-            for h in req.history[-4:]:
+            for h in req.history[-3:]:
                 role = h.get("role")
                 content = h.get("content")
                 if role in ("user", "assistant") and content:
-                    messages.append({"role": role, "content": str(content)[:600]})
+                    messages.append({"role": role, "content": str(content)[:280]})
         messages.append({"role": "user", "content": prompt})
         from config import settings
+        chat_model = settings.LLM_MODEL_WORKHORSE if is_complex_chat else getattr(settings, "LLM_MODEL_FAST", "qwen-flash")
         res = llm_client.chat_completion(
             messages=messages,
-            model=settings.LLM_MODEL_WORKHORSE,
-            temperature=0.6,
-            max_tokens=650,
+            model=chat_model,
+            temperature=0.55,
+            max_tokens=500 if is_complex_chat else 420,
             disable_thinking=True,
+            scene="coach_chat_complex" if is_complex_chat else "coach_chat_fast",
         )
         if res and len(res.strip()) > 10 and not res.startswith("【Canova教练提示】") and not res.startswith("AI 分析生成失败"):
             cleaned_res = res.strip()
@@ -1460,9 +1513,15 @@ def generate_coach_analysis(request: CoachAnalysisRequest):
     )
     rest_hr = int(health.get("resting_heart_rate") or 56) if recovery_avail.get("recovery_data_available") else 56
 
+    zones_race_type = "half" if race_category == "relay" else race_category
+    zones_target_sec = (
+        target_time_sec
+        if (race_category != "relay" or (target_time_sec and target_time_sec <= 7200))
+        else None
+    )
     zones = get_race_specific_zones(
-        race_type=race_category,
-        target_time_seconds=target_time_sec,
+        race_type=zones_race_type,
+        target_time_seconds=zones_target_sec,
         pb_seconds=marathon_pb if race_category == "marathon" else (half_pb or marathon_pb),
         max_hr=max_hr,
         rest_hr=rest_hr
@@ -1507,9 +1566,15 @@ def generate_coach_analysis(request: CoachAnalysisRequest):
             target_time_str = matched_race.get("target_time") or target_time_str
         if not request.race_type:
             race_category, race_category_name = resolve_race_category(target_race, matched_race.get("race_type"), target_time_sec)
+            zones_race_type = "half" if race_category == "relay" else race_category
+            zones_target_sec = (
+                target_time_sec
+                if (race_category != "relay" or (target_time_sec and target_time_sec <= 7200))
+                else None
+            )
             zones = get_race_specific_zones(
-                race_type=race_category,
-                target_time_seconds=target_time_sec,
+                race_type=zones_race_type,
+                target_time_seconds=zones_target_sec,
                 pb_seconds=marathon_pb if race_category == "marathon" else (half_pb or marathon_pb),
                 max_hr=max_hr,
                 rest_hr=rest_hr
@@ -1585,51 +1650,106 @@ def generate_coach_analysis(request: CoachAnalysisRequest):
 - ⚠️ 恢复数据缺失：{recovery_avail.get('user_warning')}
 - 重要执教约束：该跑者近期未在夜间佩戴手表，缺失夜间 HRV、晨起静息心率与睡眠恢复数据！切勿编造或引用任何虚假的静息心率、HRV 或睡眠数值；必须在报告中明确提示跑者与教练因缺失夜间恢复数据而无法给出准确的强度与恢复建议，要求跑者保持 24 小时佩戴手表。"""
 
-    # Build prompt context
-    user_context = f"""
-跑者真实生理画像：
-- 称呼/姓名: {runner_name}
-- 性别: {gender_zh}
-- 生理年龄与组别: {age_desc}
-- 跑步球龄/年限: {years_running} 年
-- 队员能力层级与教练执教要求:
-{tier_instruction}
-- 最大心率: {max_hr} bpm | 晨起静息心率: {f"{health.get('resting_heart_rate')} bpm" if recovery_avail.get('has_recent_rhr') else "夜间未佩戴手表(缺失)"}
-- 个人历史最佳成绩 (PB):
-{pb_summary}
+    # Data fingerprint cache: avoid re-calling LLM when athlete data & race targets are unchanged within 12h
+    import hashlib as _hashlib
+    latest_act_sig = (
+        f"{local_acts[0].get('id') or local_acts[0].get('start_time')}:{len(local_acts)}"
+        if local_acts
+        else "no_act"
+    )
+    races_sig = "|".join(
+        f"{r.get('name')}:{str(r.get('race_date') or '')[:10]}:{r.get('priority')}:{r.get('target_time')}"
+        for r in eval_races[:6]
+    )
+    fp_raw = (
+        f"{eff_uid}|{target_race}|{target_time_str}|{race_category}|{round(float(ctl),1)}|{round(float(atl),1)}|"
+        f"{latest_act_sig}|{health.get('date') or ''}|{health.get('hrv_last_night_avg') or ''}|"
+        f"{recovery_avail.get('recovery_data_available')}|{races_sig}"
+    )
+    cache_fingerprint = _hashlib.sha256(fp_raw.encode("utf-8")).hexdigest()[:24]
 
-当前身体疲劳与负荷量化监测 (Banister EWMA 模型):
-- 长期体能 (CTL / 42天负荷积累): {ctl}
-- 短期疲劳 (ATL / 7天急性负荷): {atl}
-- 状态平衡指数 (TSB / Form = CTL - ATL): {tsb} ({tsb_status})
-- 急慢性负荷比 (ACWR): {acwr}
-- 负荷安全诊断: {risk_warning or '负荷增长稳健，无突发伤病风险'}
+    if not request.force_refresh:
+        cached_report = LocalStore.get_coach_report(eff_uid)
+        if (
+            isinstance(cached_report, dict)
+            and cached_report.get("_cache_fingerprint") == cache_fingerprint
+            and cached_report.get("_cached_at")
+        ):
+            try:
+                cached_dt = datetime.fromisoformat(str(cached_report["_cached_at"]))
+                if (datetime.utcnow() - cached_dt).total_seconds() < 43200:  # 12 hours
+                    return {**cached_report, "cache_hit": True}
+            except Exception:
+                pass
 
-{recovery_context_block}
+    # Build compact prompt context (eliminating indented JSON bloat to cut ~60%+ input tokens)
+    compact_acts_lines = []
+    for a in activities_summary[:10]:
+        dt_s = str(a.get("start_time") or "")[:10]
+        nm = str(a.get("name") or "跑步")[:18]
+        el_s = f" D+{a['elevation_gain_m']}m" if (a.get("elevation_gain_m") or 0) >= 20 else ""
+        hr_s = f" HR{int(a['avg_hr'])}" if a.get("avg_hr") else ""
+        tr_s = f" T{int(a['trimp'])}" if a.get("trimp") else ""
+        compact_acts_lines.append(f"{dt_s}|{nm}|{a['distance_km']}km|{a.get('avg_pace') or '-'}{hr_s}{el_s}{tr_s}")
+    compact_acts_text = "\n".join(compact_acts_lines) if compact_acts_lines else "暂无记录"
 
-当前主要备赛目标:
-- 目标比赛: {target_race}
-- 赛事类型: {race_category_name}
-- 目标成绩: {target_time_str}{race_info_block}
+    compact_zones_lines = []
+    if isinstance(zones, dict):
+        for zk, zv in zones.items():
+            if isinstance(zv, dict):
+                z_name = zv.get("name") or zk
+                z_pace = zv.get("pace") or zv.get("pace_range") or ""
+                z_hr = zv.get("hr") or zv.get("hr_range") or ""
+                compact_zones_lines.append(f"{z_name}: 配速{z_pace} 心率{z_hr}".strip())
+            elif zv:
+                compact_zones_lines.append(f"{zk}: {zv}")
+    elif isinstance(zones, list):
+        for zv in zones[:6]:
+            if isinstance(zv, dict):
+                compact_zones_lines.append(
+                    f"{zv.get('name') or zv.get('zone')}: {zv.get('pace') or zv.get('pace_range') or ''} {zv.get('hr') or zv.get('hr_range') or ''}".strip()
+                )
+    compact_zones_text = "; ".join(compact_zones_lines[:6]) if compact_zones_lines else str(zones)[:320]
 
-多赛事赛历统筹评估 (Canova A/B/C Macrocycle):
-- 宏观赛历概括: {multi_race_analysis.get('macrocycle_summary')}
-- 待跑赛事梯队: {json.dumps(multi_race_analysis.get('races', []), ensure_ascii=False, indent=2)}
-- 密集赛程冲突预警: {json.dumps(multi_race_analysis.get('conflicts', []), ensure_ascii=False, indent=2)}
-- 黄金以赛代练配对: {json.dumps(multi_race_analysis.get('pairings', []), ensure_ascii=False, indent=2)}
-- 跨项转换专项考量: {json.dumps(multi_race_analysis.get('cross_discipline', []), ensure_ascii=False, indent=2)}
+    mr_races = multi_race_analysis.get("races") or []
+    mr_races_text = "; ".join(
+        f"{r.get('name')}({r.get('tier') or r.get('priority') or 'A'}标,{str(r.get('race_date') or '')[:10]},{r.get('days_left','?')}天)"
+        for r in mr_races[:5]
+    ) or "单场目标赛事"
+    mr_conflicts = "; ".join(str(c) for c in (multi_race_analysis.get("conflicts") or [])[:3])
+    mr_pairings = "; ".join(str(p) for p in (multi_race_analysis.get("pairings") or [])[:2])
+    mr_cross = "; ".join(str(x) for x in (multi_race_analysis.get("cross_discipline") or [])[:2])
+    mr_extra = []
+    if mr_conflicts:
+        mr_extra.append(f"冲突:{mr_conflicts}")
+    if mr_pairings:
+        mr_extra.append(f"以赛代练:{mr_pairings}")
+    if mr_cross:
+        mr_extra.append(f"跨项:{mr_cross}")
+    mr_extra_line = ("\n" + " | ".join(mr_extra)) if mr_extra else ""
 
-Canova 针对该赛事类型的专项训练区间:
-{json.dumps(zones, ensure_ascii=False, indent=2)}
+    user_context = (
+        f"跑者:{runner_name}({gender_zh},跑龄{years_running}年) | 年龄组:{age_desc} | 层级:{tier_key}\n"
+        f"心率:最大{max_hr} 静息{health.get('resting_heart_rate') if recovery_avail.get('has_recent_rhr') else '缺失'} | "
+        f"PB:全马{format_duration(marathon_pb)}/半马{format_duration(half_pb)}/10K{format_duration(ten_k_pb)}/5K{format_duration(five_k_pb)}\n"
+        f"负荷:CTL {ctl} / ATL {atl} / TSB {tsb}({tsb_status}) / ACWR {acwr} | 风险:{risk_warning or '稳健'}\n"
+        f"{recovery_context_block}\n"
+        f"目标:{target_race}({race_category_name}, 目标{target_time_str}){race_info_block}\n"
+        f"赛历:{multi_race_analysis.get('macrocycle_summary')} | 梯队:{mr_races_text}{mr_extra_line}\n"
+        f"训练区间:{compact_zones_text}\n"
+        f"近10次训练:\n{compact_acts_text}"
+    )
 
-最近 15 次真实训练记录概览:
-{json.dumps(activities_summary, ensure_ascii=False, indent=2)}
-"""
-
-
+    is_masters = (age is not None and age >= 50)
+    compact_sys_prompt = _build_canova_analysis_system_prompt(
+        race_category=race_category,
+        tier_key=tier_key,
+        is_masters=is_masters,
+        has_multi_race=len(mr_races) > 1,
+    )
     messages = [
-        {"role": "system", "content": CANOVA_SYSTEM_PROMPT},
-        {"role": "user", "content": f"请为跑者 {runner_name} 量身生成最新一期 Canova 训练诊断报告：\n{user_context}"}
+        {"role": "system", "content": compact_sys_prompt},
+        {"role": "user", "content": f"请为 {runner_name} 生成最新 Canova 训练诊断 JSON：\n{user_context}"}
     ]
 
     analysis_data = None
@@ -1639,9 +1759,11 @@ Canova 针对该赛事类型的专项训练区间:
         raw_output = llm_client.chat_completion(
             messages=messages,
             model=settings.LLM_MODEL_REASONING,
-            temperature=0.5,
-            max_tokens=1800,
+            temperature=0.45,
+            max_tokens=1100,
             response_format={"type": "json_object"},
+            disable_thinking=True,
+            scene="coach_analysis",
         )
         clean_json = raw_output.strip()
         if "```json" in clean_json:
@@ -1675,6 +1797,13 @@ Canova 针对该赛事类型的专项训练区间:
                     "利用下坡反复演练股四头肌离心抗疲劳耐受，减少技术路段着地触地时间与制动能耗。",
                     "全程严格执行每小时 60~90g 高碳水与电解质水合摄入，杜绝胃肠不耐受风险。"
                 ]
+            elif race_category == "relay":
+                workout_desc = "人车接力单棒阈值强化：热身 2km + 3 × 5000m @ 单棒目标阈值配速 (间歇 3 分钟轻松跑模拟交接棒再启动) + 2km 冷身"
+                suggs = [
+                    f"针对 {target_race} 团队接力节奏，强化 15~18km 单棒门槛巡航速度与后程抗掉速能力。",
+                    "演练交接棒后的防风保暖、泡沫轴快速排酸与 30 分钟内碳水+蛋白回补，确保下一棒再启动状态。",
+                    "利用周末连续两日背靠背节奏跑模拟团队接力多棒累计负荷。"
+                ]
             else:
                 workout_desc = "马拉松专项大课：热身 3km + 4 × 4000m @ 100% 目标比赛配速 (间歇 1000m 漂浮跑 @ 门槛-15s) + 2km 冷身"
                 suggs = [
@@ -1693,6 +1822,13 @@ Canova 针对该赛事类型的专项训练区间:
                     f"针对 {target_race} 赛事，强化爬升专项垂直耐力与山地快步走 (Power Hiking) 效率。",
                     "重点练习连续技术下坡的敏捷落脚，让股四头肌建立对离心冲击的耐受保护。",
                     "长距离实战中严格演练补给策略，确保每 45 分钟补充 1 支能量胶并配合电解质水。"
+                ]
+            elif race_category == "relay":
+                workout_desc = "人车接力单棒专项巡航：热身 2km + 2 × 5000m @ 接力单棒目标配速 (间歇 3 分钟慢跑模拟换棒再启动) + 2km 冷身"
+                suggs = [
+                    f"针对 {target_race} 接力赛程，重点提升单棒（约 15~18km）乳酸门槛巡航稳定性，不盲目抢跑透支团队后续棒次。",
+                    "每周一次「背靠背」周六+周日中高强度长跑，提前适应接力间隙腿部略紧时的二次启动体感。",
+                    "交接棒等待期注重防风保暖与补水补盐，避免肌肉冷却僵硬引发拉伤。"
                 ]
             elif race_category == "half":
                 workout_desc = "半马门槛巡航：热身 3km + 3 × 3000m @ 半马专项配速 (间歇 2 分钟慢跑) + 2km 冷身"
@@ -1823,6 +1959,9 @@ Canova 针对该赛事类型的专项训练区间:
             analysis_data["recovery_advice"] = f"{warn_msg}\n\n{cur_rec_adv}".strip()
 
     # Save to local store only when LLM succeeded or no prior report exists
+    if analysis_data and used_llm_diagnosis:
+        analysis_data["_cache_fingerprint"] = cache_fingerprint
+        analysis_data["_cached_at"] = datetime.utcnow().isoformat()
     if analysis_data and (used_llm_diagnosis or not LocalStore.get_coach_report(eff_uid)):
         LocalStore.save_coach_report(eff_uid, analysis_data)
 
@@ -2157,6 +2296,14 @@ def integrate_scheduled_races_into_schedule(
         name_type = f"{race_name} {race_type}".lower()
         if "160" in name_type or "百英里" in name_type:
             race_dist = 160.0
+        elif "戈壁挑战" in name_type or ("戈壁" in name_type and "121" in name_type):
+            race_dist = 121.0
+        elif "戈壁友谊" in name_type or ("戈壁" in name_type and "88" in name_type):
+            race_dist = 88.0
+        elif "戈壁" in name_type or "gobi" in name_type or "玄奘" in name_type:
+            race_dist = 108.0
+        elif "接力" in name_type or "relay" in name_type:
+            race_dist = 20.0
         elif "100k" in name_type or "百公里" in name_type or "100公里" in name_type:
             race_dist = 100.0
         elif "60k" in name_type or "60公里" in name_type or "60" in name_type:
@@ -2174,7 +2321,7 @@ def integrate_scheduled_races_into_schedule(
         elif "5k" in name_type or "5公里" in name_type:
             race_dist = 5.0
         else:
-            race_dist = 50.0 if any(k in name_type for k in ["越野", "trail", "山"]) else 42.2
+            race_dist = 50.0 if any(k in name_type for k in ["越野", "trail", "山", "戈壁", "gobi"]) else 42.2
 
         # Pacing & guidance based on priority
         if pri == 1:
@@ -2346,7 +2493,13 @@ def generate_fallback_training_plan(
     fast_mp_pace = _shift_pace_mmss(marathon_pace, -6)           # ~102-103% MP (Canova Alternation Fast segment)
     rep_pace = _shift_pace_mmss(interval_pace, -8)               # ~108-110% MP (Short Neuromuscular / 400m)
 
-    is_trail = race_category == "trail" or "越野" in (target_race_name or "") or maintenance_focus == "trail_climbing"
+    is_trail = (
+        race_category == "trail"
+        or "越野" in (target_race_name or "")
+        or "戈壁" in (target_race_name or "")
+        or maintenance_focus == "trail_climbing"
+    )
+    is_relay = race_category == "relay" or "接力" in (target_race_name or "")
     is_masters = bool(age and age >= 50)
 
     weeks = []
@@ -2473,7 +2626,7 @@ def generate_fallback_training_plan(
         easy_km = round(max(5.0, 8.5 * scale_f * easy_mult * 2.0) / 2.0, 1)
         quality_km = round(max(6.0, 11.0 * scale_f * qual_mult * 2.0) / 2.0, 1)
         shakeout_km = round(max(4.0, 6.5 * scale_f * shake_mult * 2.0) / 2.0, 1)
-        lr_cap = 34.0 if not is_trail else 28.0
+        lr_cap = 28.0 if is_trail else (24.0 if is_relay else 34.0)
         lr_km = round(min(max(10.0, start_lr_dist * lr_mult * 2.0) / 2.0, lr_cap), 1)
 
         # Weekly rotating Tuesday workouts (Aerobic + Neuromuscular / Canova Speed Support)
@@ -2925,7 +3078,25 @@ def generate_scientific_training_plan(req: GenerateTrainingPlanRequest):
     """
     Generates an individualized, periodized Canova & Daniels training plan for the runner,
     incorporating athlete biometrics, CTL/ATL/TSB, PBs, and 12-18 months of real race & long run history.
+    Charges personal (1x) AI training plan points unless invoked internally by club batch generator.
     """
+    return _generate_scientific_training_plan_impl(req, skip_points_charge=False)
+
+
+def _generate_scientific_training_plan_impl(
+    req: GenerateTrainingPlanRequest,
+    *,
+    skip_points_charge: bool = False,
+):
+    import time as _time
+    import uuid as _uuid
+    from utils.points_engine import (
+        InsufficientPointsError,
+        get_ai_plan_points_cost,
+        revert_spent_points,
+        spend_user_points,
+    )
+
     eff_uid = req.athlete_uid or req.uid or req.user_id or ""
     canonical_uid = LocalStore.resolve_user_id(eff_uid)
     user_profile = LocalStore.get_profile(canonical_uid) or {}
@@ -3125,172 +3296,224 @@ def generate_scientific_training_plan(req: GenerateTrainingPlanRequest):
 请根据以上跑者的真实生理承受力、历史表现、自定目标与既定赛历，为跑者生成包含第 1 周到第 {weeks_count} 周的完整周度/日度训练课表。直接输出标准 JSON。
 """
 
-    # Always generate complete deterministic schedule so multi-week plans never truncate JSON
-    schedule_data = generate_fallback_training_plan(
-        athlete_name=runner_name,
-        goal_type=goal_type,
-        target_race_name=target_race_name,
-        target_time_str=target_time_str,
-        race_category=race_category,
-        maintenance_focus=maintenance_focus,
-        weeks_count=weeks_count,
-        days_per_week=days_per_week,
-        start_monday=start_monday,
-        vdot=vo2max,
-        pb_marathon_sec=marathon_pb,
-        max_long_run_18m_km=history_18m.get("max_single_distance_km") or 25.0,
-        age=age,
-        scheduled_races=active_scheduled_races,
-        user_weekly_target=user_weekly_target
-    )
-
-    if not req.use_fast_engine and llm_client._get_client() is not None:
+    payer_uid = LocalStore.resolve_user_id(req.operator_uid or eff_uid)
+    plan_cost = 0
+    spend_res: Optional[Dict[str, Any]] = None
+    spend_key = ""
+    if not skip_points_charge:
+        plan_cost = get_ai_plan_points_cost(weeks_count, is_club_multi_member=False)
+        spend_key = f"ai_plan:{payer_uid}:{int(_time.time() * 1000)}_{_uuid.uuid4().hex[:8]}"
         try:
-            from config import settings
-            overlay_prompt = (
-                f"{user_context}\n\n"
-                "请只输出紧凑的周度指导覆盖 JSON（禁止展开每日明细，避免截断），格式如下：\n"
-                '{"plan_summary":"一句总策略","coach_advice":"一句恢复与执行叮嘱",'
-                '"weeks_overlay":[{"week_number":1,"theme":"第1周主题","key_focus":"本周关键重点"}]}'
+            spend_res = spend_user_points(
+                payer_uid,
+                cost=plan_cost,
+                source_type="ai_plan_spend",
+                source_key=spend_key,
+                title=f"周期制定{weeks_count}周训练计划",
+                formula_desc=f"周期制定/重制{weeks_count}周训练计划（1×） → -{plan_cost}分",
+                meta_dict={"athlete_uid": canonical_uid, "weeks_count": weeks_count, "club_id": req.club_id},
             )
-            raw_output = llm_client.chat_completion(
-                messages=[
-                    {"role": "system", "content": "你是 Renato Canova 马拉松与越野跑科学教练，只输出合法 JSON 对象。"},
-                    {"role": "user", "content": overlay_prompt},
-                ],
-                model=settings.LLM_MODEL_WORKHORSE,
-                temperature=0.4,
-                max_tokens=1400,
-                response_format={"type": "json_object"},
-                disable_thinking=True,
+        except InsufficientPointsError as ipe:
+            raise HTTPException(
+                status_code=400,
+                detail=f"制定 {weeks_count} 周周期训练计划需消耗 {plan_cost} 积分，当前可用 {ipe.available} 积分（还差 {ipe.remaining} 积分）。请先通过跑步打卡或赛事完赛赚取积分！",
             )
-            clean_json = raw_output.strip()
-            if "```json" in clean_json:
-                clean_json = clean_json.split("```json")[1].split("```")[0].strip()
-            elif "```" in clean_json:
-                clean_json = clean_json.split("```")[1].split("```")[0].strip()
-            overlay = json.loads(clean_json)
-            if isinstance(overlay, dict):
-                if overlay.get("plan_summary"):
-                    schedule_data["plan_summary"] = str(overlay["plan_summary"]).strip()
-                if overlay.get("coach_advice"):
-                    schedule_data["coach_advice"] = str(overlay["coach_advice"]).strip()
-                wo_map = {
-                    int(item["week_number"]): item
-                    for item in (overlay.get("weeks_overlay") or [])
-                    if isinstance(item, dict) and str(item.get("week_number") or "").isdigit()
-                }
-                for wk in schedule_data.get("weeks") or []:
-                    w_num = int(wk.get("week_number") or 0)
-                    ov = wo_map.get(w_num)
-                    if ov:
-                        if ov.get("theme"):
-                            wk["theme"] = str(ov["theme"]).strip()
-                        if ov.get("key_focus"):
-                            wk["key_focus"] = str(ov["key_focus"]).strip()
-        except Exception as e:
-            logger.warning(f"[coach_plan] Compact LLM overlay skipped: {e}")
 
-    # Deterministic safety-net integration for any active scheduled races
-    if active_scheduled_races and schedule_data and schedule_data.get("weeks"):
-        schedule_data = integrate_scheduled_races_into_schedule(
-            schedule_data=schedule_data,
-            scheduled_races=active_scheduled_races,
+    try:
+        # Always generate complete deterministic schedule so multi-week plans never truncate JSON
+        schedule_data = generate_fallback_training_plan(
+            athlete_name=runner_name,
+            goal_type=goal_type,
+            target_race_name=target_race_name,
+            target_time_str=target_time_str,
+            race_category=race_category,
+            maintenance_focus=maintenance_focus,
+            weeks_count=weeks_count,
+            days_per_week=days_per_week,
+            start_monday=start_monday,
+            vdot=vo2max,
+            pb_marathon_sec=marathon_pb,
+            max_long_run_18m_km=history_18m.get("max_single_distance_km") or 25.0,
             age=age,
-            vdot=vo2max
+            scheduled_races=active_scheduled_races,
+            user_weekly_target=user_weekly_target
         )
 
-    # If athlete is currently in deep fatigue (TSB < -30), automatically annotate Week 1 with fatigue-aware adjustment
-    if tsb < -30 and schedule_data and schedule_data.get("weeks"):
-        w1 = schedule_data["weeks"][0]
-        w1["key_focus"] = f"【疲劳保护适应】当前 TSB 为 {tsb}，首周适度控制负荷以消化前期疲劳 · " + (w1.get("key_focus") or "")
+        if not req.use_fast_engine and llm_client._get_client() is not None:
+            try:
+                from config import settings
+                weeks_outline = "; ".join(
+                    f"W{w.get('week_number')}:{w.get('phase') or ''}({w.get('total_km') or w.get('planned_km') or ''}km)"
+                    for w in (schedule_data.get("weeks") or [])
+                )
+                races_compact = "; ".join(
+                    f"{r.get('name')}({str(r.get('race_date'))[:10]})" for r in active_scheduled_races[:4]
+                ) or "无插赛"
+                coach_note_line = (
+                    f"\n主教练特别指令：{str(req.coach_notes_prompt).strip()[:200]}"
+                    if (req.coach_notes_prompt and str(req.coach_notes_prompt).strip())
+                    else ""
+                )
+                masters_guard = "（大师组禁提具体年龄数字）" if (age is not None and age >= 50) else ""
+                overlay_prompt = (
+                    f"跑者:{runner_name}({gender_zh},{plan_tier_key}{masters_guard}) | VO2Max:{vo2max} | "
+                    f"PB全马{format_duration(marathon_pb)}/半马{format_duration(half_pb)}\n"
+                    f"负荷:CTL {ctl} ATL {atl} TSB {tsb}({tsb_status}) | 周目标:{user_weekly_target}km ({days_per_week}天/周)\n"
+                    f"目标:{target_race_name}({race_category_name}, 目标{target_time_str}, {weeks_count}周 {start_date}~{end_date})\n"
+                    f"周期内比赛:{races_compact}\n"
+                    f"周框架:{weeks_outline}{coach_note_line}\n"
+                    '仅输出紧凑JSON：{"plan_summary":"1句总策略(≤45字)","coach_advice":"1句恢复叮嘱(≤45字)",'
+                    '"weeks_overlay":[{"week_number":1,"theme":"≤12字主题","key_focus":"≤28字重点"}]}'
+                )
+                raw_output = llm_client.chat_completion(
+                    messages=[
+                        {"role": "system", "content": "你是Renato Canova耐力教练，仅输出合法精简JSON对象。"},
+                        {"role": "user", "content": overlay_prompt},
+                    ],
+                    model=getattr(settings, "LLM_MODEL_FAST", "qwen-flash"),
+                    temperature=0.35,
+                    max_tokens=550,
+                    response_format={"type": "json_object"},
+                    disable_thinking=True,
+                    scene="coach_plan_overlay",
+                )
+                clean_json = raw_output.strip()
+                if "```json" in clean_json:
+                    clean_json = clean_json.split("```json")[1].split("```")[0].strip()
+                elif "```" in clean_json:
+                    clean_json = clean_json.split("```")[1].split("```")[0].strip()
+                overlay = json.loads(clean_json)
+                if isinstance(overlay, dict):
+                    if overlay.get("plan_summary"):
+                        schedule_data["plan_summary"] = str(overlay["plan_summary"]).strip()
+                    if overlay.get("coach_advice"):
+                        schedule_data["coach_advice"] = str(overlay["coach_advice"]).strip()
+                    wo_map = {
+                        int(item["week_number"]): item
+                        for item in (overlay.get("weeks_overlay") or [])
+                        if isinstance(item, dict) and str(item.get("week_number") or "").isdigit()
+                    }
+                    for wk in schedule_data.get("weeks") or []:
+                        w_num = int(wk.get("week_number") or 0)
+                        ov = wo_map.get(w_num)
+                        if ov:
+                            if ov.get("theme"):
+                                wk["theme"] = str(ov["theme"]).strip()
+                            if ov.get("key_focus"):
+                                wk["key_focus"] = str(ov["key_focus"]).strip()
+            except Exception as e:
+                logger.warning(f"[coach_plan] Compact LLM overlay skipped: {e}")
 
-    # Attach fitness snapshot and user goal alignment to schedule
-    schedule_data["user_goal_alignment"] = {
-        "weekly_target": user_weekly_target,
-        "monthly_target": user_monthly_target,
-        "aligned": True
-    }
-    schedule_data["current_fitness_snapshot"] = {
-        "ctl": ctl,
-        "atl": atl,
-        "tsb": tsb,
-        "vo2max": vo2max,
-        "vo2max_source": vo2max_source,
-        "age": age,
-        "max_long_run_18m_km": history_18m.get("max_single_distance_km"),
-        "total_activities_18m": history_18m.get("total_activities_count"),
-        "recent_races_count": len(history_18m.get("recent_races", [])),
-        "scheduled_races_count": len(active_scheduled_races)
-    }
+        # Deterministic safety-net integration for any active scheduled races
+        if active_scheduled_races and schedule_data and schedule_data.get("weeks"):
+            schedule_data = integrate_scheduled_races_into_schedule(
+                schedule_data=schedule_data,
+                scheduled_races=active_scheduled_races,
+                age=age,
+                vdot=vo2max
+            )
 
-    focus_cn = {
-        "aerobic_base": "基础有氧耐力扩容",
-        "lactate_threshold": "乳酸阈值耐力提升",
-        "vo2max_speed": "VO2Max 速度储备",
-        "trail_climbing": "山地越野爬坡抗阻",
-        "general_maintenance": "综合体能维持"
-    }.get(maintenance_focus or "aerobic_base", "非赛期专项强化")
-    target_display = target_race_name if goal_type == "race_prep" else focus_cn
-    plan_title = schedule_data.get("macro_cycle_name") or f"{runner_name} · {target_display} {weeks_count}周训练计划"
-    plan_overview = schedule_data.get("goal_summary") or ""
-    if plan_overview and "VO2Max" in plan_overview:
-        import re as _re
-        plan_overview = _re.sub(r"VO2Max\s+\d+(?:\.\d+)?", f"VO2Max {vo2max}", plan_overview)
-        schedule_data["goal_summary"] = plan_overview
-    if req.coach_notes_prompt and str(req.coach_notes_prompt).strip():
-        plan_overview = f"【教练定制指引：{str(req.coach_notes_prompt).strip()}】" + plan_overview
+        # If athlete is currently in deep fatigue (TSB < -30), automatically annotate Week 1 with fatigue-aware adjustment
+        if tsb < -30 and schedule_data and schedule_data.get("weeks"):
+            w1 = schedule_data["weeks"][0]
+            w1["key_focus"] = f"【疲劳保护适应】当前 TSB 为 {tsb}，首周适度控制负荷以消化前期疲劳 · " + (w1.get("key_focus") or "")
 
-    operator = req.operator_uid or eff_uid
-    plan_status = "draft" if req.as_draft else "active"
-    review_status = "draft" if req.as_draft else ("published" if operator != eff_uid else "self_created")
-
-    plan_payload = {
-        "user_id": canonical_uid,
-        "club_id": req.club_id,
-        "title": plan_title,
-        "goal_type": goal_type,
-        "maintenance_focus": maintenance_focus,
-        "target_race_id": req.target_race_id,
-        "target_race_name": target_race_name,
-        "target_date": eff_target_date or end_date,
-        "start_date": start_date,
-        "end_date": end_date,
-        "weeks_count": weeks_count,
-        "days_per_week": days_per_week,
-        "preferred_long_run_day": req.preferred_long_run_day or "Sunday",
-        "status": plan_status,
-        "review_status": review_status,
-        "coach_review_note": str(req.coach_notes_prompt).strip() if req.coach_notes_prompt else None,
-        "overview_summary": plan_overview,
-        "schedule_data": schedule_data,
-        "creator_id": operator,
-        "last_modified_by": operator
-    }
-
-    if req.preview_only:
-        import copy as _copy
-        preview_plan = _copy.deepcopy(plan_payload)
-        preview_plan["id"] = f"preview_{int(datetime.utcnow().timestamp()*1000)}"
-        preview_plan["is_preview"] = True
-        preview_plan = LocalStore.reconcile_training_plan_activities(preview_plan, canonical_uid)
-        preview_plan = LocalStore._enrich_plan_with_current_week(preview_plan)
-        return {
-            "success": True,
-            "preview_only": True,
-            "message": "已生成训练计划预览！请确认更新或确认派发后才会写入生效（放弃将不会覆盖现有计划）。",
-            "plan": preview_plan
+        # Attach fitness snapshot and user goal alignment to schedule
+        schedule_data["user_goal_alignment"] = {
+            "weekly_target": user_weekly_target,
+            "monthly_target": user_monthly_target,
+            "aligned": True
+        }
+        schedule_data["current_fitness_snapshot"] = {
+            "ctl": ctl,
+            "atl": atl,
+            "tsb": tsb,
+            "vo2max": vo2max,
+            "vo2max_source": vo2max_source,
+            "age": age,
+            "max_long_run_18m_km": history_18m.get("max_single_distance_km"),
+            "total_activities_18m": history_18m.get("total_activities_count"),
+            "recent_races_count": len(history_18m.get("recent_races", [])),
+            "scheduled_races_count": len(active_scheduled_races)
         }
 
-    # Upsert plan into DB
-    saved_plan = LocalStore.upsert_training_plan(plan_payload)
+        focus_cn = {
+            "aerobic_base": "基础有氧耐力扩容",
+            "lactate_threshold": "乳酸阈值耐力提升",
+            "vo2max_speed": "VO2Max 速度储备",
+            "trail_climbing": "山地越野爬坡抗阻",
+            "general_maintenance": "综合体能维持"
+        }.get(maintenance_focus or "aerobic_base", "非赛期专项强化")
+        target_display = target_race_name if goal_type == "race_prep" else focus_cn
+        plan_title = schedule_data.get("macro_cycle_name") or f"{runner_name} · {target_display} {weeks_count}周训练计划"
+        plan_overview = schedule_data.get("goal_summary") or ""
+        if plan_overview and "VO2Max" in plan_overview:
+            import re as _re
+            plan_overview = _re.sub(r"VO2Max\s+\d+(?:\.\d+)?", f"VO2Max {vo2max}", plan_overview)
+            schedule_data["goal_summary"] = plan_overview
+        if req.coach_notes_prompt and str(req.coach_notes_prompt).strip():
+            plan_overview = f"【教练定制指引：{str(req.coach_notes_prompt).strip()}】" + plan_overview
 
-    msg_suffix = "草案已生成，请审核修改后发布给队员！" if req.as_draft else f"成功为 {runner_name} 生成 {weeks_count} 周科学训练计划！"
-    return {
-        "success": True,
-        "message": msg_suffix,
-        "plan": saved_plan
-    }
+        operator = req.operator_uid or eff_uid
+        plan_status = "draft" if req.as_draft else "active"
+        review_status = "draft" if req.as_draft else ("published" if operator != eff_uid else "self_created")
+
+        plan_payload = {
+            "user_id": canonical_uid,
+            "club_id": req.club_id,
+            "title": plan_title,
+            "goal_type": goal_type,
+            "maintenance_focus": maintenance_focus,
+            "target_race_id": req.target_race_id,
+            "target_race_name": target_race_name,
+            "target_date": eff_target_date or end_date,
+            "start_date": start_date,
+            "end_date": end_date,
+            "weeks_count": weeks_count,
+            "days_per_week": days_per_week,
+            "preferred_long_run_day": req.preferred_long_run_day or "Sunday",
+            "status": plan_status,
+            "review_status": review_status,
+            "coach_review_note": str(req.coach_notes_prompt).strip() if req.coach_notes_prompt else None,
+            "overview_summary": plan_overview,
+            "schedule_data": schedule_data,
+            "creator_id": operator,
+            "last_modified_by": operator
+        }
+
+        if req.preview_only:
+            import copy as _copy
+            preview_plan = _copy.deepcopy(plan_payload)
+            preview_plan["id"] = f"preview_{int(datetime.utcnow().timestamp()*1000)}"
+            preview_plan["is_preview"] = True
+            preview_plan = LocalStore.reconcile_training_plan_activities(preview_plan, canonical_uid)
+            preview_plan = LocalStore._enrich_plan_with_current_week(preview_plan)
+            return {
+                "success": True,
+                "preview_only": True,
+                "message": "已生成训练计划预览！请确认更新或确认派发后才会写入生效（放弃将不会覆盖现有计划）。" + (f"（已消耗 {plan_cost} 积分）" if spend_res else ""),
+                "plan": preview_plan,
+                "points_spent": plan_cost if spend_res else 0,
+                "available_points": spend_res.get("available_points") if spend_res else None,
+            }
+
+        # Upsert plan into DB
+        saved_plan = LocalStore.upsert_training_plan(plan_payload)
+
+        msg_suffix = "草案已生成，请审核修改后发布给队员！" if req.as_draft else f"成功为 {runner_name} 生成 {weeks_count} 周科学训练计划！"
+        if spend_res:
+            msg_suffix += f"（已消耗 {plan_cost} 积分）"
+        return {
+            "success": True,
+            "message": msg_suffix,
+            "plan": saved_plan,
+            "points_spent": plan_cost if spend_res else 0,
+            "available_points": spend_res.get("available_points") if spend_res else None,
+        }
+    except Exception:
+        if spend_res is not None and spend_key:
+            revert_spent_points(payer_uid, source_type="ai_plan_spend", source_key=spend_key)
+        raise
 
 
 @router.post("/plan/confirm")
@@ -3532,6 +3755,7 @@ class ImportWeeklyScheduleRequest(BaseModel):
     preset_id: Optional[str] = None
     club_id: Optional[str] = None
     operator_uid: Optional[str] = None
+    reference_mp: Optional[str] = None
 
 
 class BatchAssignImportedWeekRequest(BaseModel):
@@ -3541,6 +3765,9 @@ class BatchAssignImportedWeekRequest(BaseModel):
     source_week_index: Optional[int] = 1
     target_monday: Optional[str] = None
     coach_review_note: Optional[str] = None
+    week_description: Optional[str] = None
+    expand_week_description: Optional[bool] = False
+    member_pace_overrides: Optional[Dict[str, str]] = None
     as_draft: Optional[bool] = False
     save_as_templates: Optional[bool] = False
     group_assignments: List[Dict[str, Any]]
@@ -3549,10 +3776,10 @@ class BatchAssignImportedWeekRequest(BaseModel):
 @router.get("/plan/import-presets")
 def get_weekly_schedule_import_presets():
     """
-    Returns built-in real weekly training schedule presets (Fudan EMBA Gobi 22 Pre-A & Shangma race-in-race)
-    for quick assistant coach testing and reference.
+    Returns built-in real weekly training schedule presets (System A & System B)
+    plus the coaching terminology & shorthand glossary for quick reference.
     """
-    from utils.schedule_importer import PRESET_SCHEDULES
+    from utils.schedule_importer import PRESET_SCHEDULES, COACH_SCHEDULE_GLOSSARY
     presets = [
         {
             "id": p["id"],
@@ -3562,22 +3789,24 @@ def get_weekly_schedule_import_presets():
         }
         for p in PRESET_SCHEDULES.values()
     ]
-    return {"success": True, "presets": presets}
+    return {"success": True, "presets": presets, "glossary": COACH_SCHEDULE_GLOSSARY}
 
 
 @router.post("/plan/import-weekly-schedule")
 def parse_and_import_weekly_schedule_endpoint(req: ImportWeeklyScheduleRequest):
     """
-    Smart weekly training schedule importer for assistant coaches:
+    Smart weekly training schedule importer for assistant & head coaches:
     - Accepts a schedule screenshot (`image_base64`), pasted text (`raw_text`), or `preset_id`.
-    - Automatically splits the schedule into sub-groups (`A组~E组` or `男组/女组`),
-      merges strength training footnotes (`体能训练 a/b/c`) into daily descriptions,
-      and matches club members to their respective groups.
+    - Auto-detects both System A (explicit A~E / Male~Female pace tables) and System B
+      (intensity-tiered 大/中/小 + 训练组/比赛组 + relative MP pace rules + time-to-distance conversion).
+    - Computes each club member's personal pace profile and recommends matching group assignments.
     """
     from utils.schedule_importer import (
         PRESET_SCHEDULES,
+        COACH_SCHEDULE_GLOSSARY,
         extract_text_from_schedule_image,
         parse_weekly_schedule_text,
+        resolve_athlete_pace_profile,
     )
 
     eff_text = (req.raw_text or "").strip()
@@ -3597,23 +3826,37 @@ def parse_and_import_weekly_schedule_endpoint(req: ImportWeeklyScheduleRequest):
         raise HTTPException(status_code=400, detail="请上传周课表图片、粘贴课表文字或选择示例课表")
 
     try:
-        parsed = parse_weekly_schedule_text(eff_text)
+        parsed = parse_weekly_schedule_text(eff_text, reference_mp=req.reference_mp)
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
     except Exception as e:
         logger.error(f"Failed to parse weekly schedule text: {e}")
         raise HTTPException(status_code=400, detail=f"解析周课表失败：{str(e)}")
 
-    # Auto-match club members to the parsed groups if club_id is provided
+    # Auto-match club members to the parsed groups & compute per-athlete personal pace profiles
     group_codes = [g["group_code"] for g in parsed.get("groups", [])]
     grouping_mode = parsed.get("grouping_mode", "single")
     member_group_map: Dict[str, str] = {}
+    member_pace_profiles: Dict[str, Dict[str, Any]] = {}
 
     if req.club_id and group_codes:
         try:
             students = LocalStore.get_coach_students_metrics(req.club_id, req.operator_uid or "")
+            anchor_str = parsed.get("parsed_monday") or parsed.get("default_monday")
+            wk_start_dt = None
+            wk_end_dt = None
+            if anchor_str:
+                try:
+                    anchor_d = datetime.strptime(str(anchor_str)[:10], "%Y-%m-%d").date()
+                    wk_start_dt = anchor_d - timedelta(days=2)
+                    wk_end_dt = anchor_d + timedelta(days=9)
+                except Exception:
+                    pass
+
             for s in students:
                 uid = s["user_id"]
+                member_pace_profiles[uid] = resolve_athlete_pace_profile(s)
+
                 saved_grp = (s.get("training_group") or "").strip()
                 tpl_grp = ((s.get("plan_info") or {}).get("template_group_code") or "").strip()
                 rec_grp = ((s.get("recommended_group") or {}).get("group_code") or "").strip()
@@ -3639,6 +3882,24 @@ def parse_and_import_weekly_schedule_endpoint(req: ImportWeeklyScheduleRequest):
                             break
                     if not matched_code:
                         matched_code = "C组" if "C组" in group_codes else group_codes[len(group_codes) // 2]
+                elif grouping_mode == "track_groups":
+                    if saved_grp in group_codes:
+                        matched_code = saved_grp
+                    elif "比赛组" in group_codes and "训练组" in group_codes:
+                        has_race_this_week = False
+                        if wk_start_dt and wk_end_dt:
+                            for r_item in (s.get("upcoming_races") or []):
+                                r_d_str = str(r_item.get("race_date") or "")[:10]
+                                try:
+                                    r_d = datetime.strptime(r_d_str, "%Y-%m-%d").date()
+                                    if wk_start_dt <= r_d <= wk_end_dt:
+                                        has_race_this_week = True
+                                        break
+                                except Exception:
+                                    pass
+                        matched_code = "比赛组" if has_race_this_week else "训练组"
+                    else:
+                        matched_code = group_codes[0]
                 else:
                     matched_code = group_codes[0]
 
@@ -3651,6 +3912,8 @@ def parse_and_import_weekly_schedule_endpoint(req: ImportWeeklyScheduleRequest):
         "source_type": source_type,
         "parsed_schedule": parsed,
         "recommended_member_mapping": member_group_map,
+        "member_pace_profiles": member_pace_profiles,
+        "glossary": COACH_SCHEDULE_GLOSSARY,
         "message": f"成功识别《{parsed['plan_title']}》，共拆解出 {len(group_codes)} 个训练组别（{', '.join(group_codes)}）！",
     }
 
@@ -3659,7 +3922,8 @@ def parse_and_import_weekly_schedule_endpoint(req: ImportWeeklyScheduleRequest):
 def batch_assign_imported_week_endpoint(req: BatchAssignImportedWeekRequest):
     """
     Batch-assigns the parsed multi-group weekly schedule to the matched athletes in each group.
-    Preserves the coach's exact daily workouts (canova_progression=False) and remembers each athlete's group.
+    Preserves exact fixed paces (System A) or converts relative pace & duration rules per athlete
+    (System B), and expands week_description into daily descriptions when requested.
     """
     total_uids = sum(len(g.get("user_ids") or []) for g in (req.group_assignments or []))
     if total_uids == 0:
@@ -3672,6 +3936,9 @@ def batch_assign_imported_week_endpoint(req: BatchAssignImportedWeekRequest):
         source_week_index=req.source_week_index or 1,
         target_monday=req.target_monday,
         coach_review_note=req.coach_review_note,
+        week_description=req.week_description,
+        expand_week_description=bool(req.expand_week_description),
+        member_pace_overrides=req.member_pace_overrides,
         as_draft=bool(req.as_draft),
         save_as_templates=bool(req.save_as_templates),
         group_assignments=req.group_assignments,
@@ -3963,7 +4230,19 @@ def club_batch_generate_plans_endpoint(req: ClubBatchGeneratePlansRequest):
     """
     Generates personalized draft training plans for multiple club members based on each member's
     target race, weekly mileage goal, and current CTL/ATL/TSB physiological state.
+    Points rule:
+      - 1 eligible member -> 1x personal rate (4w:100, 6w:150, 8w:200, 12w:250)
+      - >= 2 eligible members -> 2x club rate (4w:200, 6w:300, 8w:400, 12w:500), charged ONCE for the whole batch.
     """
+    import time as _time
+    import uuid as _uuid
+    from utils.points_engine import (
+        InsufficientPointsError,
+        get_ai_plan_points_cost,
+        revert_spent_points,
+        spend_user_points,
+    )
+
     members = LocalStore.get_club_members(req.club_id)
     if not members:
         raise HTTPException(status_code=404, detail="未找到跑团成员")
@@ -3985,36 +4264,95 @@ def club_batch_generate_plans_endpoint(req: ClubBatchGeneratePlansRequest):
                 continue
         eligible_members.append(m)
 
+    if not eligible_members:
+        return {
+            "success": True,
+            "generated_count": 0,
+            "generated_plans": [],
+            "points_spent": 0,
+            "pricing_multiplier": 1,
+            "message": "没有需要生成计划的队员（未扣除积分）",
+        }
+
+    eff_weeks = req.weeks or req.weeks_count or 8
+    is_multi_member = len(eligible_members) >= 2
+    batch_cost = get_ai_plan_points_cost(eff_weeks, is_club_multi_member=is_multi_member)
+    multiplier = 2 if is_multi_member else 1
+    payer_uid = LocalStore.resolve_user_id(req.operator_uid)
+    spend_type = "club_plan_spend" if is_multi_member else "ai_plan_spend"
+    spend_key = f"club_batch:{req.club_id}:{payer_uid}:{int(_time.time() * 1000)}_{_uuid.uuid4().hex[:8]}"
+
+    try:
+        spend_res = spend_user_points(
+            payer_uid,
+            cost=batch_cost,
+            source_type=spend_type,
+            source_key=spend_key,
+            title=f"跑团批量制定{eff_weeks}周计划（{len(eligible_members)}人）",
+            formula_desc=(
+                f"团长跑团批量制定{eff_weeks}周计划（{len(eligible_members)}人，2×封顶） → -{batch_cost}分"
+                if is_multi_member
+                else f"团长单人制定{eff_weeks}周计划（1人，1×） → -{batch_cost}分"
+            ),
+            meta_dict={"club_id": req.club_id, "weeks_count": eff_weeks, "eligible_count": len(eligible_members)},
+        )
+    except InsufficientPointsError as ipe:
+        raise HTTPException(
+            status_code=400,
+            detail=f"跑团批量制定 {eff_weeks} 周训练计划（{'2×翻倍' if is_multi_member else '1×单人'}）需消耗 {batch_cost} 积分，当前可用 {ipe.available} 积分（还差 {ipe.remaining} 积分）。",
+        )
+
     # Cap large club batch requests to fast deterministic engine to avoid N serial LLM timeouts
     effective_fast = True if len(eligible_members) > 5 else (True if req.use_fast_engine is None else bool(req.use_fast_engine))
 
-    for m in eligible_members:
-        uid = m["user_id"]
-        try:
-            gen_res = generate_scientific_training_plan(GenerateTrainingPlanRequest(
-                athlete_uid=uid,
-                club_id=req.club_id,
-                weeks_count=req.weeks or req.weeks_count or 8,
-                days_per_week=req.days_per_week or 4,
-                operator_uid=req.operator_uid,
-                as_draft=True if req.as_draft is None else req.as_draft,
-                use_fast_engine=effective_fast
-            ))
-            if gen_res.get("plan"):
-                generated_plans.append({
-                    "user_id": uid,
-                    "display_name": m.get("display_name"),
-                    "plan_id": gen_res["plan"].get("id"),
-                    "title": gen_res["plan"].get("title")
-                })
-        except Exception as e:
-            logger.warning(f"Batch generate plan failed for {uid}: {e}")
+    try:
+        for m in eligible_members:
+            uid = m["user_id"]
+            try:
+                gen_res = _generate_scientific_training_plan_impl(
+                    GenerateTrainingPlanRequest(
+                        athlete_uid=uid,
+                        club_id=req.club_id,
+                        weeks_count=eff_weeks,
+                        days_per_week=req.days_per_week or 4,
+                        operator_uid=req.operator_uid,
+                        as_draft=True if req.as_draft is None else req.as_draft,
+                        use_fast_engine=effective_fast
+                    ),
+                    skip_points_charge=True,
+                )
+                if gen_res.get("plan"):
+                    generated_plans.append({
+                        "user_id": uid,
+                        "display_name": m.get("display_name"),
+                        "plan_id": gen_res["plan"].get("id"),
+                        "title": gen_res["plan"].get("title")
+                    })
+            except Exception as e:
+                logger.warning(f"Batch generate plan failed for {uid}: {e}")
+    except Exception:
+        revert_spent_points(payer_uid, source_type=spend_type, source_key=spend_key)
+        raise
+
+    if not generated_plans:
+        revert_spent_points(payer_uid, source_type=spend_type, source_key=spend_key)
+        return {
+            "success": False,
+            "generated_count": 0,
+            "generated_plans": [],
+            "points_spent": 0,
+            "pricing_multiplier": multiplier,
+            "message": "批量制定未能产生有效草案，积分已全额退还",
+        }
 
     return {
         "success": True,
         "generated_count": len(generated_plans),
         "generated_plans": generated_plans,
-        "message": f"已为 {len(generated_plans)} 名队员智能生成个性化训练计划草案，请逐一审核后发布！"
+        "points_spent": batch_cost,
+        "available_points": spend_res.get("available_points"),
+        "pricing_multiplier": multiplier,
+        "message": f"已为 {len(generated_plans)} 名队员定制周期训练计划草案（已消耗 {batch_cost} 积分），请逐一审核后发布！"
     }
 
 

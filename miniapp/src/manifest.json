@@ -1,7 +1,7 @@
 {
-  "name": "万跑跑团助手",
+  "name": "万跑团",
   "appid": "__UNI__RGM_CN",
-  "description": "万跑跑团助手：跑团管理与 Canova 科学耐力训练系统",
+  "description": "万跑团：跑团管理与 Canova 科学耐力训练系统",
   "versionName": "2.0.1",
   "versionCode": "201",
   "transformPx": false,
@@ -84,7 +84,8 @@
       "minifyWXSS": true,
       "minifyWXML": true,
       "uglifyFileName": true,
-      "bigPackageSizeSupport": true
+      "bigPackageSizeSupport": true,
+      "uploadWithSourceMap": false
     },
     "optimization": {
       "subPackages": true

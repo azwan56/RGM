@@ -3,7 +3,7 @@
     {
       "path": "pages/index/index",
       "style": {
-        "navigationBarTitleText": "万跑跑团助手",
+        "navigationBarTitleText": "万跑团",
         "navigationBarBackgroundColor": "#0b0b0e",
         "navigationBarTextStyle": "white",
         "backgroundColor": "#0b0b0e",
@@ -107,7 +107,7 @@
         {
           "path": "placeholder",
           "style": {
-            "navigationBarTitleText": "万跑跑团助手",
+            "navigationBarTitleText": "万跑团",
             "navigationBarBackgroundColor": "#0b0b0e",
             "navigationBarTextStyle": "white",
             "backgroundColor": "#0b0b0e"
@@ -180,7 +180,7 @@
         {
           "path": "share",
           "style": {
-            "navigationBarTitleText": "万跑跑团助手",
+            "navigationBarTitleText": "万跑团",
             "navigationBarBackgroundColor": "#0b0b0e",
             "navigationBarTextStyle": "white",
             "backgroundColor": "#0b0b0e",
@@ -263,11 +263,41 @@
           }
         }
       ]
+    },
+    {
+      "root": "pages/race-calendar",
+      "pages": [
+        {
+          "path": "race-calendar",
+          "style": {
+            "navigationBarTitleText": "赛事日历与开放约跑",
+            "navigationBarBackgroundColor": "#0b0b0e",
+            "navigationBarTextStyle": "white",
+            "backgroundColor": "#0b0b0e",
+            "enablePullDownRefresh": true
+          }
+        }
+      ]
+    },
+    {
+      "root": "pages/points",
+      "pages": [
+        {
+          "path": "points",
+          "style": {
+            "navigationBarTitleText": "万跑积分与积分榜",
+            "navigationBarBackgroundColor": "#0b0b0e",
+            "navigationBarTextStyle": "white",
+            "backgroundColor": "#0b0b0e",
+            "enablePullDownRefresh": true
+          }
+        }
+      ]
     }
   ],
   "globalStyle": {
     "navigationBarTextStyle": "white",
-    "navigationBarTitleText": "万跑跑团助手",
+    "navigationBarTitleText": "万跑团",
     "navigationBarBackgroundColor": "#0b0b0e",
     "backgroundColor": "#0b0b0e"
   },
@@ -275,11 +305,11 @@
   "preloadRule": {
     "pages/index/index": {
       "network": "all",
-      "packages": ["pages/rank", "pages/modals", "pages/activities", "pages/cockpit", "pages/discover"]
+      "packages": ["pages/rank", "pages/modals", "pages/activities", "pages/cockpit", "pages/discover", "pages/race-calendar", "pages/points"]
     },
     "pages/team/team": {
       "network": "all",
-      "packages": ["pages/rank", "pages/group-run", "pages/modals", "pages/cockpit", "pages/showcase", "pages/recruit"]
+      "packages": ["pages/rank", "pages/group-run", "pages/modals", "pages/cockpit", "pages/showcase", "pages/recruit", "pages/race-calendar"]
     },
     "pages/coach/coach": {
       "network": "all",

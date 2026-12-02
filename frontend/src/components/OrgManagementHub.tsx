@@ -16,6 +16,7 @@ import {
   ShieldCheck,
   Unlock,
   Users,
+  Wallet,
 } from "lucide-react";
 import { showToast } from "@/components/ui/UiFeedbackProvider";
 
@@ -29,6 +30,7 @@ export interface OrgManagementHubProps {
   onOpenRoster: (org: any) => void;
   onOpenSettings: (org: any) => void;
   onOpenFieldRules: (org: any) => void;
+  onOpenArchiveDues?: (org: any) => void;
 }
 
 const COLLAPSE_STORAGE_KEY = "rgm_org_hub_collapsed";
@@ -43,6 +45,7 @@ export default function OrgManagementHub({
   onOpenRoster,
   onOpenSettings,
   onOpenFieldRules,
+  onOpenArchiveDues,
 }: OrgManagementHubProps) {
   const [collapsed, setCollapsed] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
@@ -233,9 +236,9 @@ export default function OrgManagementHub({
         </div>
       </div>
 
-      {/* Tier 2: Balanced 5-Column Bento Action Grid */}
+      {/* Tier 2: Balanced 6-Column Bento Action Grid */}
       {!collapsed && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 pt-4 mt-4 border-t border-[var(--rgm-border)]">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3 pt-4 mt-4 border-t border-[var(--rgm-border)]">
           {/* 1. 大群报表与分团 PK (Primary Highlight) */}
           <button
             type="button"
@@ -380,6 +383,35 @@ export default function OrgManagementHub({
               </div>
             </div>
           </button>
+
+          {/* 6. 大群统一档案与会费 */}
+          {onOpenArchiveDues && (
+            <button
+              type="button"
+              onClick={() => onOpenArchiveDues(activeOrg)}
+              className="rgm-org-tile group rounded-2xl p-3.5 text-left flex flex-col justify-between gap-2.5 cursor-pointer"
+            >
+              <div className="flex items-center justify-between gap-2 w-full">
+                <div className="flex items-center gap-2">
+                  <span className="rgm-org-tile-icon w-8 h-8 rounded-xl flex items-center justify-center shrink-0">
+                    <Wallet className="w-4 h-4" />
+                  </span>
+                  <span className="rgm-org-tile-tag is-brand px-2 py-0.5 rounded-full text-[10px] font-extrabold">
+                    统一治理
+                  </span>
+                </div>
+                <ChevronRight className="w-4 h-4 text-[var(--rgm-text-muted)] group-hover:translate-x-0.5 group-hover:text-[#FC4C02] transition-transform" />
+              </div>
+              <div>
+                <div className="text-[13px] sm:text-sm font-extrabold text-[var(--rgm-text)]">
+                  统一档案与会费
+                </div>
+                <div className="text-[11px] text-[var(--rgm-text-2)] mt-0.5 truncate">
+                  统一档案/会费 · 分团另收费
+                </div>
+              </div>
+            </button>
+          )}
         </div>
       )}
     </section>

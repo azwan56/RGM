@@ -2349,10 +2349,11 @@ def generate_pacer_ai_prescription(
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
-            model=getattr(settings, "LLM_MODEL_WORKHORSE", "qwen-plus"),
+            model=getattr(settings, "LLM_MODEL_FAST", "qwen-flash"),
             temperature=0.35,
-            max_tokens=700,
+            max_tokens=500,
             disable_thinking=True,
+            scene="pacer_prescription",
         )
         clean = str(raw or "").strip()
         if "{" in clean and "}" in clean:

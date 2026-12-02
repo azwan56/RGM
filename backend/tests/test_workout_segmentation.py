@@ -729,5 +729,379 @@ def test_trail_hiking_and_road_or_track_pauses_are_never_misclassified_as_interv
     assert all(p["phase_type"] != "intervals" for p in seg_track["phases"])
 
 
+def test_garmin_and_coros_pause_extraction_and_stationary_recovery_retention():
+    from utils.garmin_adapter import GarminAdapter
+
+    g = GarminAdapter.__new__(GarminAdapter)
+    g.is_cn = True
+    norm_g = g._normalize_activity(
+        {
+            "activityId": 99887766,
+            "activityName": "间歇测试",
+            "activityType": {"typeKey": "running"},
+            "distance": 6000.0,
+            "duration": 1620.0,
+            "movingDuration": 1440.0,
+            "elapsedDuration": 1980.0,
+            "averageHR": 162,
+        }
+    )
+    assert norm_g["moving_time_seconds"] == 1440
+    assert norm_g["elapsed_time_seconds"] == 1980
+    assert norm_g["avg_pace_str"] == "4:00 /km"
+
+    # Stationary Garmin RECOVERY lap (0m, 90s elapsed) must be retained with pause_s
+    g_work = GarminAdapter._normalize_garmin_lap_item(
+        {"lapIndex": 1, "distance": 1000.0, "movingDuration": 240.0, "elapsedDuration": 240.0, "type": "INTERVAL_ACTIVE", "averageHR": 172},
+        1,
+    )
+    g_rest = GarminAdapter._normalize_garmin_lap_item(
+        {"lapIndex": 2, "distance": 0.0, "movingDuration": 0.0, "elapsedDuration": 90.0, "type": "RECOVERY", "averageHR": 136},
+        2,
+    )
+    assert g_work is not None and g_work["pause_s"] == 0.0
+    assert g_rest is not None
+    assert g_rest["intensity_type"] == "RECOVERY"
+    assert g_rest["elapsed_s"] == 90.0
+    assert g_rest["pause_s"] == 0.0 or g_rest["duration_s"] == 90.0
+
+    # COROS manual lap with pauseTime (in centiseconds: 90s -> 9000) & stationary stage=3 rest lap
+    c_work = CorosAdapter._normalize_coros_lap_item(
+        {"lapIndex": 1, "distance": 100000, "time": 24500, "pauseTime": 9000, "sportStage": 2, "avgHr": 170},
+        1,
+    )
+    c_rest = CorosAdapter._normalize_coros_lap_item(
+        {"lapIndex": 2, "distance": 0, "time": 0, "pauseTime": 7500, "sportStage": 3, "avgHr": 135},
+        2,
+    )
+    assert c_work is not None
+    assert c_work["duration_s"] == 245.0
+    assert c_work["pause_s"] == 90.0
+    assert c_work["elapsed_s"] == 335.0
+    assert c_rest is not None
+    assert c_rest["intensity_type"] == "RECOVERY"
+    assert c_rest["pause_s"] == 75.0
+
+
+def test_standing_rest_structured_and_manual_lap_paused_intervals():
+    # 1. Structured watch-tagged intervals with standing rest (6x1000m @ 4:00 + 15m/90s RECOVERY)
+    standing_laps = []
+    idx = 1
+    for i in range(6):
+        standing_laps.append(_make_lap(idx, 1000, 240 + i, 174, intensity="ACTIVE"))
+        idx += 1
+        if i < 5:
+            standing_laps.append({
+                "lap_index": idx,
+                "distance_m": 15.0,
+                "duration_s": 90.0,
+                "elapsed_s": 90.0,
+                "pause_s": 0.0,
+                "pace_sec": None,
+                "avg_hr": 138,
+                "intensity_type": "RECOVERY",
+            })
+            idx += 1
+
+    standing_act = {
+        "id": "act_standing_iv",
+        "name": "跑步",
+        "sport_type": "Run",
+        "distance_meters": 6075.0,
+        "moving_time_seconds": 1890,
+        "elapsed_time_seconds": 1890,
+        "average_heartrate": 162,
+    }
+    res_standing = analyze_activity_segments(
+        activity=standing_act,
+        track_data={"structured_splits": standing_laps, "laps": standing_laps},
+        aerobic_ceiling=152.0,
+    )
+    iv_phase = next((p for p in res_standing["phases"] if p["phase_type"] == "intervals"), None)
+    assert iv_phase is not None
+    detail = iv_phase["interval_detail"]
+    assert detail["rep_count"] == 6
+    assert detail["rest_mode"] == "standing"
+    assert detail["avg_rest_sec"] == 90
+    assert "原地休 90秒" in detail["rest_pace_str"]
+    assert detail["hr_recovery_drop"] is not None and detail["hr_recovery_drop"] >= 30
+    assert "间歇" in res_standing["summary_title"]
+
+    # 2. Manual-lap + watch-pause intervals (5x1000m @ 4:05 AUTO laps with 90s watch pauses)
+    paused_laps = []
+    for i in range(5):
+        lp = _make_lap(i + 1, 1000, 245 + i, 173, intensity="AUTO")
+        if i < 4:
+            lp["pause_s"] = 90.0
+            lp["elapsed_s"] = lp["duration_s"] + 90.0
+        else:
+            lp["pause_s"] = 0.0
+            lp["elapsed_s"] = lp["duration_s"]
+        paused_laps.append(lp)
+
+    paused_act = {
+        "id": "act_paused_lap_iv",
+        "name": "夜跑",
+        "sport_type": "Run",
+        "distance_meters": 5000.0,
+        "moving_time_seconds": int(sum(x["duration_s"] for x in paused_laps)),
+        "elapsed_time_seconds": int(sum(x["elapsed_s"] for x in paused_laps)),
+        "average_heartrate": 173,
+    }
+    res_paused = analyze_activity_segments(
+        activity=paused_act,
+        track_data={"laps": paused_laps},
+        aerobic_ceiling=152.0,
+    )
+    assert res_paused["pause_summary"]["pause_count"] == 4
+    assert res_paused["pause_summary"]["total_pause_s"] == 360
+    iv_p2 = next((p for p in res_paused["phases"] if p["phase_type"] == "intervals"), None)
+    assert iv_p2 is not None
+    d2 = iv_p2["interval_detail"]
+    assert d2["rep_count"] == 5
+    assert d2["rest_mode"] == "paused"
+    assert d2["detection_source"] == "lap_pause"
+    assert d2["avg_rest_sec"] == 90
+    assert "停表休 90秒" in iv_p2["comment"]
+
+
+def test_unlapped_auto_1km_telemetry_intervals_and_pause_false_positive_guard():
+    # 1. Telemetry square-wave short intervals: 6x400m @ 3:50 (230s/km) + 200m jog @ 6:15 (375s/km), only 1km auto-laps
+    telemetry_wave = []
+    cur_km = 0.0
+    cur_t = 0.0
+    for rep in range(6):
+        # 400m fast in 8 steps of 50m
+        for s in range(8):
+            telemetry_wave.append({
+                "dist_km": round(cur_km, 3),
+                "moving_s": round(cur_t, 1),
+                "elapsed_s": round(cur_t, 1),
+                "pace_sec": 230 + (rep % 3),
+                "hr": 174,
+            })
+            cur_km += 0.05
+            cur_t += 11.5
+        # 200m jog in 4 steps of 50m (skip after last if desired, keep 5 slow floats)
+        if rep < 5:
+            for s in range(4):
+                telemetry_wave.append({
+                    "dist_km": round(cur_km, 3),
+                    "moving_s": round(cur_t, 1),
+                    "elapsed_s": round(cur_t, 1),
+                    "pace_sec": 375,
+                    "hr": 146,
+                })
+                cur_km += 0.05
+                cur_t += 18.75
+    telemetry_wave.append({"dist_km": round(cur_km, 3), "moving_s": round(cur_t, 1), "elapsed_s": round(cur_t, 1), "pace_sec": 232, "hr": 175})
+
+    auto_km_laps = [
+        _make_lap(1, 1000, 278, 165, intensity="AUTO"),
+        _make_lap(2, 1000, 280, 166, intensity="AUTO"),
+        _make_lap(3, 1000, 282, 167, intensity="AUTO"),
+        _make_lap(4, 400, 275, 168, intensity="AUTO"),
+    ]
+    wave_act = {
+        "id": "act_wave_400x6",
+        "name": "午间跑",
+        "sport_type": "Run",
+        "distance_meters": 3400.0,
+        "moving_time_seconds": int(round(cur_t)),
+        "elapsed_time_seconds": int(round(cur_t)),
+        "average_heartrate": 166,
+    }
+    res_wave = analyze_activity_segments(
+        activity=wave_act,
+        track_data={"laps": auto_km_laps, "telemetry_series": telemetry_wave},
+        aerobic_ceiling=152.0,
+    )
+    iv_wave = next((p for p in res_wave["phases"] if p["phase_type"] == "intervals"), None)
+    assert iv_wave is not None
+    assert iv_wave["interval_detail"]["detection_source"] == "telemetry_wave"
+    assert iv_wave["interval_detail"]["rep_count"] == 6
+    assert iv_wave["interval_detail"]["rest_mode"] == "jog"
+
+    # 2. Telemetry pause-separated unlapped intervals: 5x800m @ 4:00 (240s/km) + 90s watch pause, only 1km auto-laps
+    telemetry_pause = []
+    pause_events = []
+    cur_km = 0.0
+    mov_t = 0.0
+    elap_t = 0.0
+    for rep in range(5):
+        for s in range(8):
+            telemetry_pause.append({
+                "dist_km": round(cur_km, 3),
+                "moving_s": round(mov_t, 1),
+                "elapsed_s": round(elap_t, 1),
+                "pace_sec": 240 + rep,
+                "hr": 172,
+            })
+            cur_km += 0.10
+            mov_t += 24.0
+            elap_t += 24.0
+        if rep < 4:
+            pause_events.append({"at_km": round(cur_km, 2), "pause_s": 90.0, "elapsed_s": round(elap_t, 1)})
+            elap_t += 90.0
+    telemetry_pause.append({"dist_km": round(cur_km, 3), "moving_s": round(mov_t, 1), "elapsed_s": round(elap_t, 1), "pace_sec": 244, "hr": 175})
+
+    auto_4k_laps = [_make_lap(i + 1, 1000, 242, 172, intensity="AUTO") for i in range(4)]
+    pause_tel_act = {
+        "id": "act_tel_pause_800x5",
+        "name": "傍晚跑步",
+        "sport_type": "Run",
+        "distance_meters": 4000.0,
+        "moving_time_seconds": int(round(mov_t)),
+        "elapsed_time_seconds": int(round(elap_t)),
+        "average_heartrate": 172,
+    }
+    res_tp = analyze_activity_segments(
+        activity=pause_tel_act,
+        track_data={"laps": auto_4k_laps, "telemetry_series": telemetry_pause, "pause_events": pause_events},
+        aerobic_ceiling=152.0,
+    )
+    iv_tp = next((p for p in res_tp["phases"] if p["phase_type"] == "intervals"), None)
+    assert iv_tp is not None
+    assert iv_tp["interval_detail"]["detection_source"] == "telemetry_pause"
+    assert iv_tp["interval_detail"]["rep_count"] == 5
+    assert iv_tp["interval_detail"]["rest_mode"] == "paused"
+    assert iv_tp["interval_detail"]["avg_rest_sec"] == 90
+
+    # 3. False-positive guard: 6km easy road run with 2 traffic-light pauses (must NOT become intervals)
+    easy_laps = []
+    for i in range(6):
+        lp = _make_lap(i + 1, 1000, 345, 138, intensity="AUTO")
+        lp["pause_s"] = 45.0 if i in (1, 3) else 0.0
+        lp["elapsed_s"] = lp["duration_s"] + lp["pause_s"]
+        easy_laps.append(lp)
+    easy_act = {
+        "id": "act_easy_road_2_pauses",
+        "name": "有氧慢跑",
+        "sport_type": "Run",
+        "distance_meters": 6000.0,
+        "moving_time_seconds": 2070,
+        "elapsed_time_seconds": 2160,
+        "average_heartrate": 138,
+    }
+    res_easy = analyze_activity_segments(
+        activity=easy_act,
+        track_data={"laps": easy_laps},
+        aerobic_ceiling=152.0,
+    )
+    assert "间歇" not in res_easy["summary_title"]
+    assert all(p["phase_type"] != "intervals" for p in res_easy["phases"])
+    assert res_easy["pause_summary"]["pause_count"] == 2
+    assert res_easy["pause_summary"]["total_pause_s"] == 90
+
+
+def test_multi_lap_pause_grouped_long_intervals_and_negative_guards():
+    # 1. Auto-1km 2kmx4 intervals with short walk+pause separator laps (matching garmin_25203078432)
+    laps_2kx4 = [
+        _make_lap(1, 1000, 274, 157, intensity="AUTO"),
+        _make_lap(2, 1000, 256, 164, intensity="AUTO"),
+        {"lap_index": 3, "distance_m": 10.0, "duration_s": 1.0, "elapsed_s": 1.6, "pause_s": 0.6, "avg_hr": 167, "intensity_type": "AUTO"},
+        {"lap_index": 4, "distance_m": 90.0, "duration_s": 54.0, "elapsed_s": 160.4, "pause_s": 106.4, "pace_sec": 600, "avg_hr": 130, "intensity_type": "AUTO"},
+        _make_lap(5, 1000, 264, 157, intensity="AUTO"),
+        _make_lap(6, 1000, 261, 169, intensity="AUTO"),
+        {"lap_index": 7, "distance_m": 10.0, "duration_s": 1.0, "elapsed_s": 2.4, "pause_s": 1.4, "avg_hr": 171, "intensity_type": "AUTO"},
+        {"lap_index": 8, "distance_m": 140.0, "duration_s": 114.0, "elapsed_s": 187.4, "pause_s": 73.4, "pace_sec": 814, "avg_hr": 135, "intensity_type": "AUTO"},
+        _make_lap(9, 1000, 270, 155, intensity="AUTO"),
+        _make_lap(10, 1000, 259, 169, intensity="AUTO"),
+        {"lap_index": 11, "distance_m": 120.0, "duration_s": 70.0, "elapsed_s": 306.8, "pause_s": 236.8, "pace_sec": 583, "avg_hr": 125, "intensity_type": "AUTO"},
+        _make_lap(12, 1000, 271, 153, intensity="AUTO"),
+        _make_lap(13, 1000, 262, 168, intensity="AUTO"),
+    ]
+    act_2kx4 = {
+        "id": "act_2kx4_pause",
+        "name": "间歇跑2km*4",
+        "sport_type": "Run",
+        "distance_meters": 8370.0,
+        "moving_time_seconds": 2356,
+        "elapsed_time_seconds": 2778,
+        "average_heartrate": 154,
+    }
+    res_2kx4 = analyze_activity_segments(
+        activity=act_2kx4,
+        track_data={"laps": laps_2kx4},
+        aerobic_ceiling=152.0,
+    )
+    iv_2kx4 = next((p for p in res_2kx4["phases"] if p["phase_type"] == "intervals"), None)
+    assert iv_2kx4 is not None
+    d_2kx4 = iv_2kx4["interval_detail"]
+    assert d_2kx4["rep_count"] == 4
+    assert d_2kx4["avg_rep_km"] == pytest.approx(2.0, abs=0.05)
+    assert 260 <= d_2kx4["work_pace_sec"] <= 268
+    assert d_2kx4["detection_source"] == "lap_group_pause"
+    assert d_2kx4["rest_mode"] == "paused"
+    assert d_2kx4["hr_recovery_drop"] is not None and d_2kx4["hr_recovery_drop"] >= 25
+    assert "停表休" in iv_2kx4["comment"]
+
+    # 2. Auto-1km 5kmx3 cruise intervals with start-of-lap HR-drop pauses (matching garmin_25147353802)
+    laps_5kx3 = [
+        _make_lap(1, 1000, 271, 149, intensity="AUTO"),
+        _make_lap(2, 1000, 284, 160, intensity="AUTO"),
+        _make_lap(3, 1000, 284, 164, intensity="AUTO"),
+        _make_lap(4, 1000, 279, 165, intensity="AUTO"),
+        _make_lap(5, 1000, 278, 166, intensity="AUTO"),
+        {**_make_lap(6, 1000, 274, 148, intensity="AUTO"), "pause_s": 386.4, "elapsed_s": 660.4},
+        _make_lap(7, 1000, 278, 161, intensity="AUTO"),
+        _make_lap(8, 1000, 280, 165, intensity="AUTO"),
+        _make_lap(9, 1000, 275, 166, intensity="AUTO"),
+        _make_lap(10, 1000, 274, 169, intensity="AUTO"),
+        {**_make_lap(11, 1000, 274, 151, intensity="AUTO"), "pause_s": 428.6, "elapsed_s": 702.6},
+        _make_lap(12, 1000, 274, 163, intensity="AUTO"),
+        _make_lap(13, 1000, 277, 166, intensity="AUTO"),
+        _make_lap(14, 971.8, 282, 154, intensity="AUTO"),
+    ]
+    act_5kx3 = {
+        "id": "act_5kx3_pause",
+        "name": "5km间歇*3",
+        "sport_type": "Run",
+        "distance_meters": 13971.8,
+        "moving_time_seconds": 3875,
+        "elapsed_time_seconds": 4690,
+        "average_heartrate": 161,
+    }
+    res_5kx3 = analyze_activity_segments(
+        activity=act_5kx3,
+        track_data={"laps": laps_5kx3},
+        aerobic_ceiling=152.0,
+    )
+    iv_5kx3 = next((p for p in res_5kx3["phases"] if p["phase_type"] == "intervals"), None)
+    assert iv_5kx3 is not None
+    d_5kx3 = iv_5kx3["interval_detail"]
+    assert d_5kx3["rep_count"] == 3
+    assert d_5kx3["detection_source"] == "lap_group_pause"
+    assert d_5kx3["rest_mode"] == "paused"
+    assert d_5kx3["avg_rest_sec"] == 408
+
+    # 3. Negative guard: 12.3km easy jog @ 5:46/km (HR 137) with 4 pauses must NOT classify as intervals
+    easy_12k_laps = []
+    pause_map = {1: 77.3, 2: 18.1, 10: 21.0, 13: 423.8}
+    for i in range(1, 14):
+        dist = 334.4 if i == 13 else 1000.0
+        ps = pause_map.get(i, 0.0)
+        lp = _make_lap(i, dist, 346, 137, intensity="AUTO")
+        lp["pause_s"] = ps
+        lp["elapsed_s"] = lp["duration_s"] + ps
+        easy_12k_laps.append(lp)
+    act_12k_easy = {
+        "id": "act_12k_easy_neg",
+        "name": "冬日和好友一起溜达的美好时光",
+        "sport_type": "Run",
+        "distance_meters": 12334.4,
+        "moving_time_seconds": 4264,
+        "elapsed_time_seconds": 4804,
+        "average_heartrate": 137,
+    }
+    res_12k = analyze_activity_segments(
+        activity=act_12k_easy,
+        track_data={"laps": easy_12k_laps},
+        aerobic_ceiling=152.0,
+    )
+    assert "间歇" not in res_12k["summary_title"]
+    assert all(p["phase_type"] != "intervals" for p in res_12k["phases"])
+
+
 
 

@@ -33,6 +33,8 @@ const SUBPACKAGE_COMPONENTS = {
     "PersonalReportModal",
     "MapPinPickerModal",
     "GoalSheetModal",
+    "ClubArchiveDuesModal",
+    "ClubMileageRuleModal",
   ],
   "pages/cockpit": [
     "CockpitWorkspace",
