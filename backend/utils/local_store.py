@@ -16677,17 +16677,22 @@ class LocalStore:
                     except Exception as e:
                         logger.warning(f"Canova template variant failed (tpl={tpl.get('id')}, day={d_i}): {e}")
                         variant = None
+                eff_dist_km = (
+                    round(float(variant["distance_km"]), 1)
+                    if isinstance(variant, dict) and variant.get("distance_km") is not None
+                    else dist_km
+                )
                 cur_d_str = (w_monday + timedelta(days=d_i)).isoformat()
                 w_days.append({
                     "day_index": d_i + 1,
                     "day_of_week": days_labels[d_i],
                     "date": cur_d_str,
                     "workout_type": w_type,
-                    "title": (variant or {}).get("title") or src_d.get("title") or ("休息日" if dist_km == 0 else "训练课"),
-                    "distance_km": dist_km,
-                    "duration_minutes": int(round(dist_km * 6)),
-                    "target_pace": (variant or {}).get("target_pace") or src_d.get("target_pace") or ("—" if dist_km == 0 else tpl["pace_zones"]["easy"]),
-                    "target_hr_zone": (variant or {}).get("target_hr_zone") or src_d.get("target_hr_zone") or ("Zone 1" if dist_km == 0 else "Zone 2"),
+                    "title": (variant or {}).get("title") or src_d.get("title") or ("休息日" if eff_dist_km == 0 else "训练课"),
+                    "distance_km": eff_dist_km,
+                    "duration_minutes": int(round(eff_dist_km * 6)),
+                    "target_pace": (variant or {}).get("target_pace") or src_d.get("target_pace") or ("—" if eff_dist_km == 0 else tpl["pace_zones"]["easy"]),
+                    "target_hr_zone": (variant or {}).get("target_hr_zone") or src_d.get("target_hr_zone") or ("Zone 1" if eff_dist_km == 0 else "Zone 2"),
                     "description": (variant or {}).get("description") or src_d.get("description") or "",
                     "completed": False,
                     "coach_notes": ""

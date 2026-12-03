@@ -16,6 +16,7 @@ from utils.running_metrics import (
     calculate_vdot,
     analyze_multi_race_calendar
 )
+from utils.canova_template_progression import calc_interval_session, _km, parse_pace_sec
 
 logger = logging.getLogger("router_coach")
 router = APIRouter()
@@ -2628,64 +2629,89 @@ def generate_fallback_training_plan(
         shakeout_km = round(max(4.0, 6.5 * scale_f * shake_mult * 2.0) / 2.0, 1)
         lr_cap = 28.0 if is_trail else (24.0 if is_relay else 34.0)
         lr_km = round(min(max(10.0, start_lr_dist * lr_mult * 2.0) / 2.0, lr_cap), 1)
+        rec_pace_sec = max(300, min(480, parse_pace_sec(easy_pace_high, 360) + 15))
+        tempo_sec = parse_pace_sec(tempo_pace, 255)
+        easy_low_sec = parse_pace_sec(easy_pace_low, 335)
 
         # Weekly rotating Tuesday workouts (Aerobic + Neuromuscular / Canova Speed Support)
+        t0_main = max(3.0, round(easy_km - 0.5, 1))
+        t0_km = round(t0_main + 0.5, 1)
+        t1_main = max(2.0, round(easy_km - 2.5, 1))
+        t1_km = round(1.0 + t1_main + 1.5, 1)
+        t2_main = max(2.0, round(easy_km - 3.5, 1))
+        t2_km = round(2.0 + t2_main + 1.5, 1)
+        t4_main = max(2.0, round(easy_km - 3.5, 1))
+        t4_km = round(1.5 + t4_main + 1.0 + 1.0, 1)
+        t5_main = max(2.0, round(easy_km - 3.0, 1))
+        t5_km = round(t5_main + 3.0, 1)
+        t6_main = max(2.0, round(easy_km - 1.4, 1))
+        t6_km = round(t6_main + 1.4, 1)
+        t7_main = max(2.0, round(easy_km - 0.4, 1))
+        t7_km = round(t7_main + 0.4, 1)
         tue_variants = [
             (
                 "easy_run",
                 "基础有氧稳态跑 + 短坡神经冲刺 (Hill Sprints)",
                 f"{easy_pace_low} - {easy_pace_high} /km",
                 "心率 130-142 bpm (Zone 2)",
-                f"低心率有氧慢跑 {max(3.0, round(easy_km - 1.0, 1))}km 扩充毛细血管网 + 跑后 6 组 × 80m 坡道全力短冲（慢走下坡恢复），按 Canova 理论纯激活快肌纤维而不堆积乳酸。"
+                f"低心率有氧慢跑 {_km(t0_main)}km 扩充毛细血管网 + 跑后 6 组 × 80m 坡道全力短冲（慢走下坡恢复，约 0.5km），总计 {_km(t0_km)}km，按 Canova 理论纯激活快肌纤维而不堆积乳酸。",
+                t0_km,
             ),
             (
                 "easy_run",
                 "有氧扩展跑 + 跨步冲刺刚性激活 (Strides)",
                 f"{easy_pace_low} - {easy_pace_high} /km",
                 "心率 132-144 bpm (Zone 2)",
-                f"热身 1km + {max(2.0, round(easy_km - 2.0, 1))}km Zone 2 稳态巡航 + 8 组 × 100m 轻快跨步跑 (@ {rep_pace}/km，间休 60 秒慢跑)，提升步频经济性。"
+                f"热身 1km + {_km(t1_main)}km Zone 2 稳态巡航 + 8 组 × 100m 轻快跨步跑（@ {rep_pace}/km，间休 100m 慢跑，共约 1.5km），总计 {_km(t1_km)}km，提升步频经济性。",
+                t1_km,
             ),
             (
                 "interval" if days_per_week >= 6 else "easy_run",
                 "Canova 速度耐力法特莱克 (Fartlek 变速激活)",
                 f"{easy_pace_low} 穿插 {interval_pace} /km",
                 "心率 138-162 bpm (Z2-Z4)",
-                f"热身 2km + {max(2.0, round(easy_km - 3.5, 1))}km 有氧跑中穿插 6 组 × (90秒 @ {interval_pace}/km 快配 + 90秒慢跑恢复) + 冷身 1.5km，打通有氧与无氧过渡带。"
+                f"热身 2km + {_km(t2_main)}km 有氧跑中穿插 6 组 × (90秒 @ {interval_pace}/km 快配 + 90秒慢跑恢复) + 冷身 1.5km，总计 {_km(t2_km)}km，打通有氧与无氧过渡带。",
+                t2_km,
             ),
             (
                 "easy_run",
                 "减量周低心率恢复跑 + 髋踝灵活性体操",
                 f"{easy_pace_high} /km",
                 "心率 < 138 bpm (Zone 1-2)",
-                f"减量吸收周轻松慢跑 {easy_km}km，全程压住心率深呼吸，结束后完成 15 分钟行进间高抬腿、后踢腿与髋关节绕环。"
+                f"减量吸收周轻松慢跑 {_km(easy_km)}km，全程压住心率深呼吸，结束后完成 15 分钟行进间高抬腿、后踢腿与髋关节绕环。",
+                easy_km,
             ),
             (
                 "easy_run",
                 "Canova 有氧支撑稳态跑 (Aerobic Support)",
                 f"{aerobic_support_pace} - {easy_pace_low} /km",
                 "心率 138-148 bpm (Zone 2 上沿)",
-                f"热身 1.5km + {max(2.0, round(easy_km - 3.0, 1))}km 按 Canova 基础支撑配速 ({aerobic_support_pace}/km) 稳态推进 + 5 组 × 120m 渐速冲刺 + 冷身。"
+                f"热身 1.5km + {_km(t4_main)}km 按 Canova 基础支撑配速 ({aerobic_support_pace}/km) 稳态推进 + 5 组 × 120m 渐速冲刺（含慢跑恢复约 1km）+ 冷身 1km，总计 {_km(t4_km)}km。",
+                t4_km,
             ),
             (
                 "easy_run",
                 "有氧巡航跑 + 末段马配神经切入",
                 f"{easy_pace_low} 渐进至 {marathon_pace} /km",
                 "心率 135-152 bpm (Z2-Z3)",
-                f"前 {max(2.0, round(easy_km - 3.0, 1))}km 轻松有氧巡航，最后 3km 自然提速切入目标比赛配速 ({marathon_pace}/km)，强化疲劳前夕的配速体感。"
+                f"前 {_km(t5_main)}km 轻松有氧巡航，最后 3km 自然提速切入目标比赛配速 ({marathon_pace}/km)，总计 {_km(t5_km)}km，强化疲劳前夕的配速体感。",
+                t5_km,
             ),
             (
                 "easy_run",
                 "赛前减量轻快跑 + 4×200m 步频锐化",
                 f"{easy_pace_low} /km",
                 "心率 130-140 bpm",
-                f"轻松慢跑 {max(2.0, round(easy_km - 1.5, 1))}km + 4 组 × 200m 轻快节奏跑 (@ {interval_pace}/km，间休 90 秒)，保持下肢跟腱弹性且不消耗糖原。"
+                f"轻松慢跑 {_km(t6_main)}km + 4 组 × 200m 轻快节奏跑（@ {interval_pace}/km，间休 200m 慢跑，共约 1.4km），总计 {_km(t6_km)}km，保持下肢跟腱弹性且不消耗糖原。",
+                t6_km,
             ),
             (
                 "easy_run",
                 "赛前神经唤醒慢跑 + 4×100m 轻快加速",
                 f"{easy_pace_low} - {easy_pace_high} /km",
                 "心率 < 138 bpm",
-                f"赛前周轻松唤醒跑 {easy_km}km，末段完成 4 组 × 100m 轻快加速跑，保持心肺与肌肉最佳兴奋度。"
+                f"赛前周轻松唤醒跑 {_km(t7_main)}km + 末段完成 4 组 × 100m 轻快加速跑（约 0.4km），总计 {_km(t7_km)}km，保持心肺与肌肉最佳兴奋度。",
+                t7_km,
             ),
         ]
 
@@ -2702,77 +2728,117 @@ def generate_fallback_training_plan(
         ]
 
         # Weekly rotating Thursday workouts (The Core Canova Midweek Funnel Progression)
-        mp_block_km = max(4.0, round(quality_km - 4.0, 1))
-        alt_sets = max(3, min(6, int(round((quality_km - 3.5) / 2.0))))
         if is_trail:
+            tr_s0_stairs = max(1.0, round(quality_km - 6.5, 1))
+            tr_s0_tot = round(2.0 + 2.5 + tr_s0_stairs + 2.0, 1)
+            tr_s1_main = max(4.0, round(quality_km - 4.0, 1))
+            tr_s1_tot = round(2.0 + tr_s1_main + 2.0, 1)
+            tr_s2 = calc_interval_session(quality_km, 2.0, 2, 5, rec_km_each=0.4, wu_km=2.0, cd_bounds=(1.5, 2.5))
+            tr_s3_tot = round(quality_km, 1)
+            tr_s4 = calc_interval_session(quality_km, 1.2, 3, 8, rec_km_each=0.0, wu_km=2.0, cd_bounds=(1.5, 2.5))
+            tr_s5_main = max(4.0, round(quality_km - 4.0, 1))
+            tr_s5_tot = round(2.0 + tr_s5_main + 2.0, 1)
+            tr_s6 = calc_interval_session(quality_km, 1.2, 2, 4, rec_km_each=0.3, wu_km=2.0, cd_bounds=(1.5, 2.0))
+            tr_s7_tot = round(min(6.0, quality_km), 1)
             thu_variants = [
-                ("trail_climb", "山地短坡抗阻冲刺 + 台阶步频专项", "坡度RPE 7-8", "心率 148-162 bpm",
-                 f"热身 2km + 8~10 组 × 90秒陡坡强力推坡（慢跑下坡恢复，强化臀大肌与小腿推进）+ {max(1.0, round(quality_km - 5.0, 1))}km 台阶快步频 + 冷身。总量 {quality_km}km。"),
-                ("trail_climb", "连续长坡爬升巡航 (LT1-LT2 垂直爬升)", "等强配速控制", "心率 148-160 bpm (LT1-LT2)",
-                 f"热身 2km + 连续起伏长坡/台阶往返 {mp_block_km}km (目标累计爬升 +350~450m，上坡小步高频不爆心率，下坡练股四头肌离心缓冲) + 2km 冷身。"),
-                ("trail_climb", "山野上下坡转换节奏跑 + 双杖推进专项", "山野混氧节奏", "心率 152-165 bpm (LT2)",
-                 f"热身 2km + 3 组 × 2000m 起伏坡道混氧巡航（练习坡顶不降速直接切入平路/下坡巡航，熟练登山杖点地节奏）+ 2km 冷身，总量 {quality_km}km。"),
-                ("easy_run", "减量周起伏地形有氧感知跑", f"{easy_pace_low} /km", "心率 135-148 bpm",
-                 f"减量吸收周：选择微起伏路线舒适跑 {quality_km}km，专注下坡落脚点预判与呼吸节奏，不堆积深层肌肉微损伤。"),
-                ("trail_climb", "Canova 山地变速交替跑 (爬坡+平路乳酸穿梭)", "上坡强推+平路快巡", "心率 155-168 bpm",
-                 f"热身 2km + {alt_sets} 组 × (400m 坡道强攻 + 800m 平路按 {marathon_pace}/km 快速衔接不间休) + 冷身，专克越野赛刚上完坡双腿灌铅难题，总量 {quality_km}km。"),
-                ("trail_climb", "高强度垂直爬升 D+ 专项 + 技术下坡抗震", "专项强负荷", "心率 155-166 bpm",
-                 f"热身 2km + {mp_block_km}km 高密度爬升与技术下坡拉练（目标爬升 +500m+，重点检验疲惫态下踝膝稳定与高频小步下坡）+ 2km 冷身。"),
-                ("trail_climb", "赛前减量山野节奏唤醒跑", "轻快等强配速", "心率 142-155 bpm",
-                 f"热身 2km + 3 组 × 1200m 缓坡轻快巡航 + 平路放松跑，总量 {quality_km}km，保持山野肌肉记忆与关节灵活。"),
-                ("easy_run", "赛前平路/微坡轻快唤醒跑", f"{easy_pace_low} /km", "心率 < 142 bpm",
-                 f"赛前唤醒慢跑 {quality_km}km，穿戴正式比赛越野鞋与背包贴合测试，跑后充分拉伸休息。"),
+                ("trail_climb", f"山地短坡抗阻冲刺 + 台阶步频专项 ({_km(tr_s0_tot)}km)", "坡度RPE 7-8", "心率 148-162 bpm",
+                 f"热身 2km + 8 组 × 90秒陡坡强力推坡（慢跑下坡恢复，约 2.5km，强化臀大肌与小腿推进）+ {_km(tr_s0_stairs)}km 台阶快步频 + 冷身 2km，总计 {_km(tr_s0_tot)}km。", tr_s0_tot),
+                ("trail_climb", f"连续长坡爬升巡航 ({_km(tr_s1_tot)}km · LT1-LT2 垂直爬升)", "等强配速控制", "心率 148-160 bpm (LT1-LT2)",
+                 f"热身 2km + 连续起伏长坡/台阶往返 {_km(tr_s1_main)}km（目标累计爬升 +350~450m，上坡小步高频不爆心率，下坡练股四头肌离心缓冲）+ 冷身 2km，总计 {_km(tr_s1_tot)}km。", tr_s1_tot),
+                ("trail_climb", f"山野上下坡转换节奏跑 + 双杖推进专项 ({tr_s2['reps']} × 2000m · {_km(tr_s2['total_km'])}km)", "山野混氧节奏", "心率 152-165 bpm (LT2)",
+                 f"热身 2km + {tr_s2['reps']} 组 × 2000m 起伏坡道混氧巡航（组间 400m 缓跑恢复，约 {_km(tr_s2['rec_km'])}km，练习坡顶不降速直接切入平路/下坡巡航，熟练登山杖点地节奏）+ 冷身 {_km(tr_s2['cd_km'])}km，总计 {_km(tr_s2['total_km'])}km。", tr_s2["total_km"]),
+                ("easy_run", f"减量周起伏地形有氧感知跑 ({_km(tr_s3_tot)}km)", f"{easy_pace_low} /km", "心率 135-148 bpm",
+                 f"减量吸收周：选择微起伏路线舒适跑 {_km(tr_s3_tot)}km，专注下坡落脚点预判与呼吸节奏，不堆积深层肌肉微损伤。", tr_s3_tot),
+                ("trail_climb", f"Canova 山地变速交替跑 ({tr_s4['reps']}组 · {_km(tr_s4['total_km'])}km)", "上坡强推+平路快巡", "心率 155-168 bpm",
+                 f"热身 2km + {tr_s4['reps']} 组 × (400m 坡道强攻 + 800m 平路按 {marathon_pace}/km 快速衔接不间休，共 {_km(tr_s4['main_km'])}km) + 冷身 {_km(tr_s4['cd_km'])}km，专克越野赛刚上完坡双腿灌铅难题，总计 {_km(tr_s4['total_km'])}km。", tr_s4["total_km"]),
+                ("trail_climb", f"高强度垂直爬升 D+ 专项 + 技术下坡抗震 ({_km(tr_s5_tot)}km)", "专项强负荷", "心率 155-166 bpm",
+                 f"热身 2km + {_km(tr_s5_main)}km 高密度爬升与技术下坡拉练（目标爬升 +500m+，重点检验疲惫态下踝膝稳定与高频小步下坡）+ 冷身 2km，总计 {_km(tr_s5_tot)}km。", tr_s5_tot),
+                ("trail_climb", f"赛前减量山野节奏唤醒跑 ({tr_s6['reps']} × 1200m · {_km(tr_s6['total_km'])}km)", "轻快等强配速", "心率 142-155 bpm",
+                 f"热身 2km + {tr_s6['reps']} 组 × 1200m 缓坡轻快巡航（组间 300m 缓跑恢复，约 {_km(tr_s6['rec_km'])}km）+ 冷身 {_km(tr_s6['cd_km'])}km，总计 {_km(tr_s6['total_km'])}km，保持山野肌肉记忆与关节灵活。", tr_s6["total_km"]),
+                ("easy_run", f"赛前平路/微坡轻快唤醒跑 ({_km(tr_s7_tot)}km)", f"{easy_pace_low} /km", "心率 < 142 bpm",
+                 f"赛前唤醒慢跑 {_km(tr_s7_tot)}km，穿戴正式比赛越野鞋与背包贴合测试，跑后充分拉伸休息。", tr_s7_tot),
             ]
         elif maintenance_focus == "vo2max_speed":
+            v0 = calc_interval_session(quality_km, 0.4, 6, 14, rec_sec_each=75, rec_pace_sec=rec_pace_sec)
+            v1 = calc_interval_session(quality_km, 0.8, 4, 10, rec_sec_each=120, rec_pace_sec=rec_pace_sec)
+            v2 = calc_interval_session(quality_km, 1.0, 4, 8, rec_sec_each=120, rec_pace_sec=rec_pace_sec)
+            per_fart_km = round(120.0 / tempo_sec + 120.0 / easy_low_sec, 2)
+            v3 = calc_interval_session(quality_km, per_fart_km, 4, 8, rec_km_each=0.0, wu_km=2.0, cd_bounds=(1.5, 2.5))
+            if quality_km >= 14.0:
+                pyr_label, pyr_work, pyr_rec = "400-800-1200-1600-2000-1200-800-400m", 8.4, 2.8
+            else:
+                pyr_label, pyr_work, pyr_rec = "400-800-1200-1600-800-400m", 5.2, 2.0
+            pyr_wu = 2.0
+            pyr_cd = round(max(1.5, min(2.5, round((quality_km - pyr_wu - pyr_work - pyr_rec) * 2.0) / 2.0)), 1)
+            pyr_tot = round(pyr_wu + pyr_work + pyr_rec + pyr_cd, 1)
+            v5 = calc_interval_session(quality_km, 1.6, 3, 6, rec_sec_each=150, rec_pace_sec=rec_pace_sec)
+            v6 = calc_interval_session(quality_km, 0.6, 4, 6, rec_sec_each=120, rec_pace_sec=rec_pace_sec, cd_bounds=(1.5, 2.0))
+            v7 = calc_interval_session(quality_km, 0.8, 3, 4, rec_sec_each=90, rec_pace_sec=rec_pace_sec, cd_bounds=(1.5, 2.0))
             thu_variants = [
-                ("interval", f"场地短间歇速度激活 (10 × 400m · {quality_km}km)", f"{rep_pace} /km", "心率 165-176 bpm",
-                 f"热身 2km + 行进间身训 + 10 × 400m @ {rep_pace}/km (间休 75 秒慢跑) + 冷身，提升神经招募与最大摄氧量跑姿经济性，总量 {quality_km}km。"),
-                ("interval", f"VO2Max 亚索800经典间歇 (6 × 800m · {quality_km}km)", f"{interval_pace} /km", "心率 166-176 bpm (Zone 4/5)",
-                 f"热身 2km + 6 × 800m @ {interval_pace}/km (间休 2 分钟慢跑) + 冷身放松，拉升心肺每搏输出量，总量 {quality_km}km。"),
-                ("interval", f"VO2Max 千米摄氧量冲击 (5~6 × 1000m · {quality_km}km)", f"{interval_pace} /km", "心率 168-178 bpm (Zone 5)",
-                 f"热身 2km + 6 × 1000m @ {interval_pace}/km (间休 2 分钟慢走/慢跑) + 冷身，强化最大摄氧量平台停留时长，总量 {quality_km}km。"),
-                ("tempo", f"减量周法特莱克节奏感知跑 ({quality_km}km)", f"{tempo_pace} - {marathon_pace} /km", "心率 150-162 bpm",
-                 f"热身 2km + 6 组 × (2分钟 @ {tempo_pace}/km + 2分钟有氧慢跑) + 冷身，在减量周维持速度感同时消除中枢神经疲劳。"),
-                ("interval", f"Canova 混氧金字塔间歇 (400-800-1200-1600-800-400m)", f"{interval_pace} - {tempo_pace} /km", "心率 164-176 bpm",
-                 f"热身 2km + 金字塔变速间歇 (400m/800m @ {interval_pace} + 1200m/1600m @ {tempo_pace} + 800m/400m 冲刺) + 冷身，总量 {quality_km}km。"),
-                ("interval", f"Canova 长段落混氧强间歇 (4 × 1600m · {quality_km}km)", f"{interval_pace} - {tempo_pace} /km", "心率 165-175 bpm",
-                 f"热身 2km + 4 × 1600m @ {interval_pace}~{tempo_pace}/km (间休 2分30秒慢跑) + 冷身，把高速度储备转化为长距离抗乳酸耐力，总量 {quality_km}km。"),
-                ("interval", f"减量期速度锐化间歇 (5 × 600m · {quality_km}km)", f"{interval_pace} /km", "心率 162-172 bpm",
-                 f"热身 2km + 5 × 600m @ {interval_pace}/km (间休 2 分钟充分恢复) + 冷身，削减容量但维持巅峰步频张力，总量 {quality_km}km。"),
-                ("easy_run", f"转化周轻快配速唤醒 ({quality_km}km)", f"{marathon_pace} /km", "心率 145-155 bpm",
-                 f"热身 2km + 3 × 800m @ {marathon_pace}/km (间休 90 秒) + 冷身，保持轻盈跑感迎接测试或比赛。"),
+                ("interval", f"场地短间歇速度激活 ({v0['reps']} × 400m · {_km(v0['total_km'])}km)", f"{rep_pace} /km", "心率 165-176 bpm",
+                 f"热身 2km + 行进间身训 + {v0['reps']} × 400m @ {rep_pace}/km（间休 75 秒慢跑，约 {_km(v0['rec_km'])}km）+ 冷身 {_km(v0['cd_km'])}km，提升神经招募与最大摄氧量跑姿经济性，总计 {_km(v0['total_km'])}km。", v0["total_km"]),
+                ("interval", f"VO2Max 亚索800经典间歇 ({v1['reps']} × 800m · {_km(v1['total_km'])}km)", f"{interval_pace} /km", "心率 166-176 bpm (Zone 4/5)",
+                 f"热身 2km + {v1['reps']} × 800m @ {interval_pace}/km（间休 2 分钟慢跑，约 {_km(v1['rec_km'])}km）+ 冷身 {_km(v1['cd_km'])}km 放松，拉升心肺每搏输出量，总计 {_km(v1['total_km'])}km。", v1["total_km"]),
+                ("interval", f"VO2Max 千米摄氧量冲击 ({v2['reps']} × 1000m · {_km(v2['total_km'])}km)", f"{interval_pace} /km", "心率 168-178 bpm (Zone 5)",
+                 f"热身 2km + {v2['reps']} × 1000m @ {interval_pace}/km（间休 2 分钟慢走/慢跑，约 {_km(v2['rec_km'])}km）+ 冷身 {_km(v2['cd_km'])}km，强化最大摄氧量平台停留时长，总计 {_km(v2['total_km'])}km。", v2["total_km"]),
+                ("tempo", f"减量周法特莱克节奏感知跑 ({v3['reps']}组 · {_km(v3['total_km'])}km)", f"{tempo_pace} - {marathon_pace} /km", "心率 150-162 bpm",
+                 f"热身 2km + {v3['reps']} 组 × (2分钟 @ {tempo_pace}/km + 2分钟有氧慢跑，约 {_km(v3['main_km'])}km) + 冷身 {_km(v3['cd_km'])}km，在减量周维持速度感同时消除中枢神经疲劳，总计 {_km(v3['total_km'])}km。", v3["total_km"]),
+                ("interval", f"Canova 混氧金字塔间歇 ({pyr_label} · {_km(pyr_tot)}km)", f"{interval_pace} - {tempo_pace} /km", "心率 164-176 bpm",
+                 f"热身 2km + 金字塔变速间歇 {pyr_label}（共 {_km(pyr_work)}km，前段 @ {interval_pace}，中段 @ {tempo_pace}，末段冲刺；段间 400m 慢跑约 {_km(pyr_rec)}km）+ 冷身 {_km(pyr_cd)}km，总计 {_km(pyr_tot)}km。", pyr_tot),
+                ("interval", f"Canova 长段落混氧强间歇 ({v5['reps']} × 1600m · {_km(v5['total_km'])}km)", f"{interval_pace} - {tempo_pace} /km", "心率 165-175 bpm",
+                 f"热身 2km + {v5['reps']} × 1600m @ {interval_pace}~{tempo_pace}/km（间休 2分30秒慢跑，约 {_km(v5['rec_km'])}km）+ 冷身 {_km(v5['cd_km'])}km，把高速度储备转化为长距离抗乳酸耐力，总计 {_km(v5['total_km'])}km。", v5["total_km"]),
+                ("interval", f"减量期速度锐化间歇 ({v6['reps']} × 600m · {_km(v6['total_km'])}km)", f"{interval_pace} /km", "心率 162-172 bpm",
+                 f"热身 2km + {v6['reps']} × 600m @ {interval_pace}/km（间休 2 分钟充分恢复，约 {_km(v6['rec_km'])}km）+ 冷身 {_km(v6['cd_km'])}km，削减容量但维持巅峰步频张力，总计 {_km(v6['total_km'])}km。", v6["total_km"]),
+                ("easy_run", f"转化周轻快配速唤醒 ({v7['reps']} × 800m · {_km(v7['total_km'])}km)", f"{marathon_pace} /km", "心率 145-155 bpm",
+                 f"热身 2km + {v7['reps']} × 800m @ {marathon_pace}/km（间休 90 秒慢跑，约 {_km(v7['rec_km'])}km）+ 冷身 {_km(v7['cd_km'])}km，保持轻盈跑感迎接测试或比赛，总计 {_km(v7['total_km'])}km。", v7["total_km"]),
             ]
         else:
             # Standard Canova Road Marathon / Half / Threshold Funnel Progression
+            r0_main = max(4.0, round(quality_km - 4.0, 1))
+            r0_tot = round(2.0 + r0_main + 2.0, 1)
+            r1 = calc_interval_session(quality_km, 1.6, 3, 6, rec_sec_each=90, rec_pace_sec=rec_pace_sec, wu_km=2.0, cd_bounds=(1.5, 3.0))
+            r2 = calc_interval_session(quality_km, 2.5, 2, 5, rec_sec_each=150, rec_pace_sec=rec_pace_sec, wu_km=2.0, cd_bounds=(1.5, 3.0))
+            r3_main = max(3.0, round(quality_km - 4.0, 1))
+            r3_tot = round(2.0 + r3_main + 2.0, 1)
+            r4 = calc_interval_session(quality_km, 2.0, 3, 6, rec_km_each=0.0, wu_km=2.0, cd_bounds=(1.5, 3.0))
+            r5 = calc_interval_session(quality_km, 3.0, 2, 4, rec_km_each=0.8, wu_km=2.0, cd_bounds=(1.5, 3.0))
+            r6 = calc_interval_session(quality_km, 1.6, 2, 3, rec_sec_each=120, rec_pace_sec=rec_pace_sec, wu_km=2.0, cd_bounds=(1.5, 2.0))
+            r7_main = 3.0 if quality_km >= 10.0 else 2.0
+            r7_tot = round(2.0 + r7_main + 2.0, 1)
             thu_variants = [
-                ("tempo", f"Canova 有氧耐力渐速跑 (Progressive Run · {quality_km}km)", f"{easy_pace_low} 渐进至 {marathon_pace} /km", "心率 142-160 bpm (Z2→Z3)",
-                 f"热身 2km + {mp_block_km}km 连续渐速跑（从 {easy_pace_low}/km 起步，每 2km 提速约 8 秒，末段达到 {marathon_pace}/km）+ 2km 冷身，温和唤醒有氧代谢酶。"),
-                ("tempo", f"乳酸门槛巡航短间歇 (4 × 1600m @ LT2 · {quality_km}km)", f"{tempo_pace} /km", "心率 154-164 bpm (LT2)",
-                 f"热身 2km + 4 × 1600m @ {tempo_pace}/km (组间 90 秒慢跑恢复) + 冷身。通过短间休分段积累 LT2 阈值停留时间，总量 {quality_km}km。"),
-                ("tempo", f"乳酸门槛稳态延伸 (3 × 2500m @ LT2 · {quality_km}km)", f"{tempo_pace} /km", "心率 156-166 bpm (LT2)",
-                 f"热身 2km + 3 × 2500m @ {tempo_pace}/km (间歇 2分30秒慢跑) + 冷身。拉长单组抗乳酸巡航距离，强化乳酸清除耐受力，总量 {quality_km}km。"),
-                ("tempo", f"减量周马配稳态节奏感知跑 ({quality_km}km)", f"{marathon_pace} /km", "心率 148-158 bpm (Zone 3)",
-                 f"热身 2km + {max(3.0, round(quality_km - 4.0, 1))}km 按目标比赛配速 ({marathon_pace}/km) 轻松稳态巡航 + 2km 冷身。减量周不追极限强度，专注呼吸与跑姿经济性。"),
-                ("interval", f"Canova 专项乳酸穿梭交替跑 (Alternations · {quality_km}km)", f"{fast_mp_pace} 与 {sub_mp_pace} 交替", "心率 155-168 bpm (LT1-LT2交替)",
-                 f"热身 2km + 连续 {alt_sets} 组 × (1km @ {fast_mp_pace}/km 稍快于马配 + 1km @ {sub_mp_pace}/km 浮游巡航不降速恢复) + 冷身。Canova 核心课目：训练肌肉在高配速下直接将乳酸作为燃料复用！"),
-                ("tempo", f"Canova 专项长段落巡航 (3 × 3000m @ LT2/MP · {quality_km}km)", f"{tempo_pace} - {marathon_pace} /km", "心率 156-166 bpm (LT2)",
-                 f"热身 2km + 3 × 3000m @ {tempo_pace}~{marathon_pace}/km (组间 800m 按 {aerobic_support_pace}/km 浮游慢跑衔接) + 冷身。直击比赛 30km 后抗掉速专项耐力，总量 {quality_km}km。"),
-                ("tempo", f"赛前减量专项锐化跑 (3 × 1600m @ MP · {quality_km}km)", f"{marathon_pace} /km", "心率 150-160 bpm (Zone 3)",
-                 f"热身 2km + 3 × 1600m @ {marathon_pace}/km (间休 2 分钟慢跑) + 冷身。削减总负荷但精准锁死比赛目标配速肌肉记忆，总量 {quality_km}km。"),
-                ("easy_run", f"赛前专项配速唤醒跑 (MP Dress Rehearsal · {quality_km}km)", f"{marathon_pace} /km", "心率 142-154 bpm",
-                 f"热身 2km + 2km 按目标比赛配速 ({marathon_pace}/km) 轻快巡航体验 + 冷身慢跑，检验参赛鞋袜与心率响应，保持最佳满糖原状态。"),
+                ("tempo", f"Canova 有氧耐力渐速跑 (Progressive Run · {_km(r0_tot)}km)", f"{easy_pace_low} 渐进至 {marathon_pace} /km", "心率 142-160 bpm (Z2→Z3)",
+                 f"热身 2km + {_km(r0_main)}km 连续渐速跑（从 {easy_pace_low}/km 起步，每 2km 提速约 8 秒，末段达到 {marathon_pace}/km）+ 冷身 2km，温和唤醒有氧代谢酶，总计 {_km(r0_tot)}km。", r0_tot),
+                ("tempo", f"乳酸门槛巡航短间歇 ({r1['reps']} × 1600m @ LT2 · {_km(r1['total_km'])}km)", f"{tempo_pace} /km", "心率 154-164 bpm (LT2)",
+                 f"热身 2km + {r1['reps']} × 1600m @ {tempo_pace}/km（组间 90 秒慢跑恢复，约 {_km(r1['rec_km'])}km）+ 冷身 {_km(r1['cd_km'])}km。通过短间休分段积累 LT2 阈值停留时间，总计 {_km(r1['total_km'])}km。", r1["total_km"]),
+                ("tempo", f"乳酸门槛稳态延伸 ({r2['reps']} × 2500m @ LT2 · {_km(r2['total_km'])}km)", f"{tempo_pace} /km", "心率 156-166 bpm (LT2)",
+                 f"热身 2km + {r2['reps']} × 2500m @ {tempo_pace}/km（间歇 2分30秒慢跑，约 {_km(r2['rec_km'])}km）+ 冷身 {_km(r2['cd_km'])}km。拉长单组抗乳酸巡航距离，强化乳酸清除耐受力，总计 {_km(r2['total_km'])}km。", r2["total_km"]),
+                ("tempo", f"减量周马配稳态节奏感知跑 ({_km(r3_tot)}km)", f"{marathon_pace} /km", "心率 148-158 bpm (Zone 3)",
+                 f"热身 2km + {_km(r3_main)}km 按目标比赛配速 ({marathon_pace}/km) 轻松稳态巡航 + 冷身 2km。减量周不追极限强度，专注呼吸与跑姿经济性，总计 {_km(r3_tot)}km。", r3_tot),
+                ("interval", f"Canova 专项乳酸穿梭交替跑 (Alternations {r4['reps']}组 · {_km(r4['total_km'])}km)", f"{fast_mp_pace} 与 {sub_mp_pace} 交替", "心率 155-168 bpm (LT1-LT2交替)",
+                 f"热身 2km + 连续 {r4['reps']} 组 × (1km @ {fast_mp_pace}/km 稍快于马配 + 1km @ {sub_mp_pace}/km 浮游巡航不降速恢复，共 {_km(r4['main_km'])}km) + 冷身 {_km(r4['cd_km'])}km。Canova 核心课目：训练肌肉在高配速下直接将乳酸作为燃料复用，总计 {_km(r4['total_km'])}km。", r4["total_km"]),
+                ("tempo", f"Canova 专项长段落巡航 ({r5['reps']} × 3000m @ LT2/MP · {_km(r5['total_km'])}km)", f"{tempo_pace} - {marathon_pace} /km", "心率 156-166 bpm (LT2)",
+                 f"热身 2km + {r5['reps']} × 3000m @ {tempo_pace}~{marathon_pace}/km（组间 800m 按 {aerobic_support_pace}/km 浮游慢跑衔接，共 {_km(r5['rec_km'])}km）+ 冷身 {_km(r5['cd_km'])}km。直击比赛 30km 后抗掉速专项耐力，总计 {_km(r5['total_km'])}km。", r5["total_km"]),
+                ("tempo", f"赛前减量专项锐化跑 ({r6['reps']} × 1600m @ MP · {_km(r6['total_km'])}km)", f"{marathon_pace} /km", "心率 150-160 bpm (Zone 3)",
+                 f"热身 2km + {r6['reps']} × 1600m @ {marathon_pace}/km（间休 2 分钟慢跑，约 {_km(r6['rec_km'])}km）+ 冷身 {_km(r6['cd_km'])}km。削减总负荷但精准锁死比赛目标配速肌肉记忆，总计 {_km(r6['total_km'])}km。", r6["total_km"]),
+                ("easy_run", f"赛前专项配速唤醒跑 (MP Dress Rehearsal · {_km(r7_tot)}km)", f"{marathon_pace} /km", "心率 142-154 bpm",
+                 f"热身 2km + {_km(r7_main)}km 按目标比赛配速 ({marathon_pace}/km) 轻快巡航体验 + 冷身 2km，检验参赛鞋袜与心率响应，保持最佳满糖原状态，总计 {_km(r7_tot)}km。", r7_tot),
             ]
 
         # Weekly rotating Saturday workouts (Pre-Long-Run Shakeout / Drills)
+        s4_main = max(3.0, round(shakeout_km - 0.5, 1))
+        s4_km = round(s4_main + 0.5, 1)
+        pre_race_km = round(min(4.0, shakeout_km), 1)
+        s7_main = max(2.0, round(pre_race_km - 0.2, 1))
+        s7_km = round(s7_main + 0.2, 1)
         sat_variants = [
-            ("周末前唤醒轻松跑 + 关节活动度", f"轻松舒适慢跑 {shakeout_km}km，活动髋膝踝关节与心肺神经，不堆积任何疲劳。"),
-            ("长距离前热身慢跑 + 行进间技术体操", f"低心率慢跑 {shakeout_km}km + 跑后完成高抬腿、小步跑、后踢腿技术体操各 2×30m，优化次日长跑触地效率。"),
-            ("Canova 预疲劳有氧慢跑 (Pre-Fatigue Shakeout)", f"稳态有氧慢跑 {shakeout_km}km（末段含 4×80m 跨步跑），适度预耗浅层糖原以强化次日长距离脂肪动员能力。"),
-            ("减量周轻柔恢复慢跑", f"减量周极轻松慢跑 {shakeout_km}km，全程体感舒适，跑后早睡补碳水。"),
-            ("专项大课前唤醒跑 + 4×100m 跨步激活", f"轻松慢跑 {max(3.0, round(shakeout_km - 0.5, 1))}km + 4 组 100m 轻快跨步冲刺，唤醒神经募集迎接次日专项长距离。"),
-            ("高峰长距离前蓄能慢跑", f"控制心率在 135 bpm 以下完成 {shakeout_km}km 唤醒跑，准备好次日大课能量胶与电解质盐丸。"),
-            ("赛前减量短程唤醒跑", f"轻快慢跑 {shakeout_km}km，活动筋骨，保持良好跑感。"),
-            ("赛前一日神经唤醒跑 (Pre-Race Shakeout)", f"超短距离唤醒慢跑 {min(4.0, shakeout_km)}km + 2×80m 轻快加速，检查参赛号码布、芯片与补给胶。"),
+            ("周末前唤醒轻松跑 + 关节活动度", f"轻松舒适慢跑 {_km(shakeout_km)}km，活动髋膝踝关节与心肺神经，不堆积任何疲劳。", shakeout_km),
+            ("长距离前热身慢跑 + 行进间技术体操", f"低心率慢跑 {_km(shakeout_km)}km + 跑后完成高抬腿、小步跑、后踢腿技术体操各 2×30m，优化次日长跑触地效率。", shakeout_km),
+            ("Canova 预疲劳有氧慢跑 (Pre-Fatigue Shakeout)", f"稳态有氧慢跑 {_km(shakeout_km)}km（末段含 4×80m 跨步跑），适度预耗浅层糖原以强化次日长距离脂肪动员能力。", shakeout_km),
+            ("减量周轻柔恢复慢跑", f"减量周极轻松慢跑 {_km(shakeout_km)}km，全程体感舒适，跑后早睡补碳水。", shakeout_km),
+            ("专项大课前唤醒跑 + 4×100m 跨步激活", f"轻松慢跑 {_km(s4_main)}km + 4 组 100m 轻快跨步冲刺（含恢复约 0.5km），总计 {_km(s4_km)}km，唤醒神经募集迎接次日专项长距离。", s4_km),
+            ("高峰长距离前蓄能慢跑", f"控制心率在 135 bpm 以下完成 {_km(shakeout_km)}km 唤醒跑，准备好次日大课能量胶与电解质盐丸。", shakeout_km),
+            ("赛前减量短程唤醒跑", f"轻快慢跑 {_km(shakeout_km)}km，活动筋骨，保持良好跑感。", shakeout_km),
+            ("赛前一日神经唤醒跑 (Pre-Race Shakeout)", f"超短距离唤醒慢跑 {_km(s7_main)}km + 2×80m 轻快加速（约 0.2km），总计 {_km(s7_km)}km，检查参赛号码布、芯片与补给胶。", s7_km),
         ]
 
         # Weekly rotating Sunday Long Run workouts (The Canova Specific Long Run Funnel)
@@ -2780,6 +2846,8 @@ def generate_fallback_training_plan(
         lr_last_35 = round(lr_km - lr_first_65, 1)
         lr_first_60 = round(lr_km * 0.60, 1)
         lr_last_40 = round(lr_km - lr_first_60, 1)
+        lr_half1 = round(lr_km * 0.5, 1)
+        lr_half2 = round(lr_km - lr_half1, 1)
         mp_seg_km = max(3.0, min(6.0, round(lr_km * 0.20, 0)))
 
         sun_variants = [
@@ -2817,7 +2885,7 @@ def generate_fallback_training_plan(
                 f"Canova 巅峰专项模拟大课 (Specific Block Long Run - {lr_km}km)",
                 f"{aerobic_support_pace} 渐进至 {marathon_pace} /km",
                 "心率 142-164 bpm (专项心率区间)",
-                f"周期巅峰大课 {lr_km}km：前 {round(lr_km * 0.5, 1)}km 稳态有氧，后 {round(lr_km * 0.5, 1)}km 执行 Canova 专项推进（每 4km @ {marathon_pace}/km + 1km @ {sub_mp_pace}/km 连续巡航），全真演练赛时装备与每 40 分钟补给。"
+                f"周期巅峰大课 {lr_km}km：前 {lr_half1}km 稳态有氧，后 {lr_half2}km 执行 Canova 专项推进（每 4km @ {marathon_pace}/km + 1km @ {sub_mp_pace}/km 连续巡航），全真演练赛时装备与每 40 分钟补给。"
             ),
             (
                 f"赛前减量期中长距离跑 (Taper Medium-Long Run - {lr_km}km)",
@@ -2873,13 +2941,13 @@ def generate_fallback_training_plan(
                         "coach_notes": ""
                     }
             elif d_idx == 1:  # Tuesday: Aerobic + Neuromuscular / Speed Support
-                t_type, t_title, t_pace, t_hr, t_desc = tue_variants[stage_idx]
+                t_type, t_title, t_pace, t_hr, t_desc, t_km = tue_variants[stage_idx]
                 w_item = {
                     "day_of_week": d_name,
                     "date": cur_date,
                     "workout_type": t_type,
                     "title": t_title,
-                    "distance_km": easy_km,
+                    "distance_km": t_km,
                     "target_pace": t_pace,
                     "target_hr_zone": t_hr,
                     "description": t_desc,
@@ -2915,13 +2983,13 @@ def generate_fallback_training_plan(
                         "coach_notes": ""
                     }
             elif d_idx == 3:  # Thursday: Key Canova Midweek Funnel Workout
-                q_type, q_title, q_pace, q_hr, q_desc = thu_variants[stage_idx]
+                q_type, q_title, q_pace, q_hr, q_desc, q_km = thu_variants[stage_idx]
                 w_item = {
                     "day_of_week": d_name,
                     "date": cur_date,
                     "workout_type": q_type,
                     "title": q_title,
-                    "distance_km": quality_km,
+                    "distance_km": q_km,
                     "target_pace": q_pace,
                     "target_hr_zone": q_hr,
                     "description": q_desc,
@@ -2948,13 +3016,13 @@ def generate_fallback_training_plan(
                 }
             elif d_idx == 5:  # Saturday: Shakeout + Drills (if >=4 days) or Rest (if 3 days)
                 if days_per_week >= 4:
-                    sat_title, sat_desc = sat_variants[stage_idx]
+                    sat_title, sat_desc, sat_km = sat_variants[stage_idx]
                     w_item = {
                         "day_of_week": d_name,
                         "date": cur_date,
                         "workout_type": "easy_run",
                         "title": sat_title,
-                        "distance_km": shakeout_km,
+                        "distance_km": sat_km,
                         "target_pace": f"{easy_pace_low} - {easy_pace_high} /km",
                         "target_hr_zone": "心率 128-138 bpm",
                         "description": sat_desc,
