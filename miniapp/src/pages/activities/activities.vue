@@ -40,12 +40,24 @@
             <text class="sub">配速</text>
           </view>
           <view class="stat">
-            <text class="num">{{ formatDuration(act.moving_time_seconds) }}</text>
-            <text class="sub">时长</text>
+            <text class="num">{{ formatDuration(getRestSec(act) >= 60 ? getElapsedSec(act) : getMovingSec(act)) }}</text>
+            <text class="sub">{{ getRestSec(act) >= 60 ? '总耗时' : '时长' }}</text>
           </view>
           <view class="stat">
             <text class="num">{{ act.average_heartrate || '—' }}</text>
             <text class="sub">心率</text>
+          </view>
+        </view>
+
+        <!-- Moving vs Rest/Checkpoint duration breakdown -->
+        <view v-if="getRestSec(act) >= 60" class="duration-breakdown-strip">
+          <view class="dur-chip moving">
+            <text class="dur-chip-lbl">🏃 总奔跑</text>
+            <text class="dur-chip-val">{{ formatDuration(getMovingSec(act)) }}</text>
+          </view>
+          <view class="dur-chip rest">
+            <text class="dur-chip-lbl">⏸️ 打卡/休息</text>
+            <text class="dur-chip-val">{{ formatDuration(getRestSec(act)) }}</text>
           </view>
         </view>
 
@@ -244,6 +256,23 @@ function formatDuration(sec: number): string {
   return `${m}:${String(s).padStart(2, "0")}`;
 }
 
+function getMovingSec(act: any): number {
+  return Math.max(0, Math.round(Number(act?.moving_time_seconds || 0)));
+}
+
+function getElapsedSec(act: any): number {
+  const mov = getMovingSec(act);
+  const elap = Math.max(0, Math.round(Number(act?.elapsed_time_seconds || 0)));
+  return elap > 0 ? Math.max(mov, elap) : mov;
+}
+
+function getRestSec(act: any): number {
+  if (act?.rest_time_seconds !== undefined && act?.rest_time_seconds !== null) {
+    return Math.max(0, Math.round(Number(act.rest_time_seconds)));
+  }
+  return Math.max(0, getElapsedSec(act) - getMovingSec(act));
+}
+
 onShow(() => {
   applySystemTheme(currentTheme.value);
   loadActivities();
@@ -390,6 +419,49 @@ onShareTimeline(() => {
   font-size: 20rpx;
   color: var(--rgm-text-3, #8e8e93);
   margin-top: 4rpx;
+}
+
+.duration-breakdown-strip {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  margin-top: 14rpx;
+  flex-wrap: wrap;
+}
+
+.dur-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8rpx;
+  padding: 6rpx 14rpx;
+  border-radius: 999rpx;
+  background-color: var(--rgm-bg-soft, rgba(255, 255, 255, 0.05));
+  border: 1rpx solid var(--rgm-line, rgba(255, 255, 255, 0.08));
+}
+
+.dur-chip.rest {
+  background-color: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.28);
+}
+
+.dur-chip-lbl {
+  font-size: 20rpx;
+  color: var(--rgm-text-2, #a1a1aa);
+}
+
+.dur-chip.rest .dur-chip-lbl {
+  color: #f59e0b;
+}
+
+.dur-chip-val {
+  font-size: 22rpx;
+  font-weight: 700;
+  color: var(--rgm-text, #ffffff);
+  font-variant-numeric: tabular-nums;
+}
+
+.dur-chip.rest .dur-chip-val {
+  color: #fbbf24;
 }
 
 .journal-preview {

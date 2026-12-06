@@ -518,6 +518,14 @@ export default function PersonalShareCardModal({
         const distRv = Number(act.distance_km || 0).toFixed(2);
         const paceRv = String(act.avg_pace_str || "—");
         const durRv = String(act.duration_str || "00:00");
+        const restSecRv = Number(
+          act.rest_time_seconds ??
+            Math.max(0, Number(act.elapsed_time_seconds || 0) - Number(act.moving_time_seconds || 0))
+        );
+        const hasRestRv = restSecRv >= 60;
+        const movStrRv = String(act.moving_time_str || durRv);
+        const elapStrRv = String(act.elapsed_time_str || movStrRv);
+        const restStrRv = String(act.rest_time_str || "00:00");
         const hrRv = act.average_heartrate ? `心率 ${act.average_heartrate} bpm` : "";
         const elevRv = Number(act.elevation_gain_meters || 0) > 0 ? `爬升 +${Math.round(Number(act.elevation_gain_meters))}m` : "";
 
@@ -601,7 +609,11 @@ export default function PersonalShareCardModal({
         const compPctRv = Number(act.completion_pct || 0);
         const metaParts = [
           `配速 ${paceRv}/km`,
-          isRace ? `净成绩 ${durRv}` : `用时 ${durRv}`,
+          hasRestRv
+            ? `总耗时 ${elapStrRv} (奔跑 ${movStrRv} · 休 ${restStrRv})`
+            : isRace
+              ? `净成绩 ${durRv}`
+              : `用时 ${durRv}`,
           ...(hrRv ? [hrRv] : []),
           ...(elevRv ? [elevRv] : []),
         ];
@@ -1372,6 +1384,14 @@ export default function PersonalShareCardModal({
       const distStr = Number(act.distance_km || 0).toFixed(2);
       const paceStr = String(act.avg_pace_str || "—");
       const durStr = String(act.duration_str || "00:00");
+      const cardRestSec = Number(
+        act.rest_time_seconds ??
+          Math.max(0, Number(act.elapsed_time_seconds || 0) - Number(act.moving_time_seconds || 0))
+      );
+      const hasRestCard = cardRestSec >= 60;
+      const cardMovStr = String(act.moving_time_str || durStr);
+      const cardElapStr = String(act.elapsed_time_str || cardMovStr);
+      const cardRestStr = String(act.rest_time_str || "00:00");
       const hrVal = act.average_heartrate ? `${act.average_heartrate} bpm` : "";
       const elevVal = Number(act.elevation_gain_meters || 0) > 0 ? `+${Math.round(Number(act.elevation_gain_meters))}m` : "";
 
@@ -1517,9 +1537,15 @@ export default function PersonalShareCardModal({
         ctx.fillRect(padX + 4, metricsY + 100, contentW - 8, 1.5);
 
         const items = [
-          { k: isRace ? "完赛用时" : "运动用时", v: durStr },
+          ...(hasRestCard
+            ? [
+                { k: "🏃 总奔跑时长", v: cardMovStr },
+                { k: "⏸️ 打卡/休息", v: cardRestStr },
+              ]
+            : [{ k: isRace ? "完赛用时" : "运动用时", v: durStr }]),
           ...(hrVal ? [{ k: "平均心率", v: hrVal }] : []),
           ...(elevVal ? [{ k: "累计爬升", v: elevVal }] : []),
+          ...(hasRestCard ? [{ k: "⏱️ 总消耗时长", v: cardElapStr }] : []),
           ...(act.trimp ? [{ k: "训练负荷", v: `TRIMP ${Math.round(Number(act.trimp))}` }] : []),
         ].slice(0, 4);
         const slotW = (contentW - 8) / Math.max(1, items.length);
@@ -1546,9 +1572,15 @@ export default function PersonalShareCardModal({
           1
         );
         const stripItems = [
-          { k: isRace ? "⏱️ 完赛净时" : "⏱️ 用时", v: durStr, c: "#FFFFFF" },
+          ...(hasRestCard
+            ? [
+                { k: "🏃 总奔跑时长", v: cardMovStr, c: "#34D399" },
+                { k: "⏸️ 打卡/休息", v: cardRestStr, c: "#FBBF24" },
+              ]
+            : [{ k: isRace ? "⏱️ 完赛净时" : "⏱️ 用时", v: durStr, c: "#FFFFFF" }]),
           ...(hrVal ? [{ k: "❤️ 平均心率", v: hrVal, c: "#FB7185" }] : []),
           ...(elevVal ? [{ k: "⛰️ 爬升", v: elevVal, c: secAccent }] : []),
+          ...(hasRestCard ? [{ k: "⏱️ 总耗时", v: cardElapStr, c: "#FFFFFF" }] : []),
           ...(act.trimp ? [{ k: "⚡ 负荷", v: `${Math.round(Number(act.trimp))}`, c: accentColor }] : []),
         ].slice(0, 4);
         const colW = (contentW - 28) / Math.max(1, stripItems.length);

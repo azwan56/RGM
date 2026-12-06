@@ -2298,12 +2298,29 @@ export default function DashboardPage() {
                                 </span>
                               )}
                             </div>
-                            <div className="text-xs text-zinc-500 mt-1 flex items-center gap-1">
+                            <div className="text-xs text-zinc-500 mt-1 flex items-center gap-1 flex-wrap">
                               <Clock className="w-3 h-3" />
                               {formatActivityTime(act.start_time)}
-                              {act.moving_time_seconds > 0 && (
-                                <span className="ml-2">· 用时 {formatDurationSeconds(act.moving_time_seconds)}</span>
-                              )}
+                              {(() => {
+                                const movSec = Number(act.moving_time_seconds || 0);
+                                const elapSec = Math.max(movSec, Number(act.elapsed_time_seconds || 0));
+                                const restSec = Math.max(0, Number(act.rest_time_seconds ?? (elapSec - movSec)));
+                                if (movSec <= 0 && elapSec <= 0) return null;
+                                if (restSec >= 60) {
+                                  return (
+                                    <>
+                                      <span className="ml-2 text-zinc-400">
+                                        · 总耗时 {formatDurationSeconds(elapSec)} · 总奔跑{" "}
+                                        <span className="text-emerald-400 font-semibold">{formatDurationSeconds(movSec)}</span>
+                                      </span>
+                                      <span className="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/25 text-[10px] font-semibold">
+                                        ⏸️ 打卡/休息 {formatDurationSeconds(restSec)}
+                                      </span>
+                                    </>
+                                  );
+                                }
+                                return <span className="ml-2">· 用时 {formatDurationSeconds(movSec)}</span>;
+                              })()}
                             </div>
                           </div>
 
@@ -2400,6 +2417,8 @@ export default function DashboardPage() {
                               distanceMeters={act.distance_meters || (act.distance_km ? act.distance_km * 1000 : 0)}
                               elevationGain={act.elevation_gain_meters}
                               avgPace={act.avg_pace_str}
+                              movingTimeSeconds={act.moving_time_seconds}
+                              elapsedTimeSeconds={act.elapsed_time_seconds}
                               eagerFetch={true}
                             />
                           </div>

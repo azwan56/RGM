@@ -4520,6 +4520,29 @@ class LocalStore:
         return f"{m:02d}:{s:02d}"
 
     @staticmethod
+    def compute_activity_duration_breakdown(act: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        """
+        Standardizes elapsed (total wall-clock), moving (active running), and rest/checkpoint durations.
+        Guarantees elapsed_time_seconds >= moving_time_seconds >= 0 and rest_time_seconds >= 0.
+        """
+        row = act or {}
+        mov_s = int(round(float(row.get("moving_time_seconds") or 0)))
+        raw_elap = int(round(float(row.get("elapsed_time_seconds") or 0)))
+        elap_s = max(mov_s, raw_elap) if raw_elap > 0 else mov_s
+        if mov_s <= 0 and elap_s > 0:
+            mov_s = elap_s
+        rest_s = max(0, elap_s - mov_s)
+        return {
+            "moving_time_seconds": mov_s,
+            "elapsed_time_seconds": elap_s,
+            "rest_time_seconds": rest_s,
+            "moving_time_str": LocalStore.seconds_to_time_str(mov_s),
+            "elapsed_time_str": LocalStore.seconds_to_time_str(elap_s),
+            "rest_time_str": LocalStore.seconds_to_time_str(rest_s),
+            "has_rest_time": rest_s >= 60,
+        }
+
+    @staticmethod
     def get_race_plans(uid: str) -> List[Dict[str, Any]]:
         canonical_uid = LocalStore.resolve_user_id(uid)
         uid_cond, uid_params = _uid_sql_clause("user_id", canonical_uid, uid)

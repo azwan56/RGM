@@ -202,7 +202,7 @@ def get_miniapp_dashboard_data(
                 "start_time": a["start_time"],
                 "distance_meters": dist_m,
                 "distance_km": dist_km,
-                "moving_time_seconds": a.get("moving_time_seconds") or 0,
+                **LocalStore.compute_activity_duration_breakdown(a),
                 "avg_pace_str": a.get("avg_pace_str") or "—",
                 "average_heartrate": None if hide_dash_bio else a.get("average_heartrate"),
                 "elevation_gain_meters": round(float(a.get("elevation_gain_meters") or a.get("total_elevation_gain") or 0), 1),
@@ -271,7 +271,7 @@ def get_miniapp_dashboard_data(
                     "start_time": a["start_time"],
                     "distance_meters": dist_m,
                     "distance_km": dist_km,
-                    "moving_time_seconds": a.get("moving_time_seconds") or 0,
+                    **LocalStore.compute_activity_duration_breakdown(a),
                     "avg_pace_str": a.get("avg_pace_str") or "—",
                     "average_heartrate": None if hide_dash_bio else a.get("average_heartrate"),
                     "elevation_gain_meters": round(float(a.get("elevation_gain_meters") or a.get("total_elevation_gain") or 0), 1),
@@ -738,7 +738,7 @@ def get_miniapp_activities(
             "start_time": a["start_time"],
             "distance_meters": dist_m,
             "distance_km": round(dist_m / 1000.0, 2),
-            "moving_time_seconds": a.get("moving_time_seconds") or 0,
+            **LocalStore.compute_activity_duration_breakdown(a),
             "avg_pace_str": a.get("avg_pace_str") or "—",
             "average_heartrate": None if hide_bio_viewer else a.get("average_heartrate"),
             "elevation_gain_meters": round(float(a.get("elevation_gain_meters") or a.get("total_elevation_gain") or 0), 1),
@@ -823,7 +823,7 @@ def get_user_month_activities(
             "start_time": a["start_time"],
             "distance_meters": dist_m,
             "distance_km": dist_km,
-            "moving_time_seconds": a.get("moving_time_seconds") or 0,
+            **LocalStore.compute_activity_duration_breakdown(a),
             "avg_pace_str": a.get("avg_pace_str") or "—",
             "average_heartrate": None if hide_bio_viewer else a.get("average_heartrate"),
             "elevation_gain_meters": round(float(a.get("elevation_gain_meters") or a.get("total_elevation_gain") or 0), 1),
@@ -1043,7 +1043,7 @@ def get_activity_track(
             "start_time": track_row.get("start_time"),
             "distance_meters": dist_m,
             "distance_km": round(dist_m / 1000.0, 2),
-            "moving_time_seconds": track_row.get("moving_time_seconds") or 0,
+            **LocalStore.compute_activity_duration_breakdown(track_row),
             "elevation_gain_meters": track_row.get("elevation_gain_meters"),
             "avg_pace_str": track_row.get("avg_pace_str"),
             "average_heartrate": None if is_bio_hidden else track_row.get("average_heartrate"),
@@ -3379,6 +3379,12 @@ def get_personal_share_card_data(
         "start_time": eff_date,
         "distance_km": 0.0,
         "moving_time_seconds": 0,
+        "elapsed_time_seconds": 0,
+        "rest_time_seconds": 0,
+        "moving_time_str": "00:00",
+        "elapsed_time_str": "00:00",
+        "rest_time_str": "00:00",
+        "has_rest_time": False,
         "duration_str": "00:00",
         "avg_pace_str": "—",
         "average_heartrate": None,
@@ -3418,14 +3424,12 @@ def get_personal_share_card_data(
         act_id = str(selected_act["id"])
         dist_m = float(selected_act.get("distance_meters") or 0.0)
         dist_km = round(dist_m / 1000.0, 2)
-        mov_s = int(selected_act.get("moving_time_seconds") or selected_act.get("elapsed_time_seconds") or 0)
-        hrs = mov_s // 3600
-        mins = (mov_s % 3600) // 60
-        secs = mov_s % 60
+        dur_bd = LocalStore.compute_activity_duration_breakdown(selected_act)
+        mov_s = int(dur_bd["moving_time_seconds"] or 0)
         dur_str = (
             selected_race.get("finish_time")
             if (selected_race and selected_race.get("finish_time"))
-            else (f"{hrs}:{mins:02d}:{secs:02d}" if hrs > 0 else f"{mins:02d}:{secs:02d}")
+            else dur_bd["moving_time_str"]
         )
         elev_gain = round(float(selected_act.get("elevation_gain_meters") or selected_act.get("total_elevation_gain") or 0.0), 1)
         if selected_race and elev_gain <= 0:
@@ -3446,7 +3450,7 @@ def get_personal_share_card_data(
             "date": str(selected_act.get("start_time") or eff_date)[:10],
             "start_time": str(selected_act.get("start_time") or "")[:16].replace("T", " "),
             "distance_km": dist_km,
-            "moving_time_seconds": mov_s,
+            **dur_bd,
             "duration_str": dur_str,
             "avg_pace_str": (selected_act.get("avg_pace_str") or "—").replace(" /km", "").replace("/km", "").strip(),
             "average_heartrate": int(avg_hr) if avg_hr else None,
@@ -3521,6 +3525,12 @@ def get_personal_share_card_data(
             "start_time": eff_date,
             "distance_km": r_dist_km,
             "moving_time_seconds": f_secs,
+            "elapsed_time_seconds": f_secs,
+            "rest_time_seconds": 0,
+            "moving_time_str": f_time_str,
+            "elapsed_time_str": f_time_str,
+            "rest_time_str": "00:00",
+            "has_rest_time": False,
             "duration_str": f_time_str,
             "avg_pace_str": calc_pace,
             "average_heartrate": None if is_bio_hidden else 162,

@@ -48,6 +48,31 @@
             </view>
           </view>
 
+          <!-- Duration Breakdown Bar (Total Elapsed / Running / Checkpoint & Rest) -->
+          <view v-if="movingTimeSec > 0" class="duration-breakdown-bar">
+            <template v-if="hasRestTime">
+              <view class="dur-bd-item">
+                <text class="dur-bd-lbl">总消耗时长</text>
+                <text class="dur-bd-val">{{ formatDurationSec(elapsedTimeSec) }}</text>
+              </view>
+              <view class="dur-bd-divider" />
+              <view class="dur-bd-item">
+                <text class="dur-bd-lbl">总奔跑时长</text>
+                <text class="dur-bd-val text-emerald">{{ formatDurationSec(movingTimeSec) }}</text>
+              </view>
+              <view class="dur-bd-divider" />
+              <view class="dur-bd-item">
+                <text class="dur-bd-lbl">打卡/休息</text>
+                <text class="dur-bd-val text-amber">{{ formatDurationSec(restTimeSec) }}</text>
+                <text v-if="pauseCount > 0" class="dur-bd-sub">含 {{ pauseCount }} 次停留</text>
+              </view>
+            </template>
+            <view v-else class="dur-bd-single">
+              <text class="dur-bd-lbl">⏱️ 总奔跑时长</text>
+              <text class="dur-bd-val">{{ formatDurationSec(movingTimeSec) }}</text>
+            </view>
+          </view>
+
           <!-- Tab Switcher (路线地图 / 分段诊断 / 高程剖面 / 地图切片) -->
           <view class="tab-strip">
             <view
@@ -490,6 +515,46 @@ const distanceKm = computed(() => {
 const elevationGain = computed(() => {
   return Number(activityData.value?.elevation_gain_meters || props.initialActivity?.elevation_gain_meters || 0);
 });
+
+const movingTimeSec = computed(() => {
+  return Math.max(
+    0,
+    Math.round(Number(activityData.value?.moving_time_seconds ?? props.initialActivity?.moving_time_seconds ?? 0))
+  );
+});
+
+const elapsedTimeSec = computed(() => {
+  const mov = movingTimeSec.value;
+  const rawElap = Math.max(
+    0,
+    Math.round(Number(activityData.value?.elapsed_time_seconds ?? props.initialActivity?.elapsed_time_seconds ?? 0))
+  );
+  return rawElap > 0 ? Math.max(mov, rawElap) : mov;
+});
+
+const restTimeSec = computed(() => {
+  const apiRest = activityData.value?.rest_time_seconds ?? props.initialActivity?.rest_time_seconds;
+  if (apiRest !== undefined && apiRest !== null) {
+    return Math.max(0, Math.round(Number(apiRest)));
+  }
+  return Math.max(0, elapsedTimeSec.value - movingTimeSec.value);
+});
+
+const hasRestTime = computed(() => restTimeSec.value >= 60);
+
+const pauseCount = computed(() => Number(segmentAnalysis.value?.pause_info?.pause_count || 0));
+
+function formatDurationSec(sec: number): string {
+  const v = Math.max(0, Math.round(Number(sec || 0)));
+  if (v <= 0) return "00:00";
+  const h = Math.floor(v / 3600);
+  const m = Math.floor((v % 3600) / 60);
+  const s = v % 60;
+  if (h > 0) {
+    return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  }
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
 
 const coachCritique = computed(() => {
   if (isCritiqueHidden.value) return "";
@@ -1098,6 +1163,60 @@ function handleClose() {
 
 .text-blue {
   color: var(--rgm-blue, #60a5fa);
+}
+
+.text-amber {
+  color: #fbbf24;
+}
+
+.duration-breakdown-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background-color: var(--rgm-card-2, rgba(255, 255, 255, 0.04));
+  border: 1px solid var(--rgm-line, rgba(255, 255, 255, 0.08));
+  border-radius: 12px;
+  padding: 8px 14px;
+  margin-bottom: 12px;
+}
+
+.dur-bd-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex: 1;
+}
+
+.dur-bd-divider {
+  width: 1px;
+  height: 22px;
+  background-color: var(--rgm-tint-2, rgba(255, 255, 255, 0.1));
+}
+
+.dur-bd-lbl {
+  font-size: 10px;
+  color: var(--rgm-text-2, #a1a1aa);
+}
+
+.dur-bd-val {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--rgm-text, #ffffff);
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dur-bd-sub {
+  font-size: 9px;
+  color: #f59e0b;
+  margin-top: 1px;
+}
+
+.dur-bd-single {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
 }
 
 .tab-strip {

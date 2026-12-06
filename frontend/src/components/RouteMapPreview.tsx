@@ -12,6 +12,8 @@ interface RouteMapPreviewProps {
   distanceMeters?: number;
   elevationGain?: number;
   avgPace?: string;
+  movingTimeSeconds?: number;
+  elapsedTimeSeconds?: number;
   eagerFetch?: boolean;
   isSegmentHiddenHint?: boolean;
   clubId?: string;
@@ -38,6 +40,8 @@ export default function RouteMapPreview({
   distanceMeters,
   elevationGain,
   avgPace,
+  movingTimeSeconds,
+  elapsedTimeSeconds,
   eagerFetch = false,
   isSegmentHiddenHint = false,
   clubId,
@@ -45,6 +49,7 @@ export default function RouteMapPreview({
   const [activeTab, setActiveTab] = useState<"map" | "segments" | "elevation">("map");
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [onDemandTrack, setOnDemandTrack] = useState<any>(null);
+  const [activityMeta, setActivityMeta] = useState<any>(null);
   const [segmentAnalysis, setSegmentAnalysis] = useState<any>(null);
   const [isSegmentHidden, setIsSegmentHidden] = useState<boolean>(Boolean(isSegmentHiddenHint));
   const [segmentHiddenMessage, setSegmentHiddenMessage] = useState<string>("");
@@ -76,6 +81,9 @@ export default function RouteMapPreview({
       const q = qs ? `?${qs}` : "";
       const res = await apiClient.get(`/api/miniapp/activities/${activityId}/track${q}`);
       if (res.data?.success) {
+        if (res.data?.activity) {
+          setActivityMeta(res.data.activity);
+        }
         if (res.data?.track?.points?.length > 1) {
           setOnDemandTrack(res.data.track);
         }
@@ -124,6 +132,32 @@ export default function RouteMapPreview({
     if (distanceMeters) return (distanceMeters / 1000).toFixed(2);
     return "0.00";
   }, [distanceMeters]);
+
+  const formatDurationSec = (sec: number): string => {
+    const v = Math.max(0, Math.round(Number(sec || 0)));
+    if (v <= 0) return "00:00";
+    const h = Math.floor(v / 3600);
+    const m = Math.floor((v % 3600) / 60);
+    const s = v % 60;
+    if (h > 0) return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+    return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  };
+
+  const effMovSec = Math.max(
+    0,
+    Math.round(Number(activityMeta?.moving_time_seconds ?? movingTimeSeconds ?? 0))
+  );
+  const rawElapSec = Math.max(
+    0,
+    Math.round(Number(activityMeta?.elapsed_time_seconds ?? elapsedTimeSeconds ?? 0))
+  );
+  const effElapSec = rawElapSec > 0 ? Math.max(effMovSec, rawElapSec) : effMovSec;
+  const effRestSec =
+    activityMeta?.rest_time_seconds !== undefined && activityMeta?.rest_time_seconds !== null
+      ? Math.max(0, Math.round(Number(activityMeta.rest_time_seconds)))
+      : Math.max(0, effElapSec - effMovSec);
+  const hasRestTime = effRestSec >= 60;
+  const pauseCount = Number(segmentAnalysis?.pause_info?.pause_count || 0);
 
   const { pathD, startPt, endPt } = useMemo(() => {
     if (!points || points.length < 2) {
@@ -542,6 +576,21 @@ export default function RouteMapPreview({
           </button>
         </div>
 
+        {hasRestTime && effMovSec > 0 && (
+          <div className="px-4 py-2 bg-white/[0.02] border-b border-white/5 flex flex-wrap items-center gap-3 text-[11px] tabular-nums">
+            <span className="text-zinc-400">
+              总消耗时长 <strong className="text-zinc-100">{formatDurationSec(effElapSec)}</strong>
+            </span>
+            <span className="text-zinc-400">
+              🏃 总奔跑 <strong className="text-emerald-400">{formatDurationSec(effMovSec)}</strong>
+            </span>
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/25 font-semibold">
+              ⏸️ 打卡/休息 {formatDurationSec(effRestSec)}
+              {pauseCount > 0 ? ` (${pauseCount}次停留)` : ""}
+            </span>
+          </div>
+        )}
+
         {/* Content Body */}
         {activeTab === "segments" || !hasMapVisual ? (
           <div className="bg-gradient-to-b from-[#16161b] to-[#0d0d10]">
@@ -720,6 +769,38 @@ export default function RouteMapPreview({
                 <div className="text-base font-bold text-amber-400">{maxElev || "—"} m</div>
               </div>
             </div>
+
+            {effMovSec > 0 && (
+              <div
+                className={`px-6 py-2.5 bg-white/[0.015] border-b border-white/5 text-center text-xs tabular-nums ${
+                  hasRestTime ? "grid grid-cols-3 gap-2" : "flex items-center justify-center gap-2"
+                }`}
+              >
+                {hasRestTime ? (
+                  <>
+                    <div>
+                      <div className="text-zinc-400 text-[10px]">总消耗时长</div>
+                      <div className="text-sm font-bold text-white">{formatDurationSec(effElapSec)}</div>
+                    </div>
+                    <div>
+                      <div className="text-zinc-400 text-[10px]">总奔跑时长</div>
+                      <div className="text-sm font-bold text-emerald-400">{formatDurationSec(effMovSec)}</div>
+                    </div>
+                    <div>
+                      <div className="text-zinc-400 text-[10px]">
+                        打卡/休息时长{pauseCount > 0 ? ` (${pauseCount}次)` : ""}
+                      </div>
+                      <div className="text-sm font-bold text-amber-400">{formatDurationSec(effRestSec)}</div>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <span className="text-zinc-400 text-[11px]">⏱️ 总奔跑时长</span>
+                    <span className="text-sm font-bold text-white">{formatDurationSec(effMovSec)}</span>
+                  </>
+                )}
+              </div>
+            )}
 
             {/* Modal Body */}
             <div className="p-6 overflow-y-auto space-y-6">

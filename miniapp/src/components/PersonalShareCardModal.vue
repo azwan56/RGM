@@ -1774,6 +1774,14 @@ async function drawRevivalPosterMiniapp(
   const distStr = Number(act.distance_km || 0).toFixed(2);
   const paceStr = String(act.avg_pace_str || "—");
   const durStr = String(act.duration_str || "00:00");
+  const restSec = Number(
+    act.rest_time_seconds ??
+      Math.max(0, Number(act.elapsed_time_seconds || 0) - Number(act.moving_time_seconds || 0))
+  );
+  const hasRestTime = restSec >= 60;
+  const movStr = String(act.moving_time_str || durStr);
+  const elapStr = String(act.elapsed_time_str || movStr);
+  const restStr = String(act.rest_time_str || "00:00");
   const hrStr = act.average_heartrate ? `心率 ${act.average_heartrate} bpm` : "";
   const elevStr = Number(act.elevation_gain_meters || 0) > 0 ? `爬升 +${Math.round(Number(act.elevation_gain_meters))}m` : "";
 
@@ -1825,7 +1833,11 @@ async function drawRevivalPosterMiniapp(
   const compPct = Number(act.completion_pct || 0);
   const metaParts = [
     `配速 ${paceStr}/km`,
-    isRace ? `净成绩 ${durStr}` : `用时 ${durStr}`,
+    hasRestTime
+      ? `总耗时 ${elapStr} (奔跑 ${movStr} · 休 ${restStr})`
+      : isRace
+        ? `净成绩 ${durStr}`
+        : `用时 ${durStr}`,
     ...(hrStr ? [hrStr] : []),
     ...(elevStr ? [elevStr] : []),
   ];
@@ -2499,6 +2511,15 @@ async function renderPosterCanvas() {
     const distValStr = Number(act.distance_km || 0).toFixed(2);
     const paceValStr = `${act.avg_pace_str || "—"}`;
     const durValStr = `${act.duration_str || "00:00"}`;
+    const posterRestSec = Number(
+      act.rest_time_seconds ??
+        Math.max(0, Number(act.elapsed_time_seconds || 0) - Number(act.moving_time_seconds || 0))
+    );
+    const posterHasRest = posterRestSec >= 60;
+    const posterMovStr = String(act.moving_time_str || durValStr);
+    const posterElapStr = String(act.elapsed_time_str || posterMovStr);
+    const posterRestStr = String(act.rest_time_str || "00:00");
+    const posterDurNote = posterHasRest ? `总耗时 ${posterElapStr} · 休 ${posterRestStr}` : "";
     const thirdLabel = act.average_heartrate ? "平均心率" : "累计爬升";
     const thirdVal = act.average_heartrate
       ? `${act.average_heartrate} bpm`
@@ -2542,7 +2563,7 @@ async function renderPosterCanvas() {
       // 3 Prominent Sub-metrics (Pace emphasized!)
       const cols = [
         { lbl: "平均配速", val: `${paceValStr} /km`, sz: 34, clr: isNeon ? "#FFFFFF" : "#FFFFFF" },
-        { lbl: isRace ? "净成绩" : "运动用时", val: durValStr, sz: 30, clr: "#E2E8F0" },
+        { lbl: posterHasRest ? "总奔跑时长" : (isRace ? "净成绩" : "运动用时"), val: posterHasRest ? posterMovStr : durValStr, sz: 30, clr: "#E2E8F0" },
         { lbl: thirdLabel, val: thirdVal, sz: 28, clr: act.average_heartrate ? "#FDA4AF" : "#7DD3FC" },
       ];
       const segW = (pW - 44) / 3;
@@ -2554,6 +2575,10 @@ async function renderPosterCanvas() {
         ctx.setFillStyle(col.clr);
         drawFittedText(ctx, col.val, mx, stripBaseY, segW - 14, col.sz, 20, "bold", true);
       });
+      if (posterDurNote) {
+        ctx.setFillStyle("rgba(251,191,36,0.92)");
+        drawFittedText(ctx, posterDurNote, pX + 22 + segW, stripBaseY + 18, segW * 2 - 14, 12, 10, "normal", true);
+      }
     }
 
     ctx.restore();
@@ -2648,7 +2673,7 @@ async function renderPosterCanvas() {
       const segW = (cW - 44) / 3;
       const bCols = [
         { lbl: "平均配速", val: `${paceValStr} /km`, clr: "#FC4C02", sz: 30 },
-        { lbl: isRace ? "完赛净时" : "运动用时", val: durValStr, clr: "#0F172A", sz: 28 },
+        { lbl: posterHasRest ? "总奔跑时长" : (isRace ? "完赛净时" : "运动用时"), val: posterHasRest ? posterMovStr : durValStr, clr: "#0F172A", sz: 28 },
         { lbl: thirdLabel, val: thirdVal, clr: "#334155", sz: 26 },
       ];
       bCols.forEach((col, i) => {
@@ -2659,6 +2684,21 @@ async function renderPosterCanvas() {
         ctx.setFillStyle(col.clr);
         drawFittedText(ctx, col.val, mx, bandY + 162, segW - 14, col.sz, 18, "bold", true);
       });
+      if (posterDurNote) {
+        const noteW = getTextVisualWidth(ctx, posterDurNote, 12, "normal", true);
+        ctx.setFillStyle("#B45309");
+        drawFittedText(
+          ctx,
+          posterDurNote,
+          Math.max(cX + 22, cX + cW - 22 - Math.min(260, noteW)),
+          bandY + 88,
+          260,
+          12,
+          10,
+          "normal",
+          true
+        );
+      }
     }
 
     // ── 4. Concise Witty Coach Punchline Card (Optional) ──

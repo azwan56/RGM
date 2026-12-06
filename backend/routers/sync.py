@@ -744,6 +744,8 @@ class HKWorkout(BaseModel):
     uuid: str
     start_time: str                     # ISO8601 with timezone
     duration_seconds: int
+    elapsed_time_seconds: Optional[int] = None
+    end_time: Optional[str] = None
     distance_meters: float = 0.0
     average_heartrate: Optional[int] = None
     max_heartrate: Optional[int] = None
@@ -1035,6 +1037,20 @@ def import_healthkit(req: HealthKitImportRequest, request: Request):
         else:
             run_name = base_run_name
 
+        elap_s = int(w.elapsed_time_seconds or 0)
+        if elap_s <= 0 and w.end_time:
+            try:
+                _st = datetime.fromisoformat(str(w.start_time).replace("Z", "+00:00"))
+                _et = datetime.fromisoformat(str(w.end_time).replace("Z", "+00:00"))
+                elap_s = int(round((_et - _st).total_seconds()))
+            except Exception:
+                pass
+        if elap_s <= 0 and w.route:
+            _pts_t = [float(pt.t) for pt in w.route if pt.t is not None]
+            if len(_pts_t) >= 2:
+                elap_s = int(round(max(_pts_t) - min(_pts_t)))
+        elap_s = max(int(w.duration_seconds or 0), elap_s)
+
         act = {
             "id": act_id,
             "user_id": uid,
@@ -1043,7 +1059,7 @@ def import_healthkit(req: HealthKitImportRequest, request: Request):
             "start_time": bj_start_str,
             "distance_meters": round(w.distance_meters or 0, 1),
             "moving_time_seconds": w.duration_seconds,
-            "elapsed_time_seconds": w.duration_seconds,
+            "elapsed_time_seconds": elap_s,
             "elevation_gain_meters": elev,
             "average_heartrate": w.average_heartrate,
             "max_heartrate": w.max_heartrate,
@@ -1137,6 +1153,22 @@ class TrackFileImportRequest(BaseModel):
     source_brand: Optional[str] = "huawei"
 
 
+def _estimate_moving_seconds_from_route(route: List[HKRoutePoint]) -> int:
+    """Estimate active moving time from consecutive timestamped GPS points, excluding long pauses."""
+    if not route or len(route) < 2:
+        return 0
+    mov_acc = 0.0
+    for a, b in zip(route, route[1:]):
+        if a.t is None or b.t is None:
+            continue
+        dt = float(b.t) - float(a.t)
+        if 0 < dt <= 30.0:
+            step_m = _haversine_m(a.lat, a.lon, b.lat, b.lon)
+            if (step_m / dt >= 0.4) or (step_m >= 5.0):
+                mov_acc += dt
+    return int(round(mov_acc))
+
+
 def _parse_fit_bytes(raw: bytes) -> Dict[str, Any]:
     """
     Pure-Python binary .FIT workout file parser (supports Suunto App, Garmin, COROS FIT exports).
@@ -1162,7 +1194,8 @@ def _parse_fit_bytes(raw: bytes) -> Dict[str, Any]:
     hrs: List[int] = []
     cadences: List[float] = []
     total_dist_m = 0.0
-    total_dur_s = 0
+    timer_dur_s = 0
+    elapsed_dur_s = 0
     calories: Optional[int] = None
     session_ascent: Optional[float] = None
     session_start_dt: Optional[datetime] = None
@@ -1287,9 +1320,12 @@ def _parse_fit_bytes(raw: bytes) -> Dict[str, Any]:
             st_val = vals.get(2) or vals.get(253)
             if st_val is not None and st_val > 100000000:
                 session_start_dt = datetime.fromtimestamp(st_val + FIT_EPOCH_OFFSET, tz=timezone.utc)
-            dur_val = vals.get(8) or vals.get(7)
-            if dur_val is not None and dur_val > 0:
-                total_dur_s = int(round(float(dur_val) / 1000.0))
+            elap_val = vals.get(7)
+            if elap_val is not None and elap_val > 0:
+                elapsed_dur_s = max(elapsed_dur_s, int(round(float(elap_val) / 1000.0)))
+            timer_val = vals.get(8)
+            if timer_val is not None and timer_val > 0:
+                timer_dur_s = max(timer_dur_s, int(round(float(timer_val) / 1000.0)))
             dist_val = vals.get(9)
             if dist_val is not None and dist_val > 0:
                 total_dist_m = max(total_dist_m, float(dist_val) / 100.0)
@@ -1314,11 +1350,15 @@ def _parse_fit_bytes(raw: bytes) -> Dict[str, Any]:
     else:
         start_iso = datetime.now(_cn_tz).isoformat(timespec="seconds")
 
-    if total_dur_s <= 0 and len(timestamps) >= 2:
+    if elapsed_dur_s <= 0 and len(timestamps) >= 2:
         timestamps.sort()
-        total_dur_s = max(1, int((timestamps[-1] - timestamps[0]).total_seconds()))
-    if total_dur_s <= 0 and total_dist_m > 0:
-        total_dur_s = int(total_dist_m * 0.36)
+        elapsed_dur_s = max(1, int((timestamps[-1] - timestamps[0]).total_seconds()))
+    if timer_dur_s <= 0:
+        est_mov = _estimate_moving_seconds_from_route(route)
+        timer_dur_s = est_mov if est_mov > 0 else elapsed_dur_s
+    if timer_dur_s <= 0 and total_dist_m > 0:
+        timer_dur_s = int(total_dist_m * 0.36)
+    elapsed_dur_s = max(elapsed_dur_s, timer_dur_s)
 
     from utils.geo_utils import compute_smoothed_elevation_gain
     alts = [p.alt for p in route if p.alt is not None]
@@ -1326,7 +1366,9 @@ def _parse_fit_bytes(raw: bytes) -> Dict[str, Any]:
 
     return {
         "start_time": start_iso,
-        "duration_seconds": total_dur_s,
+        "duration_seconds": timer_dur_s,
+        "moving_time_seconds": timer_dur_s,
+        "elapsed_time_seconds": elapsed_dur_s,
         "distance_meters": round(total_dist_m, 1),
         "average_heartrate": int(round(sum(hrs) / len(hrs))) if hrs else None,
         "max_heartrate": max(hrs) if hrs else None,
@@ -1503,24 +1545,32 @@ def _parse_gpx_or_tcx_bytes(raw: bytes) -> Dict[str, Any]:
             total_dist_m += _haversine_m(a.lat, a.lon, b.lat, b.lon)
 
     _cn_tz = timezone(timedelta(hours=8))
+    elapsed_dur_s = 0
     if timestamps:
         timestamps.sort()
         _t0 = timestamps[0]
         start_iso = (_t0.astimezone(_cn_tz) if _t0.tzinfo else _t0).isoformat(timespec="seconds")
-        if total_dur_s <= 0 and len(timestamps) >= 2:
-            total_dur_s = max(1, int((timestamps[-1] - timestamps[0]).total_seconds()))
+        if len(timestamps) >= 2:
+            elapsed_dur_s = max(1, int((timestamps[-1] - timestamps[0]).total_seconds()))
     else:
         start_iso = datetime.now(_cn_tz).isoformat(timespec="seconds")
 
-    if total_dur_s <= 0 and total_dist_m > 0:
-        total_dur_s = int(total_dist_m * 0.36)  # ~6:00/km fallback
+    moving_dur_s = int(total_dur_s or 0)
+    if moving_dur_s <= 0:
+        est_mov = _estimate_moving_seconds_from_route(route)
+        moving_dur_s = est_mov if est_mov > 0 else elapsed_dur_s
+    if moving_dur_s <= 0 and total_dist_m > 0:
+        moving_dur_s = int(total_dist_m * 0.36)  # ~6:00/km fallback
+    elapsed_dur_s = max(elapsed_dur_s, moving_dur_s)
 
     alts = [p.alt for p in route if p.alt is not None]
     elev_gain = round(sum(max(0.0, b - a) for a, b in zip(alts, alts[1:])), 1) if len(alts) > 1 else None
 
     return {
         "start_time": start_iso,
-        "duration_seconds": total_dur_s,
+        "duration_seconds": moving_dur_s,
+        "moving_time_seconds": moving_dur_s,
+        "elapsed_time_seconds": elapsed_dur_s,
         "distance_meters": round(total_dist_m, 1),
         "average_heartrate": int(round(sum(hrs) / len(hrs))) if hrs else None,
         "max_heartrate": max(hrs) if hrs else None,
@@ -1585,7 +1635,8 @@ def import_track_file(req: TrackFileImportRequest, request: Request):
 
     bj_start = _to_beijing_iso(parsed["start_time"])
     bj_date = bj_start[:10]
-    dur_s = int(parsed["duration_seconds"] or 0)
+    dur_s = int(parsed.get("moving_time_seconds") or parsed.get("duration_seconds") or 0)
+    elap_s = max(dur_s, int(parsed.get("elapsed_time_seconds") or dur_s))
     dist_m = float(parsed["distance_meters"] or 0.0)
     km = dist_m / 1000.0
 
@@ -1701,7 +1752,7 @@ def import_track_file(req: TrackFileImportRequest, request: Request):
         "start_time": bj_start,
         "distance_meters": dist_m,
         "moving_time_seconds": dur_s,
-        "elapsed_time_seconds": dur_s,
+        "elapsed_time_seconds": elap_s,
         "elevation_gain_meters": parsed["elevation_gain_meters"],
         "average_heartrate": avg_hr,
         "max_heartrate": parsed["max_heartrate"],
