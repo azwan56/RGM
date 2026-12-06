@@ -439,6 +439,18 @@ export default function PersonalShareCardModal({
             distance_km: Number(act.distance_km || 0),
             avg_pace_str: String(act.avg_pace_str || "—"),
             duration_str: String(act.duration_str || "00:00"),
+            moving_time_str: String(act.moving_time_str || act.duration_str || "00:00"),
+            elapsed_time_str: String(act.elapsed_time_str || act.duration_str || "00:00"),
+            rest_time_str: String(act.rest_time_str || "00:00"),
+            rest_time_seconds: Math.max(
+              0,
+              Math.round(
+                Number(
+                  act.rest_time_seconds ??
+                    Math.max(0, Number(act.elapsed_time_seconds || 0) - Number(act.moving_time_seconds || 0))
+                )
+              )
+            ),
             avg_hr: act.average_heartrate ? Number(act.average_heartrate) : null,
             elevation_gain_m: Number(act.elevation_gain_meters || 0),
             is_race: isRace,
@@ -609,22 +621,32 @@ export default function PersonalShareCardModal({
         const compPctRv = Number(act.completion_pct || 0);
         const metaParts = [
           `配速 ${paceRv}/km`,
-          hasRestRv
-            ? `总耗时 ${elapStrRv} (奔跑 ${movStrRv} · 休 ${restStrRv})`
-            : isRace
-              ? `净成绩 ${durRv}`
-              : `用时 ${durRv}`,
+          hasRestRv ? `总耗时 ${elapStrRv}` : isRace ? `净成绩 ${durRv}` : `用时 ${durRv}`,
           ...(hrRv ? [hrRv] : []),
           ...(elevRv ? [elevRv] : []),
         ];
         ctx.fillStyle = isZine ? paperSubtleHex : "#57534E";
         fitHandText(metaParts.join("  ·  "), pPadX, isZine ? 236 : 268, pContentW, isZine ? 20 : 22, 14, false, false, "left");
+        if (hasRestRv) {
+          ctx.fillStyle = paperAccentHex;
+          fitHandText(
+            `总奔跑时长 ${movStrRv}  ·  打卡/休息 ${restStrRv}`,
+            pPadX,
+            isZine ? 264 : 296,
+            pContentW,
+            18,
+            13,
+            false,
+            false,
+            "left"
+          );
+        }
         if (showDailyPlan) {
           ctx.fillStyle = paperSubtleHex;
           fitHandText(
             isRace ? `目标 ${plan.target_time || "完赛"}` : `计划达成 ${compPctRv}%`,
             pPadX,
-            isZine ? 268 : 298,
+            hasRestRv ? (isZine ? 290 : 320) : (isZine ? 268 : 298),
             pContentW,
             16,
             13,
@@ -1539,13 +1561,13 @@ export default function PersonalShareCardModal({
         const items = [
           ...(hasRestCard
             ? [
+                { k: "⏱️ 总消耗时长", v: cardElapStr },
                 { k: "🏃 总奔跑时长", v: cardMovStr },
                 { k: "⏸️ 打卡/休息", v: cardRestStr },
               ]
             : [{ k: isRace ? "完赛用时" : "运动用时", v: durStr }]),
-          ...(hrVal ? [{ k: "平均心率", v: hrVal }] : []),
           ...(elevVal ? [{ k: "累计爬升", v: elevVal }] : []),
-          ...(hasRestCard ? [{ k: "⏱️ 总消耗时长", v: cardElapStr }] : []),
+          ...(hrVal ? [{ k: "平均心率", v: hrVal }] : []),
           ...(act.trimp ? [{ k: "训练负荷", v: `TRIMP ${Math.round(Number(act.trimp))}` }] : []),
         ].slice(0, 4);
         const slotW = (contentW - 8) / Math.max(1, items.length);
@@ -1574,13 +1596,13 @@ export default function PersonalShareCardModal({
         const stripItems = [
           ...(hasRestCard
             ? [
+                { k: "⏱️ 总消耗时长", v: cardElapStr, c: "#FFFFFF" },
                 { k: "🏃 总奔跑时长", v: cardMovStr, c: "#34D399" },
                 { k: "⏸️ 打卡/休息", v: cardRestStr, c: "#FBBF24" },
               ]
             : [{ k: isRace ? "⏱️ 完赛净时" : "⏱️ 用时", v: durStr, c: "#FFFFFF" }]),
-          ...(hrVal ? [{ k: "❤️ 平均心率", v: hrVal, c: "#FB7185" }] : []),
           ...(elevVal ? [{ k: "⛰️ 爬升", v: elevVal, c: secAccent }] : []),
-          ...(hasRestCard ? [{ k: "⏱️ 总耗时", v: cardElapStr, c: "#FFFFFF" }] : []),
+          ...(hrVal ? [{ k: "❤️ 平均心率", v: hrVal, c: "#FB7185" }] : []),
           ...(act.trimp ? [{ k: "⚡ 负荷", v: `${Math.round(Number(act.trimp))}`, c: accentColor }] : []),
         ].slice(0, 4);
         const colW = (contentW - 28) / Math.max(1, stripItems.length);

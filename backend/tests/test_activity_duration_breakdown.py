@@ -202,3 +202,40 @@ def test_activity_endpoints_expose_duration_breakdown():
     r_card = client.get(f"/api/miniapp/personal-share-card/{uid}?activity_id={act_id}", headers=headers)
     assert r_card.status_code == 200
     _check_fields(r_card.json()["actual_data"])
+
+
+def test_render_revival_and_zine_poster_with_rest_duration():
+    import base64
+
+    uid = f"u_dur_poster_{int(time.time() * 1000)}"
+    headers = _auth_headers(uid)
+    for style in ("revival", "zine"):
+        resp = client.post(
+            "/api/miniapp/render-revival-poster",
+            headers=headers,
+            json={
+                "poster_style": style,
+                "font_style": "bold",
+                "runner_name": "越野测试跑者",
+                "date_str": "2026-12-06",
+                "title": "港百 96K 越野赛",
+                "distance_km": 95.7,
+                "avg_pace_str": "9:59",
+                "duration_str": "15:56:38",
+                "moving_time_str": "15:56:38",
+                "elapsed_time_str": "19:23:38",
+                "rest_time_str": "3:27:00",
+                "rest_time_seconds": 12420,
+                "avg_hr": 148,
+                "elevation_gain_m": 4650,
+                "is_race": True,
+                "show_daily_plan": True,
+                "plan_text": "目标 20:00:00 完赛",
+                "commentary": "打卡点补给从容，总奔跑节奏稳健。",
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        data = resp.json()
+        assert data["success"] is True
+        raw = base64.b64decode(data["image_base64"])
+        assert raw.startswith(b"\xff\xd8\xff")  # valid JPEG bytes

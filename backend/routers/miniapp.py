@@ -1223,6 +1223,10 @@ class RenderRevivalPosterRequest(BaseModel):
     distance_km: float = 0.0
     avg_pace_str: str = "—"
     duration_str: str = "00:00"
+    moving_time_str: Optional[str] = ""
+    elapsed_time_str: Optional[str] = ""
+    rest_time_str: Optional[str] = ""
+    rest_time_seconds: int = 0
     avg_hr: Optional[int] = None
     elevation_gain_m: Optional[float] = 0.0
     is_race: bool = False
@@ -2501,6 +2505,16 @@ def _draw_poster_qr_box(
             pass
 
 
+def _resolve_poster_duration_fields(req: RenderRevivalPosterRequest):
+    """Return normalized (dur_str, mov_str, elap_str, rest_str, has_rest) for poster headers."""
+    dur_str = _strip_emojis_for_handwriting(req.duration_str or "00:00") or "00:00"
+    mov_str = _strip_emojis_for_handwriting(req.moving_time_str or dur_str) or dur_str
+    elap_str = _strip_emojis_for_handwriting(req.elapsed_time_str or dur_str) or dur_str
+    rest_str = _strip_emojis_for_handwriting(req.rest_time_str or "") or ""
+    has_rest = int(req.rest_time_seconds or 0) >= 60 and bool(rest_str)
+    return dur_str, mov_str, elap_str, rest_str, has_rest
+
+
 def _render_zine_poster(req: RenderRevivalPosterRequest) -> Dict[str, Any]:
     """
     Renders the complete 1.5x retina (1125 x 1890) Minimal Zine personal share poster
@@ -2539,7 +2553,7 @@ def _render_zine_poster(req: RenderRevivalPosterRequest) -> Dict[str, Any]:
         run_title = "比赛完赛手记" if req.is_race else "晨间慢跑"
     dist_str = f"{float(req.distance_km or 0):.2f}"
     pace_str = _strip_emojis_for_handwriting(req.avg_pace_str or "—") or "—"
-    dur_str = _strip_emojis_for_handwriting(req.duration_str or "00:00") or "00:00"
+    dur_str, mov_str, elap_str, rest_str, has_rest = _resolve_poster_duration_fields(req)
 
     # ── Zone 1 (upper open paper): Top-Left Baseline-Aligned Metrics & Top-Right Runner Signature ──
     eyebrow = f"{'RACE ARCHIVE' if req.is_race else 'MORNING RUN'} / {date_dot}"
@@ -2600,7 +2614,7 @@ def _render_zine_poster(req: RenderRevivalPosterRequest) -> Dict[str, Any]:
 
     meta_parts = [
         f"配速 {pace_str}/km",
-        f"净成绩 {dur_str}" if req.is_race else f"用时 {dur_str}",
+        f"总耗时 {elap_str}" if has_rest else (f"净成绩 {dur_str}" if req.is_race else f"用时 {dur_str}"),
     ]
     if req.avg_hr:
         meta_parts.append(f"心率 {int(req.avg_hr)} bpm")
@@ -2620,12 +2634,27 @@ def _render_zine_poster(req: RenderRevivalPosterRequest) -> Dict[str, Any]:
         baseline_align=True,
     )
 
+    if has_rest:
+        _draw_fitted_mixed_text(
+            draw,
+            f"总奔跑时长 {mov_str}  ·  打卡/休息 {rest_str}",
+            padX,
+            S(246),
+            contentW,
+            S(18),
+            S(14),
+            vermilion,
+            en_scale=en_scale,
+            font_fn=zine_font_fn,
+            baseline_align=True,
+        )
+
     if req.show_daily_plan and req.plan_text:
         _draw_fitted_mixed_text(
             draw,
             _strip_emojis_for_handwriting(req.plan_text),
             padX,
-            S(252),
+            S(276 if has_rest else 252),
             contentW,
             S(16),
             S(13),
@@ -2877,7 +2906,7 @@ def render_revival_poster_endpoint(req: RenderRevivalPosterRequest) -> Dict[str,
         run_title = "比赛完赛手记" if req.is_race else "晨间慢跑"
     dist_str = f"{float(req.distance_km or 0):.2f}"
     pace_str = _strip_emojis_for_handwriting(req.avg_pace_str or "—") or "—"
-    dur_str = _strip_emojis_for_handwriting(req.duration_str or "00:00") or "00:00"
+    dur_str, mov_str, elap_str, rest_str, has_rest = _resolve_poster_duration_fields(req)
 
     # ── Zone 1 (logical y = 66 .. 302): Upper-Left Handwritten Metrics & Top-Right Runner Signature ──
     eyebrow = f"{'RACE ARCHIVE' if req.is_race else 'MORNING RUN'} / {date_dot}"
@@ -2914,7 +2943,7 @@ def render_revival_poster_endpoint(req: RenderRevivalPosterRequest) -> Dict[str,
 
     meta_parts = [
         f"配速 {pace_str}/km",
-        f"净成绩 {dur_str}" if req.is_race else f"用时 {dur_str}",
+        f"总耗时 {elap_str}" if has_rest else (f"净成绩 {dur_str}" if req.is_race else f"用时 {dur_str}"),
     ]
     if req.avg_hr:
         meta_parts.append(f"心率 {int(req.avg_hr)} bpm")
@@ -2922,8 +2951,20 @@ def render_revival_poster_endpoint(req: RenderRevivalPosterRequest) -> Dict[str,
         meta_parts.append(f"爬升 +{int(round(float(req.elevation_gain_m)))}m")
     _draw_fitted_mixed_text(draw, "  ·  ".join(meta_parts), padX, S(248), contentW, S(22), S(16), ink_muted)
 
+    if has_rest:
+        _draw_fitted_mixed_text(
+            draw,
+            f"总奔跑时长 {mov_str}  ·  打卡/休息 {rest_str}",
+            padX,
+            S(278),
+            contentW,
+            S(19),
+            S(15),
+            terracotta,
+        )
+
     if req.show_daily_plan and req.plan_text:
-        _draw_fitted_mixed_text(draw, _strip_emojis_for_handwriting(req.plan_text), padX, S(282), contentW, S(17), S(14), ink_subtle)
+        _draw_fitted_mixed_text(draw, _strip_emojis_for_handwriting(req.plan_text), padX, S(304 if has_rest else 282), contentW, S(17), S(14), ink_subtle)
 
     # ── Zone 2 (logical y = 328 .. 508): Asymmetric Margin-Note Canova Commentary ──
     comm_x = S(128)

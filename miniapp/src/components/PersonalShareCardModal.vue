@@ -1833,23 +1833,33 @@ async function drawRevivalPosterMiniapp(
   const compPct = Number(act.completion_pct || 0);
   const metaParts = [
     `配速 ${paceStr}/km`,
-    hasRestTime
-      ? `总耗时 ${elapStr} (奔跑 ${movStr} · 休 ${restStr})`
-      : isRace
-        ? `净成绩 ${durStr}`
-        : `用时 ${durStr}`,
+    hasRestTime ? `总耗时 ${elapStr}` : isRace ? `净成绩 ${durStr}` : `用时 ${durStr}`,
     ...(hrStr ? [hrStr] : []),
     ...(elevStr ? [elevStr] : []),
   ];
   ctx.setFillStyle(isZine ? subtleHex : "#57534E");
   drawFittedText(ctx, metaParts.join("  ·  "), padX, isZine ? 236 : 268, contentW, isZine ? 20 : 22, 14, "normal", false);
+  if (hasRestTime) {
+    ctx.setFillStyle(accentHex);
+    drawFittedText(
+      ctx,
+      `总奔跑时长 ${movStr}  ·  打卡/休息 ${restStr}`,
+      padX,
+      isZine ? 264 : 296,
+      contentW,
+      18,
+      13,
+      "normal",
+      false
+    );
+  }
   if (showDailyPlan.value) {
     ctx.setFillStyle(subtleHex);
     drawFittedText(
       ctx,
       isRace ? `目标 ${plan.target_time || "完赛"}` : `计划达成 ${compPct}%`,
       padX,
-      isZine ? 268 : 298,
+      hasRestTime ? (isZine ? 290 : 320) : (isZine ? 268 : 298),
       contentW,
       16,
       13,
@@ -2170,6 +2180,18 @@ async function renderPosterCanvas() {
           distance_km: Number(act.distance_km || 0),
           avg_pace_str: String(act.avg_pace_str || "—"),
           duration_str: String(act.duration_str || "00:00"),
+          moving_time_str: String(act.moving_time_str || act.duration_str || "00:00"),
+          elapsed_time_str: String(act.elapsed_time_str || act.duration_str || "00:00"),
+          rest_time_str: String(act.rest_time_str || "00:00"),
+          rest_time_seconds: Math.max(
+            0,
+            Math.round(
+              Number(
+                act.rest_time_seconds ??
+                  Math.max(0, Number(act.elapsed_time_seconds || 0) - Number(act.moving_time_seconds || 0))
+              )
+            )
+          ),
           avg_hr: act.average_heartrate ? Number(act.average_heartrate) : null,
           elevation_gain_m: Number(act.elevation_gain_meters || 0),
           is_race: isRace,
@@ -2519,7 +2541,7 @@ async function renderPosterCanvas() {
     const posterMovStr = String(act.moving_time_str || durValStr);
     const posterElapStr = String(act.elapsed_time_str || posterMovStr);
     const posterRestStr = String(act.rest_time_str || "00:00");
-    const posterDurNote = posterHasRest ? `总耗时 ${posterElapStr} · 休 ${posterRestStr}` : "";
+    const posterDurNote = posterHasRest ? `总耗时 ${posterElapStr}  ·  打卡/休息 ${posterRestStr}` : "";
     const thirdLabel = act.average_heartrate ? "平均心率" : "累计爬升";
     const thirdVal = act.average_heartrate
       ? `${act.average_heartrate} bpm`
@@ -2530,8 +2552,8 @@ async function renderPosterCanvas() {
       : `📋 计划 ${plan.distance_km || 0}km · 达成 ${compPct}%`;
 
     if (!isLightPoster) {
-      const stripBaseY = pY + pH - 28;
-      const distY = pY + pH - 110;
+      const stripBaseY = posterHasRest ? pY + pH - 42 : pY + pH - 28;
+      const distY = posterHasRest ? pY + pH - 124 : pY + pH - 110;
 
       if (showDailyPlan.value || showIvPill) {
         const pillText = showDailyPlan.value ? planPillText : ivFocusText;
@@ -2575,9 +2597,19 @@ async function renderPosterCanvas() {
         ctx.setFillStyle(col.clr);
         drawFittedText(ctx, col.val, mx, stripBaseY, segW - 14, col.sz, 20, "bold", true);
       });
-      if (posterDurNote) {
-        ctx.setFillStyle("rgba(251,191,36,0.92)");
-        drawFittedText(ctx, posterDurNote, pX + 22 + segW, stripBaseY + 18, segW * 2 - 14, 12, 10, "normal", true);
+      if (posterHasRest) {
+        ctx.setFillStyle("rgba(251,191,36,0.94)");
+        drawFittedText(
+          ctx,
+          `总消耗时长 ${posterElapStr}  ·  打卡/休息 ${posterRestStr}`,
+          pX + 22,
+          pY + pH - 16,
+          pW - 44,
+          13,
+          10,
+          "normal",
+          true
+        );
       }
     }
 
