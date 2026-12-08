@@ -611,6 +611,11 @@ def import_garmin_pb(uid: str, request: Request):
 
     adapter = GarminAdapter(email=email, password=pwd, domain=domain)
     prs = adapter.fetch_personal_records() or {}
+    if not getattr(adapter, "_login_failed", False) and adapter.domain and adapter.domain != domain:
+        try:
+            LocalStore.upsert_profile(uid, {"garmin_domain": adapter.domain})
+        except Exception:
+            pass
 
     if not any(prs.values()):
         return {
@@ -674,6 +679,12 @@ def sync_device_profile(uid: str, request: Request):
             if pwd:
                 adapter = GarminAdapter(email=email, password=pwd, domain=domain)
                 g_info = adapter.fetch_user_profile_info()
+                if not getattr(adapter, "_login_failed", False) and adapter.domain and adapter.domain != domain:
+                    updates["garmin_domain"] = adapter.domain
+                    try:
+                        LocalStore.upsert_profile(uid, {"garmin_domain": adapter.domain})
+                    except Exception:
+                        pass
                 for k in ["date_of_birth", "gender", "height_cm", "weight_kg", "vo2max", "max_heart_rate", "resting_heart_rate", "avatar_url"]:
                     if g_info.get(k) is not None:
                         updates[k] = g_info[k]

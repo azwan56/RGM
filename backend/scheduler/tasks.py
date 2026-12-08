@@ -63,6 +63,11 @@ def _classify_backoff_seconds(err_text: str, fail_count: int) -> Tuple[int, bool
     is_429 = (
         ("429" in err_text)
         or ("限流" in err_text)
+        or ("风控" in err_text)
+        or ("过于频繁" in err_text)
+        or ("频繁" in err_text)
+        or ("多次登录" in err_text)
+        or ("短时间" in err_text)
         or ("too many" in low)
         or ("rate limit" in low)
     )

@@ -41,7 +41,7 @@ try:
 
         _sso_tls = threading.local()
         _proxy_bad_until_box = [0.0]
-        _PROXY_COOLDOWN_SEC = 600
+        _PROXY_COOLDOWN_SEC = 1800
         _PROXY_ERR_MARKERS = (
             "reset by peer",
             "curl: (35)",
@@ -177,6 +177,53 @@ try:
             self.di_refresh_token = di_refresh
             self.di_client_id = di_client_id
 
+        def patched_refresh_di_token(self) -> None:
+            """Refresh DI Bearer token against domain-aware diauth URL (garmin.cn / garmin.com)."""
+            if not self.di_refresh_token or not self.di_client_id:
+                raise gc_client.GarminConnectAuthenticationError("No DI refresh token available")
+            di_token_url = getattr(self, "_di_token_url", f"https://diauth.{self.domain}/di-oauth2-service/oauth/token")
+            post_kwargs: Dict[str, Any] = {
+                "headers": gc_client._native_headers(
+                    {
+                        "Authorization": gc_client._build_basic_auth(self.di_client_id),
+                        "Accept": "application/json",
+                        "Content-Type": "application/x-www-form-urlencoded",
+                        "Cache-Control": "no-cache",
+                    }
+                ),
+                "data": {
+                    "grant_type": "refresh_token",
+                    "client_id": self.di_client_id,
+                    "refresh_token": self.di_refresh_token,
+                },
+                "timeout": 30,
+            }
+            refresh_proxies = getattr(_sso_tls, "proxies", None) or _get_global_sso_proxies(self.domain)
+            if refresh_proxies:
+                post_kwargs["proxies"] = refresh_proxies
+            try:
+                r = self._http_post(di_token_url, **post_kwargs)
+            except Exception as refresh_err:
+                if refresh_proxies and _is_proxy_error(refresh_err):
+                    _mark_proxy_unhealthy(refresh_err)
+                    _sso_tls.proxies = None
+                    post_kwargs.pop("proxies", None)
+                    r = self._http_post(di_token_url, **post_kwargs)
+                else:
+                    raise
+
+            if r.status_code == 429:
+                raise gc_client.GarminConnectTooManyRequestsError("DI token refresh rate limited (429)")
+            if not r.ok:
+                raise gc_client.GarminConnectAuthenticationError(
+                    f"DI token refresh failed: {r.status_code} {r.text[:200]}"
+                )
+            data = r.json()
+            self.di_token = data["access_token"]
+            self.di_refresh_token = data.get("refresh_token", self.di_refresh_token)
+            self.di_client_id = self._extract_client_id_from_jwt(self.di_token) or self.di_client_id
+            logger.info(f"[garmin] Successfully refreshed DI token on {self.domain}")
+
         def patched_mobile_login(self, sess: Any, email: str, password: str) -> None:
             ios_svc_url = getattr(self, "_ios_service_url", f"https://mobile.integration.{self.domain}/gcm/ios")
             login_url = f"{self._sso}/mobile/api/login"
@@ -258,6 +305,13 @@ try:
 
             if res.get("error", {}).get("status-code") == "429":
                 raise gc_client.GarminConnectTooManyRequestsError("Mobile login: 429 in JSON body")
+
+            res_lower = json.dumps(res, ensure_ascii=False).lower()
+            if resp_type in ("TOO_MANY_ATTEMPTS", "RATE_LIMITED", "TOO_MANY_REQUESTS") or any(
+                k in res_lower
+                for k in ("too many", "rate limit", "短时间", "多次登录", "过于频繁", "try again later")
+            ):
+                raise gc_client.GarminConnectTooManyRequestsError(f"Mobile login rate limited: {res}")
 
             raise gc_client.GarminConnectConnectionError(f"Mobile login failed: {res}")
 
@@ -364,6 +418,9 @@ try:
                         logger.warning(f"[garmin] {name} returned 429: {e}")
                         rate_limited_count += 1
                         last_err = e
+                        if rate_limited_count >= 2:
+                            logger.warning("[garmin] Stopping login strategy cascade after 2x HTTP 429 responses")
+                            break
                         continue
                     except Exception as e:
                         err_str = str(e)
@@ -391,6 +448,9 @@ try:
                                 logger.warning(f"[garmin] {name} direct retry returned 429: {retry_429}")
                                 rate_limited_count += 1
                                 last_err = retry_429
+                                if rate_limited_count >= 2:
+                                    logger.warning("[garmin] Stopping login strategy cascade after 2x HTTP 429 responses")
+                                    break
                                 continue
                             except Exception as retry_e:
                                 last_err = retry_e
@@ -398,7 +458,12 @@ try:
                         last_err = e
                         continue
 
-                if rate_limited_count == len(strategies):
+                if rate_limited_count > 0 and (
+                    rate_limited_count >= 2
+                    or rate_limited_count == len(strategies)
+                    or "429" in str(last_err or "").lower()
+                    or "too many" in str(last_err or "").lower()
+                ):
                     raise gc_client.GarminConnectTooManyRequestsError(
                         "All login strategies rate limited (429). Try again later."
                     )
@@ -559,6 +624,7 @@ try:
             raise gc_client.GarminConnectAuthenticationError(f"MFA verification failed: {failures}")
 
         gc_client.Client._exchange_service_ticket = patched_exchange
+        gc_client.Client._refresh_di_token = patched_refresh_di_token
         gc_client.Client._establish_session = patched_establish
         gc_client.Client._do_mobile_login = patched_mobile_login
         gc_client.Client._widget_web_login = patched_widget_login
@@ -652,6 +718,7 @@ class GarminAdapter:
         self.needs_mfa: bool = False
         self.auth_blocked: bool = False
         self._login_failed: bool = False
+        self.attempted_alt_region: bool = False
 
         os.makedirs(TOKEN_DIR, mode=0o700, exist_ok=True)
         _secure_chmod_path(TOKEN_DIR)
@@ -669,7 +736,9 @@ class GarminAdapter:
             blocked_at = float(data.get("blocked_at") or 0.0)
             if reason in ("needs_mfa", "bad_credentials", "phone_verification"):
                 return data
-            if reason in ("rate_limit", "locked") and (time.time() - blocked_at < 6 * 3600):
+            if reason == "rate_limit" and (time.time() - blocked_at < 1800):
+                return data
+            if reason == "locked" and (time.time() - blocked_at < 6 * 3600):
                 return data
             os.remove(self.auth_blocked_path)
         except Exception:
@@ -709,7 +778,7 @@ class GarminAdapter:
     @staticmethod
     def _classify_block_reason(err_str: str) -> Optional[str]:
         low = (err_str or "").lower()
-        if "429" in low or "rate limit" in low:
+        if any(k in low for k in ("429", "rate limit", "too many", "短时间", "多次登录", "过于频繁", "风控")):
             return "rate_limit"
         if "locked" in low or "account_locked" in low:
             return "locked"
@@ -748,8 +817,8 @@ class GarminAdapter:
             return "佳明官方要求该账号更新密码后方可登录，请先前往 Garmin 官网修改密码后再返回绑定。"
         elif "locked" in err_lower or "account_locked" in err_lower:
             return "佳明账号已被锁定，请前往 Garmin 官网解锁或重置密码后再试。"
-        elif "429" in err or "rate limit" in err_lower:
-            return "佳明官方安全风控拦截（尝试过于频繁），请等待 2~3 分钟后再试。"
+        elif "429" in err or any(k in err_lower for k in ("rate limit", "too many", "短时间", "多次登录", "过于频繁")):
+            return "佳明官方安全风控拦截（尝试过于频繁/短时间内多次登录），请等待 5~10 分钟后再试；已绑定用户请勿连续重复提交。"
         elif "401" in err or "unauthorized" in err_lower or "invalid username or password" in err_lower:
             region_hint = "中国版 (garmin.cn)" if is_cn_domain else "国际版 (garmin.com)"
             return f"佳明账号或密码错误。您当前选择的是【{region_hint}】，如手表购自海外或账号不同区域请核对后重试。"
@@ -763,12 +832,26 @@ class GarminAdapter:
             return f"佳明账号授权失败（无法获取个人资料）。您当前选择的是【{region_hint}】，请核对账号密码，或尝试切换到另一个区域（中国版/国际版）重试。"
         return err
 
+    def _ensure_display_name(self) -> None:
+        """Populate client.display_name once if early MFA return skipped profile loading."""
+        if not self.client or getattr(self.client, "display_name", None):
+            return
+        try:
+            social = self.client.connectapi("/userprofile-service/socialProfile")
+            if isinstance(social, dict):
+                self.client.display_name = social.get("displayName") or self.email
+                self.client.full_name = social.get("fullName") or ""
+        except Exception as e:
+            logger.debug(f"[garmin] _ensure_display_name skipped for {self.email}: {e}")
+
     def login(self, use_token: bool = True) -> bool:
         """Logs into Garmin Connect with MFA awareness, persistent circuit-breaker & OAuth token caching."""
         if not HAS_GARMINCONNECT:
             self.last_error = "garminconnect 依赖未安装"
             self._login_failed = True
             return False
+
+        self.attempted_alt_region = False
 
         if use_token:
             blocked = self._load_auth_blocked()
@@ -799,11 +882,15 @@ class GarminAdapter:
             # Persist tokens to disk on success
             if hasattr(self.client, "client") and hasattr(self.client.client, "dump"):
                 try:
+                    self.client.client._tokenstore_path = self.token_path
                     self.client.client.dump(self.token_path)
                     _secure_chmod_path(self.token_path)
                     logger.info(f"[garmin] Successfully saved tokens to {self.token_path}")
                 except Exception as de:
                     logger.warning(f"[garmin] Failed to dump tokens: {de}")
+
+            if not use_token:
+                self._ensure_display_name()
 
             logger.info(f"[garmin] Login successful for {self.email} on is_cn={self.is_cn}")
             self.last_error = None
@@ -812,9 +899,10 @@ class GarminAdapter:
             return True
         except Exception as e1:
             err1 = str(e1)
+            err1_low = err1.lower()
             logger.warning(f"[garmin] Primary region (is_cn={self.is_cn}) failed for {self.email}: {err1}")
 
-            if isinstance(e1, gc_client._MFARequired) or "mfa" in err1.lower():
+            if isinstance(e1, gc_client._MFARequired) or "mfa" in err1_low:
                 self.needs_mfa = True
                 self.auth_blocked = True
                 self._login_failed = True
@@ -822,9 +910,47 @@ class GarminAdapter:
                 self._save_auth_blocked("needs_mfa", self.last_error)
                 return False
 
-            # If cached token was used and failed (e.g. expired, "Failed to retrieve social profile", 401),
-            # purge stale token and retry with raw credentials
-            if use_token and os.path.exists(self.token_path):
+            is_rate_or_transient = any(
+                k in err1_low
+                for k in (
+                    "429",
+                    "rate limit",
+                    "too many",
+                    "短时间",
+                    "多次登录",
+                    "过于频繁",
+                    "500",
+                    "502",
+                    "503",
+                    "504",
+                    "timed out",
+                    "timeout",
+                    "reset by peer",
+                    "connection refused",
+                    "gateway",
+                    "temporarily unavailable",
+                )
+            )
+            is_token_invalid = any(
+                k in err1_low
+                for k in (
+                    "401",
+                    "unauthorized",
+                    "social profile",
+                    "user settings",
+                    "missing tokens",
+                    "token extraction",
+                    "token path not loading",
+                    "di token refresh failed: 400",
+                    "di token refresh failed: 401",
+                    "di token refresh failed: 403",
+                    "invalid_grant",
+                )
+            )
+
+            # Only purge cached token & retry with raw credentials if the token itself is invalid/expired,
+            # NEVER on 429 rate-limits or transient 5xx/network timeouts.
+            if use_token and os.path.exists(self.token_path) and is_token_invalid and not is_rate_or_transient:
                 logger.info(f"[garmin] Cached token for {self.email} invalid/expired ({err1}). Purging stale token and retrying with credentials...")
                 try:
                     os.remove(self.token_path)
@@ -836,8 +962,11 @@ class GarminAdapter:
             self.client = None
 
             # Only attempt alternate region fallback if error indicates invalid credentials / account region mismatch
-            # Do NOT fall back on 429 rate limit or locked account
-            is_cred_error = any(k in err1.lower() for k in ("401", "unauthorized", "invalid username or password", "social profile"))
+            # Do NOT fall back on 429 rate limit, locked account, or transient errors
+            is_cred_error = (
+                any(k in err1_low for k in ("401", "unauthorized", "invalid username or password"))
+                and not is_rate_or_transient
+            )
             if not is_cred_error:
                 self.last_error = self._format_error(err1, self.domain)
                 self._login_failed = True
@@ -848,6 +977,7 @@ class GarminAdapter:
                 return False
 
             # Attempt 2: Try alternate region fallback
+            self.attempted_alt_region = True
             alt_is_cn = not self.is_cn
             alt_domain = "garmin.cn" if alt_is_cn else "garmin.com"
             safe_email = self.email.replace("@", "_at_").replace(".", "_")
@@ -873,6 +1003,7 @@ class GarminAdapter:
 
                 if hasattr(alt_client, "client") and hasattr(alt_client.client, "dump"):
                     try:
+                        alt_client.client._tokenstore_path = alt_token_path
                         alt_client.client.dump(alt_token_path)
                         _secure_chmod_path(alt_token_path)
                         logger.info(f"[garmin] Successfully saved tokens to {alt_token_path}")
@@ -885,6 +1016,8 @@ class GarminAdapter:
                 self.domain = alt_domain
                 self.token_path = alt_token_path
                 self.auth_blocked_path = f"{alt_token_path}.blocked.json"
+                if not use_token:
+                    self._ensure_display_name()
                 self.last_error = None
                 self.needs_mfa = False
                 self._clear_auth_blocked()
@@ -893,8 +1026,11 @@ class GarminAdapter:
                 err2 = str(e2)
                 logger.error(f"[garmin] Alternate region (is_cn={alt_is_cn}) also failed for {self.email}: {err2}")
                 self.client = None
-                # Prefer primary region's error context
-                self.last_error = self._format_error(err1, self.domain)
+                # Prefer primary region's error context, unless alternate hit explicit rate-limit
+                if self._classify_block_reason(err2) == "rate_limit" and self._classify_block_reason(err1) != "rate_limit":
+                    self.last_error = self._format_error(err2, alt_domain)
+                else:
+                    self.last_error = self._format_error(err1, self.domain)
                 self._login_failed = True
                 reason = self._classify_block_reason(err1) or self._classify_block_reason(err2)
                 if reason:
@@ -915,11 +1051,13 @@ class GarminAdapter:
             # Dump token to disk
             if hasattr(self.client, "client") and hasattr(self.client.client, "dump"):
                 try:
+                    self.client.client._tokenstore_path = self.token_path
                     self.client.client.dump(self.token_path)
                     _secure_chmod_path(self.token_path)
                     logger.info(f"[garmin] Successfully dumped tokens to {self.token_path}")
                 except Exception as de:
                     logger.warning(f"[garmin] Failed to dump tokens: {de}")
+            self._ensure_display_name()
             self.last_error = None
             self.needs_mfa = False
             self._clear_auth_blocked()
@@ -979,6 +1117,10 @@ class GarminAdapter:
                 )
                 info["full_name"] = social.get("fullName")
                 info["display_name"] = social.get("fullName") or social.get("displayName")
+                if social.get("displayName") and self.client:
+                    self.client.display_name = social["displayName"]
+                    if social.get("fullName"):
+                        self.client.full_name = social["fullName"]
                 logger.info(f"[garmin] Fetched Garmin user profile: name={info['display_name']}, avatar={bool(info['avatar_url'])}")
         except Exception as e:
             logger.warning(f"[garmin] fetch socialProfile error: {e}")

@@ -3,6 +3,7 @@ from pydantic import BaseModel
 from typing import Optional, Dict, Any, Tuple
 import os
 import hashlib
+import hmac
 import logging
 from config import settings
 from db import supabase_admin
@@ -196,12 +197,15 @@ def _can_skip_garmin_relogin(
     account: str,
     password: str,
     domain: str,
+    for_device_login: bool = False,
 ) -> bool:
     if not existing_p or not account or not password:
         return False
     saved_pwd = decrypt_string(existing_p.get("garmin_encrypted_password", ""))
-    if not saved_pwd or saved_pwd != password:
+    if not saved_pwd or not hmac.compare_digest(saved_pwd.encode("utf-8"), password.encode("utf-8")):
         return False
+    if for_device_login:
+        return bool(existing_p.get("garmin_connected"))
     saved_dom = str(existing_p.get("garmin_domain") or "garmin.cn").lower().strip()
     saved_dom = "garmin.com" if ("garmin.com" in saved_dom or saved_dom in ("global", "us")) else "garmin.cn"
     if saved_dom != domain:
@@ -457,7 +461,13 @@ def email_login(request: EmailLoginRequest, http_req: Request = None):
         g_adp = GarminAdapter(email=local_p["garmin_email"], password=pwd, domain=g_dom)
         if g_adp.login(use_token=False):
             pwd_ok = True
-            LocalStore.upsert_profile(uid, {"garmin_encrypted_password": encrypt_string(pwd)})
+            LocalStore.upsert_profile(
+                uid,
+                {
+                    "garmin_encrypted_password": encrypt_string(pwd),
+                    "garmin_domain": getattr(g_adp, "domain", None) or g_dom,
+                },
+            )
 
     if not pwd_ok:
         raise HTTPException(status_code=401, detail="登录密码不正确，请核对您的账号密码或绑定的高驰/佳明密码")
@@ -983,8 +993,10 @@ def device_login(request: DeviceLoginRequest, background_tasks: BackgroundTasks,
             domain = getattr(adapter, "domain", None) or domain
             _pop_pending_adapter(PENDING_MFA_ADAPTERS, resolved_mfa_key)
             password_verified = True
-        elif _can_skip_garmin_relogin(existing_p, account, pwd, domain):
+        elif _can_skip_garmin_relogin(existing_p, account, pwd, domain, for_device_login=True):
             password_verified = True
+            saved_dom = str(existing_p.get("garmin_domain") or domain).lower().strip()
+            domain = "garmin.com" if ("garmin.com" in saved_dom or saved_dom in ("global", "us")) else "garmin.cn"
 
         if not password_verified:
             with _get_garmin_bind_lock(acct_lower):
@@ -1374,8 +1386,23 @@ def bind_garmin(request: GarminBindRequest, background_tasks: BackgroundTasks, h
                             "domain": resolved_dom,
                         }
                     err_msg = adapter.last_error or ""
-                    is_rate_limit = any(k in err_msg for k in ("429", "频繁", "Too Many Requests", "Rate limit"))
-                    if not is_rate_limit:
+                    err_low = err_msg.lower()
+                    is_rate_limit = any(
+                        k in err_low
+                        for k in (
+                            "429",
+                            "频繁",
+                            "too many",
+                            "rate limit",
+                            "风控",
+                            "多次登录",
+                            "短时间",
+                            "锁定",
+                            "手机号",
+                            "修改密码",
+                        )
+                    )
+                    if not is_rate_limit and not getattr(adapter, "attempted_alt_region", False):
                         alt_domain = "garmin.com" if domain == "garmin.cn" else "garmin.cn"
                         alt_adapter = GarminAdapter(email=clean_email, password=request.password, domain=alt_domain)
                         if os.path.exists(alt_adapter.token_path):

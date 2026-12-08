@@ -953,6 +953,11 @@ def get_activity_track(
                     domain = user.get("garmin_domain") or "garmin.cn"
                     adapter = GarminAdapter(user["garmin_email"], pwd, domain=domain)
                     fetched_track = adapter.fetch_activity_gps_track(act_id_str)
+                    if not getattr(adapter, "_login_failed", False) and adapter.domain and adapter.domain != domain:
+                        try:
+                            LocalStore.upsert_profile(owner_uid, {"garmin_domain": adapter.domain})
+                        except Exception:
+                            pass
                     if fetched_track:
                         track_data = fetched_track
                         laps_list = fetched_track.get("laps")

@@ -307,6 +307,13 @@ def sync_single_user(uid: str, start_date: Optional[str] = None) -> Dict[str, An
                         else:
                             sync_errors.append("佳明登录授权受限，请前往【我的 → 手表连接】重新授权")
                     else:
+                        if garmin_adapter.domain and garmin_adapter.domain != domain:
+                            logger.info(f"[sync] Persisting auto-corrected Garmin domain for {uid}: {domain} -> {garmin_adapter.domain}")
+                            profile_updates["garmin_domain"] = garmin_adapter.domain
+                            try:
+                                LocalStore.upsert_profile(uid, {"garmin_domain": garmin_adapter.domain})
+                            except Exception:
+                                pass
                         garmin_start, garmin_health_days = _resolve_incremental_sync_window(
                             uid=uid,
                             brand_prefix="garmin",
