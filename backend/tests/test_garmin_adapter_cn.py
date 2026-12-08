@@ -412,3 +412,207 @@ def test_sync_single_user_persists_corrected_garmin_domain(auth_sync_env):
     assert updated["garmin_domain"] == "garmin.com"
 
 
+def test_cloud_run_relay_app_health_and_secret_auth(monkeypatch):
+    """Verify deploy/garmin-relay/main.py /health and X-Relay-Secret enforcement."""
+    import importlib.util
+
+    relay_path = os.path.abspath(
+        os.path.join(os.path.dirname(__file__), "..", "..", "deploy", "garmin-relay", "main.py")
+    )
+    spec = importlib.util.spec_from_file_location("garmin_relay_main", relay_path)
+    relay_mod = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(relay_mod)
+
+        monkeypatch.setenv("GARMIN_RELAY_SECRET", "top_secret_relay_key")
+        client = TestClient(relay_mod.app)
+
+        h_res = client.get("/health")
+        assert h_res.status_code == 200
+        assert h_res.json()["status"] == "ok"
+
+        no_sec = client.post(
+            "/v1/garmin/login",
+            json={"email": "a@example.com", "password": "pw", "domain": "garmin.com"},
+        )
+        assert no_sec.status_code == 403
+
+        bad_sec = client.post(
+            "/v1/garmin/login",
+            headers={"X-Relay-Secret": "wrong_secret"},
+            json={"email": "a@example.com", "password": "pw", "domain": "garmin.com"},
+        )
+        assert bad_sec.status_code == 403
+    finally:
+        # Importing deploy/garmin-relay/main.py overwrites gc_client patches in the shared process;
+        # restore garmin_adapter's backend patch before remaining backend tests run.
+        if HAS_GARMINCONNECT:
+            gc_client._rgm_cn_patched = False
+            garmin_mod._patch_garminconnect()
+
+
+def test_garmin_adapter_global_uses_cloud_run_relay_while_cn_stays_direct(monkeypatch):
+    """garmin.com uses Cloud Run relay (login + MFA + refresh); garmin.cn never calls relay."""
+    if not HAS_GARMINCONNECT:
+        pytest.skip("garminconnect not installed")
+
+    import json
+
+    monkeypatch.setenv("GARMIN_GLOBAL_RELAY_URL", "https://relay.example.run.app")
+    monkeypatch.setenv("GARMIN_GLOBAL_RELAY_SECRET", "relay_test_secret")
+
+    sample_tokens = json.dumps(
+        {
+            "di_token": "relay.eyJzdWIiOiIxMjMifQ.sig",
+            "di_refresh_token": "relay_refresh_1",
+            "di_client_id": "GARMIN_CONNECT_MOBILE_IOS_DI",
+        }
+    )
+
+    email_global = f"relay_global_{int(time.time() * 1000)}@example.com"
+    email_cn = f"relay_cn_{int(time.time() * 1000)}@example.com"
+
+    try:
+        # 1. garmin.com login succeeds via relay without calling Garmin.login
+        relay_calls = []
+
+        def fake_post(path, payload, domain="garmin.com", timeout=50):
+            relay_calls.append((path, domain))
+            if path == "/v1/garmin/login":
+                return {
+                    "status": "ok",
+                    "tokens_json": sample_tokens,
+                    "display_name": "RelayRunner",
+                    "full_name": "Relay Runner",
+                    "domain": "garmin.com",
+                }
+            return None
+
+        monkeypatch.setattr(garmin_mod, "_post_global_relay", fake_post)
+        with patch.object(garmin_mod.Garmin, "login", side_effect=AssertionError("Direct Garmin.login must NOT be called")):
+            adapter = GarminAdapter(email_global, "pw", domain="garmin.com")
+            assert adapter.login(use_token=False) is True
+            assert os.path.exists(adapter.token_path)
+            assert adapter.client.display_name == "RelayRunner"
+            assert adapter.client.client.di_token == "relay.eyJzdWIiOiIxMjMifQ.sig"
+            assert relay_calls == [("/v1/garmin/login", "garmin.com")]
+
+        # 2. garmin.cn NEVER calls relay even when relay env is configured
+        relay_calls.clear()
+        with patch.object(garmin_mod.Garmin, "login", return_value=(None, None)) as direct_cn_login:
+            adapter_cn = GarminAdapter(email_cn, "pw", domain="garmin.cn")
+            assert adapter_cn.login(use_token=False) is True
+            assert direct_cn_login.called
+            assert relay_calls == []
+
+        # 3. garmin.com MFA flow via relay (needs_mfa -> complete_mfa)
+        remove_cached_garmin_tokens(email_global)
+
+        def fake_post_mfa(path, payload, domain="garmin.com", timeout=50):
+            if path == "/v1/garmin/login":
+                return {"status": "needs_mfa", "mfa_session_id": "mfa_sess_abc", "domain": "garmin.com"}
+            if path == "/v1/garmin/mfa":
+                assert payload["mfa_session_id"] == "mfa_sess_abc"
+                assert payload["mfa_code"] == "123456"
+                return {
+                    "status": "ok",
+                    "tokens_json": sample_tokens,
+                    "display_name": "MfaRelayRunner",
+                    "full_name": "MFA Relay",
+                    "domain": "garmin.com",
+                }
+            return None
+
+        monkeypatch.setattr(garmin_mod, "_post_global_relay", fake_post_mfa)
+        adapter_mfa = GarminAdapter(email_global, "pw", domain="garmin.com")
+        assert adapter_mfa.login(use_token=False) is False
+        assert adapter_mfa.needs_mfa is True
+        assert getattr(adapter_mfa, "client", None) is not None
+        assert adapter_mfa.complete_mfa("123456") is True
+        assert adapter_mfa.needs_mfa is False
+        assert os.path.exists(adapter_mfa.token_path)
+        assert adapter_mfa.client.display_name == "MfaRelayRunner"
+
+        # 4. Fallback rules: None/rate_limit -> falls back to direct; auth(401) -> skips direct on garmin.com & goes to CN
+        remove_cached_garmin_tokens(email_global)
+        monkeypatch.setattr(garmin_mod, "_post_global_relay", lambda *a, **kw: None)
+        with patch.object(garmin_mod.Garmin, "login", return_value=(None, None)) as direct_fb:
+            adapter_fb = GarminAdapter(email_global, "pw", domain="garmin.com")
+            assert adapter_fb.login(use_token=False) is True
+            assert direct_fb.called
+
+        monkeypatch.setattr(
+            garmin_mod,
+            "_post_global_relay",
+            lambda *a, **kw: {"status": "error", "error_type": "rate_limit", "error": "429"},
+        )
+        with patch.object(garmin_mod.Garmin, "login", return_value=(None, None)) as direct_rl_fb:
+            adapter_rl = GarminAdapter(email_global, "pw", domain="garmin.com")
+            assert adapter_rl.login(use_token=False) is True
+            assert direct_rl_fb.called
+
+        remove_cached_garmin_tokens(email_global)
+        monkeypatch.setattr(
+            garmin_mod,
+            "_post_global_relay",
+            lambda *a, **kw: {"status": "error", "error_type": "auth", "error": "401 Unauthorized"},
+        )
+        direct_domains = []
+
+        def fake_direct_login(self, tokenstore=None):
+            direct_domains.append("cn" if self.is_cn else "com")
+            return None, None
+
+        with patch.object(garmin_mod.Garmin, "login", fake_direct_login):
+            adapter_auth = GarminAdapter(email_global, "pw", domain="garmin.com")
+            assert adapter_auth.login(use_token=False) is True
+            assert direct_domains == ["cn"]
+
+        # 5. _refresh_di_token uses relay for garmin.com and direct diauth.garmin.cn for garmin.cn
+        refreshed_tokens = json.dumps(
+            {
+                "di_token": "refreshed.eyJzdWIiOiIxMjMifQ.sig",
+                "di_refresh_token": "refreshed_rt",
+                "di_client_id": "GARMIN_CONNECT_MOBILE_IOS_DI",
+            }
+        )
+        monkeypatch.setattr(
+            garmin_mod,
+            "_post_global_relay",
+            lambda path, payload, domain="garmin.com", timeout=50: {
+                "status": "ok",
+                "tokens_json": refreshed_tokens,
+                "domain": domain,
+            },
+        )
+        c_global = gc_client.Client(domain="garmin.com")
+        c_global.di_token = "old.eyJzdWIiOiIxMjMifQ.sig"
+        c_global.di_refresh_token = "old_rt"
+        c_global.di_client_id = "GARMIN_CONNECT_MOBILE_IOS_DI"
+        with patch.object(c_global, "_http_post", side_effect=AssertionError("Direct refresh must NOT be called for global")):
+            c_global._refresh_di_token()
+            assert c_global.di_token == "refreshed.eyJzdWIiOiIxMjMifQ.sig"
+            assert c_global.di_refresh_token == "refreshed_rt"
+
+        c_cn = gc_client.Client(domain="garmin.cn")
+        c_cn.di_token = "old.eyJzdWIiOiIxMjMifQ.sig"
+        c_cn.di_refresh_token = "old_rt"
+        c_cn.di_client_id = "GARMIN_CONNECT_MOBILE_IOS_DI"
+        with patch.object(c_cn, "_http_post") as cn_http:
+            resp_cn = MagicMock()
+            resp_cn.ok = True
+            resp_cn.status_code = 200
+            resp_cn.json.return_value = {
+                "access_token": "cn_new.eyJzdWIiOiIxMjMifQ.sig",
+                "refresh_token": "cn_rt_new",
+            }
+            cn_http.return_value = resp_cn
+            c_cn._refresh_di_token()
+            assert "diauth.garmin.cn" in cn_http.call_args[0][0]
+            assert c_cn.di_token == "cn_new.eyJzdWIiOiIxMjMifQ.sig"
+    finally:
+        remove_cached_garmin_tokens(email_global)
+        remove_cached_garmin_tokens(email_cn)
+
+
+

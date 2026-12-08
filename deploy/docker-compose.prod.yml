@@ -32,6 +32,8 @@ services:
       - SECRET_KEY=${SECRET_KEY}
       - RGM_ADMIN_EMAIL=${RGM_ADMIN_EMAIL}
       - RGM_ADMIN_PASSWORD=${RGM_ADMIN_PASSWORD}
+      - GARMIN_GLOBAL_RELAY_URL=${GARMIN_GLOBAL_RELAY_URL:-}
+      - GARMIN_GLOBAL_RELAY_SECRET=${GARMIN_GLOBAL_RELAY_SECRET:-}
     volumes:
       - ../backend/data:/app/data
       - /etc/localtime:/etc/localtime:ro

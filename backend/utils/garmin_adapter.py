@@ -13,6 +13,48 @@ from typing import Dict, List, Optional, Tuple, Any
 
 logger = logging.getLogger("garmin_adapter")
 
+
+def _get_global_relay_config(domain: str) -> Optional[Tuple[str, str]]:
+    """Return (relay_url, relay_secret) for garmin.com ONLY; never route garmin.cn through relay."""
+    if "cn" in (domain or "").lower():
+        return None
+    url = (os.getenv("GARMIN_GLOBAL_RELAY_URL") or "").strip().rstrip("/")
+    secret = (os.getenv("GARMIN_GLOBAL_RELAY_SECRET") or "").strip()
+    if url and secret:
+        return url, secret
+    return None
+
+
+def _post_global_relay(
+    path: str,
+    payload: Dict[str, Any],
+    domain: str = "garmin.com",
+    timeout: int = 50,
+) -> Optional[Dict[str, Any]]:
+    """Call the Cloud Run Global auth relay over HTTPS; return parsed JSON or None on transport error."""
+    cfg = _get_global_relay_config(domain)
+    if not cfg:
+        return None
+    url, secret = cfg
+    import requests as _req
+
+    try:
+        resp = _req.post(
+            f"{url}{path}",
+            json=payload,
+            headers={"X-Relay-Secret": secret},
+            timeout=timeout,
+        )
+        if resp.status_code != 200:
+            logger.warning(f"[garmin] Cloud Run relay {path} returned HTTP {resp.status_code}")
+            return None
+        data = resp.json()
+        return data if isinstance(data, dict) else None
+    except Exception as e:
+        logger.warning(f"[garmin] Cloud Run relay {path} request error: {e}")
+        return None
+
+
 try:
     from garminconnect import Garmin
     import garminconnect.client as gc_client
@@ -181,6 +223,25 @@ try:
             """Refresh DI Bearer token against domain-aware diauth URL (garmin.cn / garmin.com)."""
             if not self.di_refresh_token or not self.di_client_id:
                 raise gc_client.GarminConnectAuthenticationError("No DI refresh token available")
+            if _get_global_relay_config(self.domain):
+                relay_resp = _post_global_relay(
+                    "/v1/garmin/refresh",
+                    {"tokens_json": self.dumps(), "domain": self.domain},
+                    domain=self.domain,
+                    timeout=30,
+                )
+                if relay_resp:
+                    if relay_resp.get("status") == "ok" and relay_resp.get("tokens_json"):
+                        self.loads(relay_resp["tokens_json"])
+                        logger.info(f"[garmin] Successfully refreshed DI token via Cloud Run relay on {self.domain}")
+                        return
+                    if relay_resp.get("status") == "error" and relay_resp.get("error_type") == "auth":
+                        raise gc_client.GarminConnectAuthenticationError(
+                            relay_resp.get("error") or "DI token refresh auth error via relay"
+                        )
+                    logger.warning(
+                        f"[garmin] Cloud Run relay refresh returned {relay_resp.get('error_type')}; falling back to direct"
+                    )
             di_token_url = getattr(self, "_di_token_url", f"https://diauth.{self.domain}/di-oauth2-service/oauth/token")
             post_kwargs: Dict[str, Any] = {
                 "headers": gc_client._native_headers(
@@ -719,6 +780,7 @@ class GarminAdapter:
         self.auth_blocked: bool = False
         self._login_failed: bool = False
         self.attempted_alt_region: bool = False
+        self._relay_mfa_session_id: Optional[str] = None
 
         os.makedirs(TOKEN_DIR, mode=0o700, exist_ok=True)
         _secure_chmod_path(TOKEN_DIR)
@@ -844,6 +906,50 @@ class GarminAdapter:
         except Exception as e:
             logger.debug(f"[garmin] _ensure_display_name skipped for {self.email}: {e}")
 
+    def _attempt_global_relay_login(
+        self,
+        target_domain: str,
+        target_token_path: str,
+    ) -> Tuple[Optional[bool], Optional[Any], Optional[str]]:
+        """Attempt garmin.com login via Cloud Run relay; returns (ok_or_None, client, mfa_marker)."""
+        resp = _post_global_relay(
+            "/v1/garmin/login",
+            {"email": self.email, "password": self.password, "domain": target_domain},
+            domain=target_domain,
+            timeout=55,
+        )
+        if not resp:
+            return None, None, None
+
+        status = resp.get("status")
+        if status == "ok" and resp.get("tokens_json"):
+            g = Garmin(self.email, self.password, is_cn=False, return_on_mfa=True)
+            g.client.loads(resp["tokens_json"])
+            g.client._tokenstore_path = target_token_path
+            g.display_name = resp.get("display_name") or self.email
+            g.full_name = resp.get("full_name") or ""
+            try:
+                g.client.dump(target_token_path)
+                _secure_chmod_path(target_token_path)
+                logger.info(f"[garmin] Saved Cloud Run relay tokens to {target_token_path}")
+            except Exception as de:
+                logger.warning(f"[garmin] Failed to dump relay tokens: {de}")
+            return True, g, None
+
+        if status == "needs_mfa" and resp.get("mfa_session_id"):
+            g = Garmin(self.email, self.password, is_cn=False, return_on_mfa=True)
+            return False, g, f"MFA::{resp['mfa_session_id']}"
+
+        if status == "error":
+            err_type = resp.get("error_type")
+            err_msg = resp.get("error") or "401 Unauthorized (Invalid Username or Password)"
+            if err_type == "auth":
+                raise gc_client.GarminConnectAuthenticationError(err_msg)
+            logger.warning(f"[garmin] Cloud Run relay login returned {err_type} ({err_msg}); falling back to direct")
+            return None, None, None
+
+        return None, None, None
+
     def login(self, use_token: bool = True) -> bool:
         """Logs into Garmin Connect with MFA awareness, persistent circuit-breaker & OAuth token caching."""
         if not HAS_GARMINCONNECT:
@@ -852,6 +958,7 @@ class GarminAdapter:
             return False
 
         self.attempted_alt_region = False
+        self._relay_mfa_session_id = None
 
         if use_token:
             blocked = self._load_auth_blocked()
@@ -866,6 +973,27 @@ class GarminAdapter:
 
         # Attempt 1: with user's selected domain & token persistence
         try:
+            if not self.is_cn and (not use_token or not os.path.exists(self.token_path)) and _get_global_relay_config(self.domain):
+                relay_ok, relay_client, relay_marker = self._attempt_global_relay_login(self.domain, self.token_path)
+                if relay_ok is True and relay_client is not None:
+                    self.client = relay_client
+                    self._relay_mfa_session_id = None
+                    self.last_error = None
+                    self.needs_mfa = False
+                    self._clear_auth_blocked()
+                    logger.info(f"[garmin] Login successful for {self.email} on {self.domain} via Cloud Run relay")
+                    return True
+                if relay_ok is False and relay_marker and relay_marker.startswith("MFA::") and relay_client is not None:
+                    self.client = relay_client
+                    self._relay_mfa_session_id = relay_marker.split("MFA::", 1)[1]
+                    self.needs_mfa = True
+                    self.auth_blocked = True
+                    self._login_failed = True
+                    self.last_error = "佳明官方已向您的注册邮箱或手机发送了 6 位安全验证码，请输入验证码完成绑定。"
+                    self._save_auth_blocked("needs_mfa", self.last_error)
+                    logger.info(f"[garmin] MFA Required via Cloud Run relay for {self.email} on {self.domain}")
+                    return False
+
             active_tokenstore = self.token_path if use_token else None
             logger.info(f"[garmin] Attempting login {self.email} (is_cn={self.is_cn}, tokenstore={active_tokenstore})...")
             self.client = Garmin(self.email, self.password, is_cn=self.is_cn, return_on_mfa=True)
@@ -983,6 +1111,35 @@ class GarminAdapter:
             safe_email = self.email.replace("@", "_at_").replace(".", "_")
             alt_token_path = os.path.join(TOKEN_DIR, f"tokens_{safe_email}_{'cn' if alt_is_cn else 'global'}.json")
             try:
+                if not alt_is_cn and (not use_token or not os.path.exists(alt_token_path)) and _get_global_relay_config(alt_domain):
+                    relay_ok, relay_client, relay_marker = self._attempt_global_relay_login(alt_domain, alt_token_path)
+                    if relay_ok is True and relay_client is not None:
+                        self.client = relay_client
+                        self.is_cn = alt_is_cn
+                        self.domain = alt_domain
+                        self.token_path = alt_token_path
+                        self.auth_blocked_path = f"{alt_token_path}.blocked.json"
+                        self._relay_mfa_session_id = None
+                        self.last_error = None
+                        self.needs_mfa = False
+                        self._clear_auth_blocked()
+                        logger.info(f"[garmin] Fallback login successful for {self.email} on {alt_domain} via Cloud Run relay")
+                        return True
+                    if relay_ok is False and relay_marker and relay_marker.startswith("MFA::") and relay_client is not None:
+                        self.client = relay_client
+                        self.is_cn = alt_is_cn
+                        self.domain = alt_domain
+                        self.token_path = alt_token_path
+                        self.auth_blocked_path = f"{alt_token_path}.blocked.json"
+                        self._relay_mfa_session_id = relay_marker.split("MFA::", 1)[1]
+                        self.needs_mfa = True
+                        self.auth_blocked = True
+                        self._login_failed = True
+                        self.last_error = "佳明官方已向您的注册邮箱或手机发送了 6 位安全验证码，请输入验证码完成绑定。"
+                        self._save_auth_blocked("needs_mfa", self.last_error)
+                        logger.info(f"[garmin] MFA Required via Cloud Run relay for {self.email} on {alt_domain}")
+                        return False
+
                 logger.info(f"[garmin] Attempting alternate region fallback (is_cn={alt_is_cn})...")
                 alt_client = Garmin(self.email, self.password, is_cn=alt_is_cn, return_on_mfa=True)
                 alt_tokenstore = alt_token_path if use_token else None
@@ -1043,8 +1200,45 @@ class GarminAdapter:
         if not self.client:
             self.last_error = "MFA 会话已失效，请重新输入密码点击绑定"
             return False
+        clean_code = mfa_code.strip()
+        if self._relay_mfa_session_id:
+            resp = _post_global_relay(
+                "/v1/garmin/mfa",
+                {"mfa_session_id": self._relay_mfa_session_id, "mfa_code": clean_code},
+                domain=self.domain,
+                timeout=45,
+            )
+            if not resp or (resp.get("status") == "error" and resp.get("error_type") == "connection"):
+                self.last_error = "验证码已提交但与佳明服务器通信异常，请点击「返回修改账号」重新获取新验证码再试"
+                return False
+            if resp.get("status") == "ok" and resp.get("tokens_json"):
+                if hasattr(self.client, "client"):
+                    self.client.client.loads(resp["tokens_json"])
+                    self.client.client._tokenstore_path = self.token_path
+                    try:
+                        self.client.client.dump(self.token_path)
+                        _secure_chmod_path(self.token_path)
+                        logger.info(f"[garmin] Saved Cloud Run relay MFA tokens to {self.token_path}")
+                    except Exception as de:
+                        logger.warning(f"[garmin] Failed to dump relay MFA tokens: {de}")
+                self.client.display_name = resp.get("display_name") or self.email
+                self.client.full_name = resp.get("full_name") or ""
+                self._relay_mfa_session_id = None
+                self.last_error = None
+                self.needs_mfa = False
+                self._clear_auth_blocked()
+                return True
+            err_type = resp.get("error_type")
+            if err_type == "mfa_expired":
+                self._relay_mfa_session_id = None
+                self.last_error = "MFA 会话已失效，请重新输入密码点击绑定"
+            elif err_type == "rate_limit":
+                self.last_error = "佳明验证接口触发临时限流 (429)，请等待 2~3 分钟后重新获取验证码再试"
+            else:
+                self.last_error = "验证码错误或已过期，请重新核对邮件/短信中的 6 位验证码"
+            return False
+
         try:
-            clean_code = mfa_code.strip()
             masked_code = f"{clean_code[:1]}****{clean_code[-1:]}" if len(clean_code) >= 2 else "***"
             logger.info(f"[garmin] Submitting MFA code {masked_code} for {self.email}...")
             self.client.resume_login({}, clean_code)
