@@ -573,6 +573,8 @@ def _build_athlete_coach_dialog_context(eff_uid: str) -> Dict[str, Any]:
 
     # 2. Active training plan & today's workout
     plan = LocalStore.get_user_active_training_plan(canonical_uid)
+    if plan and plan.get("is_plan_ended"):
+        plan = None
     if not plan:
         plan = LocalStore.get_user_draft_training_plan(canonical_uid, reconcile=True)
     today_workout = LocalStore.get_today_workout(canonical_uid)
@@ -3642,6 +3644,10 @@ def get_user_training_plan(uid: str):
     """
     canonical_uid = LocalStore.resolve_user_id(uid)
     plan = LocalStore.get_user_active_training_plan(canonical_uid)
+    ended_plan = None
+    if plan and plan.get("is_plan_ended"):
+        ended_plan = plan
+        plan = None
     draft_plan = LocalStore.get_user_draft_training_plan(canonical_uid, reconcile=True)
     past_plans = LocalStore.get_user_training_plans(canonical_uid, limit=8)
     backups = LocalStore.get_user_plan_backups(canonical_uid, limit=10)
@@ -3650,8 +3656,10 @@ def get_user_training_plan(uid: str):
     recovery_avail = LocalStore.assess_recovery_data_availability(canonical_uid)
     return {
         "active_plan": plan,
+        "ended_plan": ended_plan,
         "draft_plan": draft_plan,
         "past_plans": past_plans,
+        "all_plans": past_plans,
         "backups": backups,
         "user_goal": user_goal,
         "upcoming_races": race_ctx.get("upcoming", []),

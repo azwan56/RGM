@@ -43,6 +43,7 @@ export default function TrainingPlanView({
   const [loading, setLoading] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [plan, setPlan] = useState<any>(null);
+  const [endedPlan, setEndedPlan] = useState<any>(null);
   const [savedPlanBeforePreview, setSavedPlanBeforePreview] = useState<any>(null);
   const [confirmingPreview, setConfirmingPreview] = useState(false);
   const [allPlans, setAllPlans] = useState<any[]>([]);
@@ -207,16 +208,16 @@ export default function TrainingPlanView({
     const upcomingRaces = races.filter(
       (r) => r.status !== "completed" && !r.is_completed && !r.is_past
     );
-    const candidates = upcomingRaces.length > 0 ? upcomingRaces : races;
-    const aRace = candidates.find(
+    if (upcomingRaces.length === 0) return null;
+    const aRace = upcomingRaces.find(
       (r) => r.priority === 1 || r.priority === "A" || r.priority === "1"
     );
     if (aRace) return aRace;
-    const bRace = candidates.find(
+    const bRace = upcomingRaces.find(
       (r) => r.priority === 2 || r.priority === "B" || r.priority === "2"
     );
     if (bRace) return bRace;
-    return candidates[0] || races[0];
+    return upcomingRaces[0];
   }
 
   const recommendedRace = useMemo(
@@ -297,15 +298,21 @@ function computeCurrentWeekIndex(planData: any): number {
     setLoading(true);
     try {
       const res = await apiClient.get(`/api/coach/plan/user/${uid}`);
-      setAllPlans(res.data?.all_plans || []);
+      setAllPlans(res.data?.all_plans || res.data?.past_plans || []);
       setPlanBackups(res.data?.backups || []);
-      if (res.data?.active_plan) {
+      setEndedPlan(res.data?.ended_plan || null);
+      if (res.data?.active_plan && !res.data.active_plan.is_plan_ended) {
         setPlan(res.data.active_plan);
         const curWk = res.data.active_plan.current_week_index || computeCurrentWeekIndex(res.data.active_plan);
         setSelectedWeekIdx(curWk);
         setShowConfig(false);
       } else {
+        setPlan(null);
         setShowConfig(true);
+        if (Array.isArray(res.data?.upcoming_races) && res.data.upcoming_races.length === 0) {
+          setGoalType("fitness_maintenance");
+          setTargetRaceName("");
+        }
       }
       if (res.data?.user_goal) {
         setUserGoal(res.data.user_goal);
@@ -912,6 +919,18 @@ function computeCurrentWeekIndex(planData: any): number {
             <Sparkles className="w-4 h-4" />
             切换并重新制定计划 ➔
           </button>
+        </div>
+      )}
+
+      {/* ── Ended Plan Completion Notice (hides ended past-week schedule when no active goal) ── */}
+      {!plan && endedPlan && (
+        <div className="bg-[#18181c] border border-white/10 rounded-2xl px-4 py-3 text-xs text-zinc-300 flex flex-wrap items-center justify-between gap-2">
+          <span>
+            上一周期「{endedPlan.target_race_name || endedPlan.title}」已于 {endedPlan.plan_end_date || endedPlan.end_date} 完结
+            {recommendedRace
+              ? "，可直接为下一场赛事定制新课表。"
+              : "，当前暂无新赛事目标，可直接制定日常进阶计划或新增目标赛。"}
+          </span>
         </div>
       )}
 

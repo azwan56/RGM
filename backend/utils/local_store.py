@@ -3412,7 +3412,7 @@ class LocalStore:
         plan = LocalStore.get_user_active_training_plan(
             canonical_uid, reconcile=False, cursor=cursor
         )
-        if not plan:
+        if not plan or plan.get("is_plan_ended"):
             return None
 
         sched = plan.get("schedule_data") or {}
@@ -13611,50 +13611,99 @@ class LocalStore:
             except Exception as ve:
                 logger.debug(f"Enrich plan watch vo2max sync skipped: {ve}")
 
+        today_dt = get_beijing_today()
+        today_iso = today_dt.isoformat()
+        current_monday_iso = (today_dt - timedelta(days=today_dt.weekday())).isoformat()
+
         weeks = sched.get("weeks") or []
         if not weeks:
+            plan_end_date = str(plan.get("end_date") or "")[:10]
+            days_since_ended = 0
+            if len(plan_end_date) == 10:
+                try:
+                    end_dt = date.fromisoformat(plan_end_date)
+                    days_since_ended = max(0, (today_dt - end_dt).days)
+                except Exception:
+                    days_since_ended = 0
+            has_explicit_end = bool(str(plan.get("end_date") or "").strip()) or days_since_ended >= 3
+            is_plan_ended = bool(
+                plan_end_date
+                and today_iso > plan_end_date
+                and plan_end_date < current_monday_iso
+                and has_explicit_end
+            )
             plan["current_week_index"] = 1
             plan["current_week_dates"] = []
+            plan["plan_end_date"] = plan_end_date or None
+            plan["is_plan_ended"] = is_plan_ended
+            plan["days_since_ended"] = days_since_ended if is_plan_ended else 0
             return plan
 
-        today_iso = get_beijing_today().isoformat()
+        all_dates: List[str] = []
         current_week_idx = None
         current_week_dates = []
 
         for w in weeks:
             days = w.get("days") or []
+            dates = [str(d.get("date") or "")[:10] for d in days if d.get("date")]
+            all_dates.extend(dates)
             # 1. Exact match on any day's date
-            if any(str(d.get("date") or "") == today_iso for d in days):
+            if any(dt == today_iso for dt in dates):
                 current_week_idx = w.get("week_index")
-                dates = [str(d.get("date") or "") for d in days if d.get("date")]
                 if dates:
                     current_week_dates = [dates[0], dates[-1]]
                 break
             # 2. Between min and max date of the week
-            dates = [str(d.get("date") or "") for d in days if d.get("date")]
             if dates and min(dates) <= today_iso <= max(dates):
                 current_week_idx = w.get("week_index")
                 current_week_dates = [dates[0], dates[-1]]
                 break
 
+        # Ensure all_dates includes remaining weeks even after break
+        for w in weeks:
+            for d in (w.get("days") or []):
+                if d.get("date"):
+                    dt_s = str(d.get("date") or "")[:10]
+                    if dt_s not in all_dates:
+                        all_dates.append(dt_s)
+
         # 3. If today is before the first week
         if current_week_idx is None:
             first_days = weeks[0].get("days") or []
-            first_dates = [str(d.get("date") or "") for d in first_days if d.get("date")]
+            first_dates = [str(d.get("date") or "")[:10] for d in first_days if d.get("date")]
             if first_dates and today_iso < min(first_dates):
                 current_week_idx = weeks[0].get("week_index", 1)
                 current_week_dates = [first_dates[0], first_dates[-1]] if first_dates else []
 
         # 4. If today is after the last week
+        last_days = weeks[-1].get("days") or []
         if current_week_idx is None:
-            last_days = weeks[-1].get("days") or []
-            last_dates = [str(d.get("date") or "") for d in last_days if d.get("date")]
+            last_dates = [str(d.get("date") or "")[:10] for d in last_days if d.get("date")]
             if last_dates and today_iso > max(last_dates):
                 current_week_idx = weeks[-1].get("week_index", len(weeks))
                 current_week_dates = [last_dates[0], last_dates[-1]] if last_dates else []
 
+        plan_end_date = max(all_dates) if all_dates else str(plan.get("end_date") or "")[:10]
+        days_since_ended = 0
+        if len(plan_end_date) == 10:
+            try:
+                end_dt = date.fromisoformat(plan_end_date)
+                days_since_ended = max(0, (today_dt - end_dt).days)
+            except Exception:
+                days_since_ended = 0
+        has_explicit_end = bool(str(plan.get("end_date") or "").strip()) or len(last_days) >= 5 or days_since_ended >= 3
+        is_plan_ended = bool(
+            plan_end_date
+            and today_iso > plan_end_date
+            and plan_end_date < current_monday_iso
+            and has_explicit_end
+        )
+
         plan["current_week_index"] = current_week_idx or 1
         plan["current_week_dates"] = current_week_dates
+        plan["plan_end_date"] = plan_end_date or None
+        plan["is_plan_ended"] = is_plan_ended
+        plan["days_since_ended"] = days_since_ended if is_plan_ended else 0
         if plan.get("status") == "draft" and sched.get("last_imported_week_index"):
             plan["draft_focus_week_index"] = sched["last_imported_week_index"]
         src_meta = LocalStore.classify_plan_source(plan)

@@ -62,6 +62,12 @@
           </view>
         </view>
 
+        <view v-if="!plan && endedPlan" class="c3-ended-banner">
+          <text class="c3-ended-txt">
+            上一周期「{{ endedPlan.target_race_name || endedPlan.title }}」已于 {{ endedPlan.plan_end_date || endedPlan.end_date }} 完结{{ recommendedRace ? ' · 可直接为下一场赛事定制新课表' : ' · 暂无新赛事目标，可直接制定日常进阶计划或新增目标赛' }}
+          </text>
+        </view>
+
         <!-- Goal Type Toggle -->
         <view class="goal-type-toggle-row">
           <view
@@ -812,6 +818,7 @@ function goToBodyData() {
 
 // Training Plan State
 const plan = ref<any>(null);
+const endedPlan = ref<any>(null);
 const planBackups = ref<any[]>([]);
 const rollingBackPlan = ref(false);
 const savedPlanBackup = ref<any>(null);
@@ -951,16 +958,16 @@ const recommendedRace = computed(() => {
   const upcomingRaces = userRaces.value.filter(
     (r: any) => r.status !== "completed" && !r.is_completed && !r.is_past
   );
-  const candidates = upcomingRaces.length > 0 ? upcomingRaces : userRaces.value;
-  const aRace = candidates.find(
+  if (upcomingRaces.length === 0) return null;
+  const aRace = upcomingRaces.find(
     (r: any) => r.priority == 1 || r.priority === "A" || r.priority === "1"
   );
   if (aRace) return aRace;
-  const bRace = candidates.find(
+  const bRace = upcomingRaces.find(
     (r: any) => r.priority == 2 || r.priority === "B" || r.priority === "2"
   );
   if (bRace) return bRace;
-  return candidates[0] || userRaces.value[0];
+  return upcomingRaces[0];
 });
 
 const isTargetRaceCompleted = computed(() => {
@@ -1312,14 +1319,20 @@ async function loadUserPlan() {
   try {
     const res = await request(`/api/coach/plan/user/${user.value.id}`);
     planBackups.value = Array.isArray(res?.backups) ? res.backups : [];
-    if (res?.active_plan) {
+    endedPlan.value = res?.ended_plan || null;
+    if (res?.active_plan && !res.active_plan.is_plan_ended) {
       const curWk = Number(res.active_plan.current_week_index) || computeCurrentWeekIndex(res.active_plan);
       selectedWeekIdx.value = curWk;
       plan.value = res.active_plan;
       showPlanConfig.value = false;
       scrollToWeek(curWk);
     } else {
+      plan.value = null;
       showPlanConfig.value = true;
+      if (Array.isArray(res?.upcoming_races) && res.upcoming_races.length === 0) {
+        planGoalType.value = "fitness_maintenance";
+        planRaceName.value = "";
+      }
     }
     if (res?.user_goal) {
       userGoal.value = res.user_goal;
@@ -1884,6 +1897,14 @@ async function loadLatestReport() {
       if (recommendedRace.value.target_time) {
         planTargetTime.value = recommendedRace.value.target_time;
       }
+    }
+  } else if (!plan.value) {
+    const matchedCompleted = userRaces.value.find(
+      (r: any) => r.name === planRaceName.value && (r.status === "completed" || r.is_completed || r.is_past)
+    );
+    if (!planRaceName.value || matchedCompleted) {
+      planRaceName.value = "";
+      planGoalType.value = "fitness_maintenance";
     }
   }
 }
@@ -4323,6 +4344,20 @@ onShareTimeline(() => {
   flex-wrap: wrap;
   gap: 12rpx;
   margin-bottom: 20rpx;
+}
+
+.c3-ended-banner {
+  margin-bottom: 20rpx;
+  padding: 16rpx 20rpx;
+  border-radius: 16rpx;
+  background: var(--rgm-card-2);
+  border: 1rpx solid var(--rgm-border);
+}
+
+.c3-ended-txt {
+  font-size: 24rpx;
+  line-height: 1.5;
+  color: var(--rgm-text-2);
 }
 
 .c3-cd-title-row {

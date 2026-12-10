@@ -245,3 +245,102 @@ def test_integrate_scheduled_race_into_plan(setup_test_runner):
     assert "武功山" in w1["week_title"]
     assert "实战比赛周" in w1["phase"]
 
+
+def test_ended_race_plan_hidden_from_training_page_and_coach_context(setup_test_runner):
+    """Verify plans ended in a past calendar week are hidden on Training page & AI Coach context, while current-week plans stay active."""
+    from fastapi.testclient import TestClient
+    from main import app
+    from utils.local_store import get_beijing_today
+    from routers.coach import _build_athlete_coach_dialog_context
+
+    uid = setup_test_runner
+    today = get_beijing_today()
+    current_monday = today - timedelta(days=today.weekday())
+    last_monday = current_monday - timedelta(days=7)
+    last_sunday = current_monday - timedelta(days=1)
+    this_sunday = current_monday + timedelta(days=6)
+
+    # Completed race from last week; no upcoming race target
+    LocalStore.upsert_race_plan(uid, {
+        "name": "清迈 160",
+        "race_type": "越野跑",
+        "race_date": (last_sunday - timedelta(days=1)).isoformat(),
+        "status": "completed",
+        "priority": 1,
+    })
+
+    ended_days = [
+        {
+            "day_of_week": wd,
+            "date": (last_monday + timedelta(days=idx)).isoformat(),
+            "workout_type": "rest" if idx == 0 else "easy_run",
+            "title": "恢复休息" if idx == 0 else "赛周轻松跑",
+            "distance_km": 0.0 if idx == 0 else 6.0,
+            "completed": False,
+        }
+        for idx, wd in enumerate(["周一", "周二", "周三", "周四", "周五", "周六", "周日"])
+    ]
+    ended_plan_id = "plan_test_ended_last_week"
+    LocalStore.upsert_training_plan({
+        "id": ended_plan_id,
+        "user_id": uid,
+        "title": "清迈 160 4周赛前冲刺计划",
+        "goal_type": "race_prep",
+        "target_race_name": "清迈 160",
+        "target_date": (last_sunday - timedelta(days=1)).isoformat(),
+        "start_date": last_monday.isoformat(),
+        "end_date": last_sunday.isoformat(),
+        "weeks_count": 1,
+        "status": "active",
+        "schedule_data": {"weeks": [{"week_index": 1, "phase": "减量比赛周", "days": ended_days}]},
+    })
+
+    client = TestClient(app)
+    res = client.get(f"/api/coach/plan/user/{uid}")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["active_plan"] is None
+    assert body["ended_plan"] is not None
+    assert body["ended_plan"]["id"] == ended_plan_id
+    assert body["ended_plan"]["is_plan_ended"] is True
+    assert body["upcoming_races"] == []
+
+    # AI Coach dialog context & today's workout must also treat ended plan as inactive
+    ctx = _build_athlete_coach_dialog_context(uid)
+    assert ctx["plan_status"]["has_plan"] is False
+    assert LocalStore.get_today_workout(uid) is None
+
+    # Now activate a current-week plan ending this Sunday >= today -> still active
+    active_days = [
+        {
+            "day_of_week": wd,
+            "date": (current_monday + timedelta(days=idx)).isoformat(),
+            "workout_type": "easy_run",
+            "title": "有氧巩固跑",
+            "distance_km": 8.0,
+            "completed": False,
+        }
+        for idx, wd in enumerate(["周一", "周二", "周三", "周四", "周五", "周六", "周日"])
+    ]
+    active_plan_id = "plan_test_active_this_week"
+    LocalStore.upsert_training_plan({
+        "id": active_plan_id,
+        "user_id": uid,
+        "title": "日常有氧进阶 4周计划",
+        "goal_type": "fitness_maintenance",
+        "start_date": current_monday.isoformat(),
+        "end_date": this_sunday.isoformat(),
+        "weeks_count": 1,
+        "status": "active",
+        "schedule_data": {"weeks": [{"week_index": 1, "phase": "基础筑底", "days": active_days}]},
+    })
+
+    res2 = client.get(f"/api/coach/plan/user/{uid}")
+    assert res2.status_code == 200
+    body2 = res2.json()
+    assert body2["active_plan"] is not None
+    assert body2["active_plan"]["id"] == active_plan_id
+    assert body2["active_plan"]["is_plan_ended"] is False
+    assert body2["ended_plan"] is None
+
+
