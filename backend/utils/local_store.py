@@ -20681,25 +20681,27 @@ class LocalStore:
             need_goal_query = True
 
         act_count = 1 if preloaded_has_activities else 0
-        if preloaded_has_activities is None or need_goal_query or unread_notif_out is not None:
-            uid_cond, uid_params = _uid_sql_clause("user_id", canonical_uid, user_id)
-            with sqlite3.connect(DB_PATH) as conn:
-                c = conn.cursor()
-                if preloaded_has_activities is None:
-                    c.execute("SELECT COUNT(*) FROM activities WHERE user_id = ?", (canonical_uid,))
-                    arow = c.fetchone()
-                    act_count = int(arow[0]) if arow else 0
-                if need_goal_query:
-                    c.execute(f"SELECT target_distance FROM goals WHERE {uid_cond} LIMIT 1", uid_params)
-                    goal_row = c.fetchone()
-                    goals_done = bool(goal_row and float(goal_row[0] or 0) > 0)
-                if unread_notif_out is not None:
-                    c.execute(
-                        "SELECT COUNT(*) FROM system_notifications WHERE user_id = ? AND is_read = 0",
-                        (canonical_uid,),
-                    )
-                    n_row = c.fetchone()
-                    unread_notif_out.append(int((n_row[0] or 0) if n_row else 0))
+        has_any_plan = False
+        uid_cond, uid_params = _uid_sql_clause("user_id", canonical_uid, user_id)
+        with sqlite3.connect(DB_PATH) as conn:
+            c = conn.cursor()
+            if preloaded_has_activities is None:
+                c.execute("SELECT COUNT(*) FROM activities WHERE user_id = ?", (canonical_uid,))
+                arow = c.fetchone()
+                act_count = int(arow[0]) if arow else 0
+            if need_goal_query:
+                c.execute(f"SELECT target_distance FROM goals WHERE {uid_cond} LIMIT 1", uid_params)
+                goal_row = c.fetchone()
+                goals_done = bool(goal_row and float(goal_row[0] or 0) > 0)
+            if unread_notif_out is not None:
+                c.execute(
+                    "SELECT COUNT(*) FROM system_notifications WHERE user_id = ? AND is_read = 0",
+                    (canonical_uid,),
+                )
+                n_row = c.fetchone()
+                unread_notif_out.append(int((n_row[0] or 0) if n_row else 0))
+            c.execute(f"SELECT 1 FROM training_plans WHERE {uid_cond} LIMIT 1", uid_params)
+            has_any_plan = c.fetchone() is not None
 
         history_skipped = bool(profile.get("history_skipped"))
         history_done = act_count > 0 or history_skipped
@@ -20742,6 +20744,7 @@ class LocalStore:
                 "device_skipped": device_skipped,
                 "activity_count": act_count,
                 "history_skipped": history_skipped,
+                "has_any_plan": has_any_plan,
                 "target_distance": target_dist or 0.0,
                 "hide_gps_route": bool(profile.get("hide_gps_route")),
                 "hide_biometrics": bool(profile.get("hide_biometrics")),

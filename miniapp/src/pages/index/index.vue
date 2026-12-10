@@ -1561,7 +1561,7 @@ const starterTasks = computed(() => {
     { key: "sync", title: "完成首次同步", desc: syncDesc, cta: deviceBound ? (isTrackWatchOnly ? "去导入" : "去同步") : "先绑定", done: syncDone },
     { key: "goal", title: "设定周跑量目标", desc: "首页会按目标显示每周进度", cta: "去设定", done: !!steps.goals },
     { key: "club", title: "加入一个跑团", desc: "和跑友一起打卡、看排行榜", cta: "去看看", done: !!steps.club },
-    { key: "plan", title: "设置我的训练课表", desc: "设定目标赛事，匹配每日周期训练课表", cta: "去设置", done: !!dashboardData.value?.today_workout },
+    { key: "plan", title: "设置我的训练课表", desc: "设定目标赛事，匹配每日周期训练课表", cta: "去设置", done: !!(dashboardData.value?.today_workout || details.has_any_plan) },
   ];
   return list;
 });

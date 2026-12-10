@@ -309,6 +309,7 @@ def test_ended_race_plan_hidden_from_training_page_and_coach_context(setup_test_
     ctx = _build_athlete_coach_dialog_context(uid)
     assert ctx["plan_status"]["has_plan"] is False
     assert LocalStore.get_today_workout(uid) is None
+    assert LocalStore.get_user_onboarding_status(uid)["details"]["has_any_plan"] is True
 
     # Now activate a current-week plan ending this Sunday >= today -> still active
     active_days = [

@@ -92,6 +92,7 @@ export default function DashboardPage() {
 
   // Training Plan & Coach Diagnosis states
   const [activePlan, setActivePlan] = useState<any>(null);
+  const [hasHistoricalPlan, setHasHistoricalPlan] = useState(false);
   const [planWeekIdx, setPlanWeekIdx] = useState<number>(1);
   const [togglingDayKey, setTogglingDayKey] = useState<string | null>(null);
   const [coachReport, setCoachReport] = useState<any>(null);
@@ -314,7 +315,18 @@ export default function DashboardPage() {
         const ap = planRes.data.active_plan;
         setActivePlan(ap);
         setPlanWeekIdx(ap.current_week_index || computeCurrentWeekIndex(ap));
+      } else {
+        setActivePlan(null);
       }
+      const pastPlansArr = Array.isArray(planRes?.data?.past_plans) ? planRes.data.past_plans : [];
+      setHasHistoricalPlan(
+        Boolean(
+          planRes?.data?.active_plan ||
+            planRes?.data?.ended_plan ||
+            planRes?.data?.draft_plan ||
+            pastPlansArr.length > 0
+        )
+      );
       if (coachRes?.data?.summary) {
         setCoachReport(coachRes.data);
       }
@@ -858,12 +870,12 @@ export default function DashboardPage() {
         {!loading &&
           !onboardingDismissed &&
           (!(dashboardData?.user?.garmin_connected || dashboardData?.user?.coros_connected) ||
-            !activePlan ||
+            !(activePlan || hasHistoricalPlan) ||
             myClubs.length === 0) && (() => {
             const watchDone = Boolean(
               dashboardData?.user?.garmin_connected || dashboardData?.user?.coros_connected
             );
-            const planDone = Boolean(activePlan);
+            const planDone = Boolean(activePlan || hasHistoricalPlan);
             const clubDone = myClubs.length > 0;
             const nextStep = !watchDone
               ? {
