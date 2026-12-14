@@ -2424,13 +2424,13 @@ SEEDED_RACE_CATALOG: List[Dict[str, Any]] = [
         "region": "china",
         "city": "重庆",
         "location": "南滨路海棠烟雨公园",
-        "race_date": "2027-03-21",
-        "race_start_time": "07:30",
+        "race_date": "2027-01-10",
+        "race_start_time": "08:00",
         "distance_km": 42.195,
         "distances": [{"label": "全程马拉松", "distance_km": 42.195}],
         "elevation_gain_m": 42.0,
         "race_level": "国际金标",
-        "registration_status": "即将开启",
+        "registration_status": "已抽签",
         "official_url": "https://www.cqmarathon.com",
         "source_summary": "重庆马拉松官网赛历",
         "description": "全程沿长江南滨路、巴滨路平直折返，坡度极缓，西南地区破PB高速赛道。",
@@ -3633,6 +3633,48 @@ def seed_initial_race_catalog_and_squads() -> Dict[str, Any]:
                                 "UPDATE clubs SET race_distances_json = ? WHERE id = ?",
                                 (distances_json, linked_cid),
                             )
+                if eff_cal_id == "cal_2027_chongqing_marathon":
+                    cq_time = item.get("race_start_time") or "08:00"
+                    cq_reg = item.get("registration_status") or "已抽签"
+                    cursor.execute(
+                        "SELECT race_date, race_start_time, registration_status, canonical_key FROM global_race_calendar WHERE id = ?",
+                        (eff_cal_id,),
+                    )
+                    cq_row = cursor.fetchone()
+                    if cq_row is not None:
+                        cur_date = str(cq_row[0] or "")
+                        cur_start = str(cq_row[1] or "")
+                        cur_reg = str(cq_row[2] or "")
+                        cur_key = str(cq_row[3] or "")
+                        if cur_date == "2027-03-21" or cur_start != cq_time or cur_reg == "即将开启" or cur_key != c_key:
+                            cursor.execute(
+                                """
+                                UPDATE global_race_calendar
+                                SET canonical_key = ?, race_date = ?, race_start_time = ?,
+                                    registration_status = ?, updated_at = ?
+                                WHERE id = ?
+                                """,
+                                (c_key, race_date, cq_time, cq_reg, now_iso, eff_cal_id),
+                            )
+                            if linked_cid:
+                                cq_close = compute_auto_close_at(race_date, race_end_date)
+                                cursor.execute(
+                                    """
+                                    UPDATE clubs
+                                    SET race_date = ?, race_start_time = ?, auto_close_at = ?
+                                    WHERE id = ?
+                                    """,
+                                    (race_date, cq_time, cq_close, linked_cid),
+                                )
+                                cursor.execute(
+                                    """
+                                    UPDATE club_events
+                                    SET start_date = ?, end_date = ?, meet_time = ?,
+                                        auto_archive_at = ?, auto_close_at = ?
+                                    WHERE club_id = ? AND is_race_primary = 1
+                                    """,
+                                    (race_date, race_end_date or race_date, f"{race_date} {cq_time}", cq_close, cq_close, linked_cid),
+                                )
 
             if item.get("seed_active_squad"):
                 target_club_id = item["club_id"]

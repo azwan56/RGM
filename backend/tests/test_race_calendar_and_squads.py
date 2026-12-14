@@ -1692,6 +1692,47 @@ def test_race_logo_ssrf_ico_parser_and_mocked_fetch(monkeypatch):
     os.remove(saved_abs)
 
 
+def test_chongqing_marathon_2027_date_and_idempotent_migration():
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.row_factory = sqlite3.Row
+        row = conn.execute(
+            "SELECT race_date, race_start_time, registration_status, canonical_key FROM global_race_calendar WHERE id = ?",
+            ("cal_2027_chongqing_marathon",),
+        ).fetchone()
+    assert row is not None
+    assert row["race_date"] == "2027-01-10"
+    assert row["race_start_time"] == "08:00"
+    assert row["registration_status"] == "已抽签"
+    assert row["canonical_key"] == "2027-01-10::2027重庆马拉松"
+
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.execute(
+            """
+            UPDATE global_race_calendar
+            SET race_date = '2027-03-21',
+                race_start_time = '07:30',
+                registration_status = '即将开启',
+                canonical_key = '2027-03-21::2027重庆马拉松'
+            WHERE id = 'cal_2027_chongqing_marathon'
+            """
+        )
+        conn.commit()
+
+    seed_initial_race_catalog_and_squads()
+
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.row_factory = sqlite3.Row
+        migrated = conn.execute(
+            "SELECT race_date, race_start_time, registration_status, canonical_key FROM global_race_calendar WHERE id = ?",
+            ("cal_2027_chongqing_marathon",),
+        ).fetchone()
+    assert migrated is not None
+    assert migrated["race_date"] == "2027-01-10"
+    assert migrated["race_start_time"] == "08:00"
+    assert migrated["registration_status"] == "已抽签"
+    assert migrated["canonical_key"] == "2027-01-10::2027重庆马拉松"
+
+
 
 
 
