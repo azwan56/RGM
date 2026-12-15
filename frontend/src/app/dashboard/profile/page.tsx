@@ -13,7 +13,17 @@ import {
   TextureCardFooter,
   TextureSeparator,
 } from "@/components/ui/texture-card";
-import { User, Target, Save, Heart, Shield, Award, Plus, Trash2, Zap, RefreshCw, Flame, Camera, CheckCircle2, Trophy, Clock, Image as ImageIcon, ExternalLink, X, Loader2, Eye, EyeOff, Lock, AlertTriangle, Check, BookOpen, Watch } from "lucide-react";
+import { User, Target, Save, Heart, Shield, Award, Plus, Trash2, Zap, RefreshCw, Flame, Camera, CheckCircle2, Trophy, Clock, Image as ImageIcon, ExternalLink, X, Loader2, Eye, EyeOff, Lock, AlertTriangle, Check, BookOpen, Watch, Maximize2 } from "lucide-react";
+
+type ProfileModuleId = "compliance" | "device" | "training" | "privacy" | "profile";
+
+const PROFILE_MODULES: Array<{ id: ProfileModuleId; label: string }> = [
+  { id: "compliance", label: "准入合规与实名" },
+  { id: "device", label: "手表绑定直连" },
+  { id: "training", label: "跑量与赛事目标" },
+  { id: "privacy", label: "隐私与数据清理" },
+  { id: "profile", label: "完整实名表单" },
+];
 
 export interface RacePlan {
   id?: string;
@@ -148,14 +158,69 @@ const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
   const [purgingPrivacy, setPurgingPrivacy] = useState(false);
   const [userOrgs, setUserOrgs] = useState<any[]>([]);
   const [activeTab, setActiveTab] = useState<"bento" | "profile" | "device" | "training">("bento");
+  const [activeProfileModule, setActiveProfileModule] = useState<ProfileModuleId | null>(null);
   const [highlightPulse, setHighlightPulse] = useState(false);
   const [pendingScrollTarget, setPendingScrollTarget] = useState<{
     id: string;
     highlight?: boolean;
   } | null>(null);
 
+  function openProfileModule(mod: ProfileModuleId) {
+    setActiveProfileModule(mod);
+    if (mod === "device" || mod === "training" || mod === "profile") {
+      setActiveTab(mod);
+    } else {
+      setActiveTab("bento");
+    }
+    if (typeof window !== "undefined") {
+      const sp = new URLSearchParams(window.location.search);
+      if (mod === "device" || mod === "training" || mod === "profile") {
+        sp.set("tab", mod);
+      } else if (mod === "privacy") {
+        sp.set("tab", "privacy");
+      } else {
+        sp.delete("tab");
+      }
+      sp.delete("open");
+      sp.delete("scroll_to");
+      sp.delete("scroll_to_required");
+      const q = sp.toString();
+      const targetHref = q ? `/dashboard/profile?${q}` : "/dashboard/profile";
+      window.history.replaceState(null, "", targetHref);
+      dispatchRgmNavIntent(targetHref);
+    }
+  }
+
+  function closeProfileModule() {
+    setActiveProfileModule(null);
+    setActiveTab("bento");
+    if (typeof window !== "undefined") {
+      const sp = new URLSearchParams(window.location.search);
+      sp.delete("tab");
+      sp.delete("open");
+      sp.delete("scroll_to");
+      sp.delete("scroll_to_required");
+      const q = sp.toString();
+      const targetHref = q ? `/dashboard/profile?${q}` : "/dashboard/profile";
+      window.history.replaceState(null, "", targetHref);
+      dispatchRgmNavIntent(targetHref);
+    }
+  }
+
+  function handleProfileCardKeyDown(e: React.KeyboardEvent, mod: ProfileModuleId) {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      openProfileModule(mod);
+    }
+  }
+
   function switchProfileTab(nextTab: "bento" | "profile" | "device" | "training") {
     setActiveTab(nextTab);
+    if (nextTab === "bento") {
+      setActiveProfileModule(null);
+    } else {
+      setActiveProfileModule(nextTab);
+    }
     if (typeof window !== "undefined") {
       const sp = new URLSearchParams(window.location.search);
       if (nextTab === "bento") {
@@ -221,20 +286,29 @@ const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
 
       if (tabParam === "device") {
         setActiveTab("device");
+        setActiveProfileModule("device");
       } else if (tabParam === "training") {
         setActiveTab("training");
-      } else if (tabParam === "privacy" || tabParam === "profile" || shouldScroll) {
+        setActiveProfileModule("training");
+      } else if (tabParam === "privacy") {
+        setActiveTab("bento");
+        setActiveProfileModule("privacy");
+      } else if (tabParam === "profile" || shouldScroll) {
         setActiveTab("profile");
+        setActiveProfileModule("profile");
       } else if (tabParam === "bento") {
         setActiveTab("bento");
+        setActiveProfileModule(null);
       }
 
       if (openParam === "bind-garmin") {
         setActiveTab("device");
+        setActiveProfileModule("device");
         setModalBrand("garmin");
         setGarminModalOpen(true);
       } else if (openParam === "bind-coros") {
         setActiveTab("device");
+        setActiveProfileModule("device");
         setModalBrand("coros");
         setGarminModalOpen(true);
       } else if (openParam === "share-card") {
@@ -689,6 +763,23 @@ const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
   const [uploadingPhotoIdx, setUploadingPhotoIdx] = useState<number | null>(null);
   const [matchingActivityIdx, setMatchingActivityIdx] = useState<number | null>(null);
   const [previewPhotoUrl, setPreviewPhotoUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!activeProfileModule) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.key === "Escape" &&
+        !showPurgeConfirmModal &&
+        !garminModalOpen &&
+        !shareCardModalOpen &&
+        !previewPhotoUrl
+      ) {
+        closeProfileModule();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [activeProfileModule, showPurgeConfirmModal, garminModalOpen, shareCardModalOpen, previewPhotoUrl]);
 
   async function handleMatchActivity(index: number) {
     const race = races[index];
@@ -1465,76 +1556,547 @@ const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
     );
   }
 
+  const annualPlanKm = monthlyTargets.reduce((sum, v) => sum + (Number(v) || 0), 0);
+  const maxMonthTarget = Math.max(100, ...monthlyTargets.map((v) => Number(v) || 0));
+  const maskValue = (val: string, keepFront = 1, keepBack = 0) => {
+    const s = (val || "").trim();
+    if (!s) return "未填写";
+    if (s.length <= keepFront + keepBack) return `${s[0]}*`;
+    return `${s.slice(0, keepFront)}${"*".repeat(Math.min(6, Math.max(2, s.length - keepFront - keepBack)))}${keepBack > 0 ? s.slice(-keepBack) : ""}`;
+  };
+
   return (
     <div className="min-h-screen rgm-web3-page bg-[var(--rgm-bg)] text-[var(--rgm-text)]">
       <Navbar />
 
-      <main className="rgm-page-container py-4 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <main className="rgm-page-container py-3 space-y-3">
+        {/* Compact Header Bar — 一屏总览顶部控制条 */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div>
-            <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-[var(--rgm-text)]">
-              {activeTab === "bento"
-                ? "个人档案与隐私总览"
-                : activeTab === "device"
-                ? "手表连接管理"
-                : activeTab === "training"
-                ? "训练与赛事目标"
-                : "隐私与资料设置"}
+            <h1 className="text-xl sm:text-2xl font-black tracking-tight text-[var(--rgm-text)]">
+              个人档案与隐私总览
             </h1>
-            <p className="text-xs sm:text-sm text-[var(--rgm-text-2)] mt-1">
-              管理实名资料、身体参数、隐私可见范围与手表账号绑定
+            <p className="text-xs text-[var(--rgm-text-2)] mt-0.5">
+              管理实名资料、身体参数、隐私可见范围与手表账号绑定 · 点击任意模块展开详表
             </p>
           </div>
-          <Link
-            href="/dashboard/manual"
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-[var(--rgm-card-2)] hover:bg-[var(--rgm-card-3)] text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)] border border-[var(--rgm-border)] transition self-start sm:self-auto shrink-0 shadow-sm"
-          >
-            <BookOpen className="w-3.5 h-3.5 text-[#FC4C02]" />
-            <span>用户手册 ›</span>
-          </Link>
-        </div>
-
-        {/* Tab Switcher */}
-        <div className="flex border-b border-[var(--rgm-border)] mb-7 space-x-2 overflow-x-auto">
-          {(
-            [
-              { key: "bento" as const, label: "档案总览" },
-              { key: "profile" as const, label: "隐私与资料" },
-              { key: "device" as const, label: "手表绑定" },
-              { key: "training" as const, label: "赛事与目标" },
-            ]
-          ).map((t) => (
-            <button
-              key={t.key}
-              type="button"
-              onClick={() => switchProfileTab(t.key)}
-              className={`flex items-center gap-2 px-4 sm:px-5 py-3 text-sm sm:text-base font-bold transition-all relative border-b-2 -mb-px whitespace-nowrap cursor-pointer ${
-                activeTab === t.key
-                  ? "text-[#FC4C02] border-[#FC4C02] bg-[var(--rgm-brand-tint)]/60"
-                  : "text-[var(--rgm-text-2)] border-transparent hover:text-[var(--rgm-text)]"
-              }`}
+          <div className="flex items-center gap-2 flex-wrap shrink-0">
+            <Link
+              href="/dashboard/manual"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-[var(--rgm-card-2)] hover:bg-[var(--rgm-card-3)] text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)] border border-[var(--rgm-border)] transition shadow-sm"
             >
-              <span>{t.label}</span>
+              <BookOpen className="w-3.5 h-3.5 text-[#FC4C02]" />
+              <span>用户手册 ›</span>
+            </Link>
+            <button
+              type="button"
+              onClick={() => openProfileModule("profile")}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-[#FC4C02] hover:brightness-110 text-white transition shadow-sm shadow-[#FC4C02]/25"
+            >
+              <span>打开完整表单</span>
             </button>
-          ))}
+          </div>
         </div>
 
-        <form onSubmit={handleSave} className="space-y-8">
-          {/* ══════════════════════════════════════════════════════════════════ */}
-          {/* TAB 0: W2.4 三栏一屏 Bento 工作台 (Three-Column Bento Workbench)    */}
-          {/* ══════════════════════════════════════════════════════════════════ */}
-          {activeTab === "bento" && (() => {
-            const annualPlanKm = monthlyTargets.reduce((sum, v) => sum + (Number(v) || 0), 0);
-            const maxMonthTarget = Math.max(100, ...monthlyTargets.map((v) => Number(v) || 0));
-            const maskValue = (val: string, keepFront = 1, keepBack = 0) => {
-              const s = (val || "").trim();
-              if (!s) return "未填写";
-              if (s.length <= keepFront + keepBack) return `${s[0]}*`;
-              return `${s.slice(0, keepFront)}${"*".repeat(Math.min(6, Math.max(2, s.length - keepFront - keepBack)))}${keepBack > 0 ? s.slice(-keepBack) : ""}`;
-            };
-            return (
-              <div className="space-y-4">
-                <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 items-stretch">
+        <form onSubmit={handleSave} className="space-y-4">
+          {/* Single-Screen 6-Module Fixed-Geometry Bento Grid */}
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+            {/* Card 1: 大群准入合规 & 实名保险箱 */}
+            <TextureCard
+              accentTop
+              role="button"
+              tabIndex={0}
+              aria-label="展开大群准入合规与实名保险箱"
+              onClick={() => openProfileModule("compliance")}
+              onKeyDown={(e) => handleProfileCardKeyDown(e, "compliance")}
+              className="h-[238px] max-md:h-auto max-md:min-h-[210px] cursor-pointer transition-transform duration-200 hover:-translate-y-0.5 motion-reduce:hover:translate-y-0"
+              innerClassName="h-full flex flex-col"
+            >
+              <TextureCardHeader className="px-4 py-3 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="w-7 h-7 rounded-xl bg-amber-500/15 text-amber-400 flex items-center justify-center shrink-0">
+                    <Award className="w-4 h-4" />
+                  </div>
+                  <span className="text-sm font-black text-[var(--rgm-text)] truncate">准入合规 & 实名保险箱</span>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 shrink-0">
+                    实名 {piiFilledCount}/4
+                  </span>
+                </div>
+                <span className="text-[11px] font-semibold text-[var(--rgm-text-muted)] inline-flex items-center gap-1 shrink-0">
+                  展开详情 <Maximize2 className="w-3 h-3" />
+                </span>
+              </TextureCardHeader>
+              <TextureSeparator />
+              <TextureCardContent className="px-4 py-3 flex-1 min-h-0 flex flex-col justify-between gap-2 overflow-hidden">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-[var(--rgm-text-muted)] truncate">
+                    {userOrgs && userOrgs.length > 0
+                      ? `已关联 ${userOrgs.length} 个商学院大群（${userOrgs[0].name}）`
+                      : "尚未关联商学院或校友大群"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleAllPiiVisibility();
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] text-[10px] font-bold text-[var(--rgm-text-2)] shrink-0"
+                  >
+                    {allPiiVisible ? <><EyeOff className="w-3 h-3" /> 隐藏</> : <><Eye className="w-3 h-3" /> 预览明文</>}
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {[
+                    { label: "真实姓名", val: showRealName ? realName || "未填写" : maskValue(realName, 1, 0) },
+                    { label: "手机号码", val: showPhone ? phone || "未填写" : maskValue(phone, 3, 2) },
+                    { label: "出生年月", val: showDob ? dateOfBirth || "未填写" : dateOfBirth ? `${dateOfBirth.slice(0, 4)}-**-**` : "未填写" },
+                    { label: "证件编号", val: showIdCard ? idCard || "未填写" : maskValue(idCard, 3, 2) },
+                  ].map((row) => (
+                    <div key={row.label} className="px-2.5 py-1.5 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] min-w-0">
+                      <div className="text-[10px] text-[var(--rgm-text-muted)]">{row.label}</div>
+                      <div className="text-[11px] font-bold text-[var(--rgm-text)] font-mono truncate">{row.val}</div>
+                    </div>
+                  ))}
+                </div>
+              </TextureCardContent>
+              <TextureSeparator />
+              <TextureCardFooter className="px-4 py-2.5 text-[11px] text-[var(--rgm-text-muted)]">
+                <span className="truncate">AES-256 加密 · 14 天准入核验窗口</span>
+                <span className="text-[#FC4C02] font-bold shrink-0">实名与准入 ›</span>
+              </TextureCardFooter>
+            </TextureCard>
+
+            {/* Card 2: 双平台手表直连 */}
+            <TextureCard
+              role="button"
+              tabIndex={0}
+              aria-label="展开双平台手表直连管理"
+              onClick={() => openProfileModule("device")}
+              onKeyDown={(e) => handleProfileCardKeyDown(e, "device")}
+              className="h-[238px] max-md:h-auto max-md:min-h-[210px] cursor-pointer transition-transform duration-200 hover:-translate-y-0.5 motion-reduce:hover:translate-y-0"
+              innerClassName="h-full flex flex-col"
+            >
+              <TextureCardHeader className="px-4 py-3 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="w-7 h-7 rounded-xl bg-blue-500/15 text-blue-400 flex items-center justify-center shrink-0">
+                    <Watch className="w-4 h-4" />
+                  </div>
+                  <span className="text-sm font-black text-[var(--rgm-text)] truncate">双平台手表直连</span>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-500/15 text-blue-400 border border-blue-500/30 shrink-0">
+                    已连 {connectedWatchCount}/2
+                  </span>
+                </div>
+                <span className="text-[11px] font-semibold text-[var(--rgm-text-muted)] inline-flex items-center gap-1 shrink-0">
+                  展开详情 <Maximize2 className="w-3 h-3" />
+                </span>
+              </TextureCardHeader>
+              <TextureSeparator />
+              <TextureCardContent className="px-4 py-3 flex-1 min-h-0 flex flex-col justify-between gap-2 overflow-hidden">
+                <div className="px-3 py-2 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--rgm-text)]">
+                      <span className={`w-2 h-2 rounded-full ${garminConnected ? "bg-emerald-400" : "bg-zinc-500"}`} />
+                      <span>Garmin 佳明</span>
+                      <span className="text-[10px] text-[var(--rgm-text-muted)] font-normal">{garminDomain}</span>
+                    </div>
+                    <div className="text-[10px] text-[var(--rgm-text-muted)] truncate">
+                      {garminConnected ? garminEmail || "已授权同步心率/配速" : "点击授权账号直连"}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setModalBrand("garmin");
+                      setGarminModalOpen(true);
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-[10px] font-bold shrink-0 ${
+                      garminConnected
+                        ? "bg-[var(--rgm-card)] text-[var(--rgm-text-2)] border border-[var(--rgm-border)]"
+                        : "bg-[#FC4C02] text-white"
+                    }`}
+                  >
+                    {garminConnected ? "管理" : "连接"}
+                  </button>
+                </div>
+
+                <div className="px-3 py-2 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--rgm-text)]">
+                      <span className={`w-2 h-2 rounded-full ${corosConnected ? "bg-emerald-400" : "bg-zinc-500"}`} />
+                      <span>COROS 高驰</span>
+                      <span className="text-[10px] text-[var(--rgm-text-muted)] font-normal">
+                        {corosDomain.includes("cn") ? "中国区" : "国际区"}
+                      </span>
+                    </div>
+                    <div className="text-[10px] text-[var(--rgm-text-muted)] truncate">
+                      {corosConnected ? corosAccount || "已授权同步训练数据" : "点击授权账号直连"}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setModalBrand("coros");
+                      setGarminModalOpen(true);
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-[10px] font-bold shrink-0 ${
+                      corosConnected
+                        ? "bg-[var(--rgm-card)] text-[var(--rgm-text-2)] border border-[var(--rgm-border)]"
+                        : "bg-[#FC4C02] text-white"
+                    }`}
+                  >
+                    {corosConnected ? "管理" : "连接"}
+                  </button>
+                </div>
+              </TextureCardContent>
+              <TextureSeparator />
+              <TextureCardFooter className="px-4 py-2.5 text-[11px] text-[var(--rgm-text-muted)]">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleSyncDeviceProfile();
+                  }}
+                  disabled={syncingDeviceProfile || (!garminConnected && !corosConnected)}
+                  className="inline-flex items-center gap-1 text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)] disabled:opacity-40 font-semibold"
+                >
+                  <RefreshCw className={`w-3 h-3 ${syncingDeviceProfile ? "animate-spin" : ""}`} />
+                  <span>{syncingDeviceProfile ? "同步中..." : "同步 VO2max/心率"}</span>
+                </button>
+                <span className="text-[#FC4C02] font-bold shrink-0">手表明细 ›</span>
+              </TextureCardFooter>
+            </TextureCard>
+
+            {/* Card 3: 12 个月跑量规划 & 备赛目标 */}
+            <TextureCard
+              role="button"
+              tabIndex={0}
+              aria-label="展开 12 个月跑量规划与备赛目标"
+              onClick={() => openProfileModule("training")}
+              onKeyDown={(e) => handleProfileCardKeyDown(e, "training")}
+              className="h-[238px] max-md:h-auto max-md:min-h-[210px] cursor-pointer transition-transform duration-200 hover:-translate-y-0.5 motion-reduce:hover:translate-y-0"
+              innerClassName="h-full flex flex-col"
+            >
+              <TextureCardHeader className="px-4 py-3 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="w-7 h-7 rounded-xl bg-orange-500/15 text-[#FC4C02] flex items-center justify-center shrink-0">
+                    <Target className="w-4 h-4" />
+                  </div>
+                  <span className="text-sm font-black text-[var(--rgm-text)] truncate">跑量规划 & 赛事目标</span>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#FC4C02]/15 text-[#FC4C02] border border-[#FC4C02]/30 shrink-0">
+                    {annualPlanKm} km
+                  </span>
+                </div>
+                <span className="text-[11px] font-semibold text-[var(--rgm-text-muted)] inline-flex items-center gap-1 shrink-0">
+                  展开详情 <Maximize2 className="w-3 h-3" />
+                </span>
+              </TextureCardHeader>
+              <TextureSeparator />
+              <TextureCardContent className="px-4 py-3 flex-1 min-h-0 flex flex-col justify-between gap-2 overflow-hidden">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-[var(--rgm-text-2)] font-bold">12 个月跑量规划柱状图</span>
+                  <span className="text-[var(--rgm-text-muted)]">已设 <b className="text-[var(--rgm-text)]">{races.length}</b> 场赛事</span>
+                </div>
+                <div className="h-[78px] flex items-end gap-1 pt-1">
+                  {monthlyTargets.map((km, mIdx) => {
+                    const pct = Math.max(14, Math.round(((Number(km) || 0) / maxMonthTarget) * 100));
+                    return (
+                      <div key={mIdx} className="flex-1 flex flex-col items-center gap-0.5">
+                        <div className="w-full h-14 flex items-end">
+                          <div
+                            title={`${mIdx + 1}月目标 ${km} km`}
+                            className="w-full rounded-t bg-[#FC4C02] opacity-85"
+                            style={{ height: `${pct}%` }}
+                          />
+                        </div>
+                        <span className="text-[9px] text-[var(--rgm-text-muted)] font-mono">{mIdx + 1}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </TextureCardContent>
+              <TextureSeparator />
+              <TextureCardFooter
+                onClick={(e) => e.stopPropagation()}
+                className="px-4 py-2 text-[11px] text-[var(--rgm-text-muted)]"
+              >
+                <div className="flex items-center gap-1.5">
+                  <span>周目标</span>
+                  <input
+                    type="number"
+                    min={5}
+                    max={300}
+                    value={weeklyTarget}
+                    onChange={(e) => setWeeklyTarget(Number(e.target.value) || 0)}
+                    className="w-12 px-1.5 py-0.5 rounded bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] text-[11px] font-bold text-[var(--rgm-text)] text-center"
+                  />
+                  <span>km</span>
+                  <button
+                    type="button"
+                    onClick={handleSaveWeeklyOnly}
+                    disabled={savingWeekly}
+                    className="px-2 py-0.5 rounded bg-[#FC4C02] text-white text-[10px] font-bold disabled:opacity-50"
+                  >
+                    {savingWeekly ? "保存中" : "保存"}
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => openProfileModule("training")}
+                  className="text-[#FC4C02] font-bold shrink-0"
+                >
+                  调整规划 ›
+                </button>
+              </TextureCardFooter>
+            </TextureCard>
+
+            {/* Card 4: 4 档评语隐私授权 */}
+            <TextureCard
+              role="button"
+              tabIndex={0}
+              aria-label="展开 4 档评语隐私授权配置"
+              onClick={() => openProfileModule("privacy")}
+              onKeyDown={(e) => handleProfileCardKeyDown(e, "privacy")}
+              className="h-[238px] max-md:h-auto max-md:min-h-[210px] cursor-pointer transition-transform duration-200 hover:-translate-y-0.5 motion-reduce:hover:translate-y-0"
+              innerClassName="h-full flex flex-col"
+            >
+              <TextureCardHeader className="px-4 py-3 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="w-7 h-7 rounded-xl bg-emerald-500/15 text-emerald-400 flex items-center justify-center shrink-0">
+                    <Shield className="w-4 h-4" />
+                  </div>
+                  <span className="text-sm font-black text-[var(--rgm-text)] truncate">4 档评语隐私授权</span>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 shrink-0">
+                    {critiqueVisSummary}
+                  </span>
+                </div>
+                <span className="text-[11px] font-semibold text-[var(--rgm-text-muted)] inline-flex items-center gap-1 shrink-0">
+                  展开详情 <Maximize2 className="w-3 h-3" />
+                </span>
+              </TextureCardHeader>
+              <TextureSeparator />
+              <TextureCardContent className="px-4 py-3 flex-1 min-h-0 flex flex-col justify-between gap-2 overflow-hidden">
+                <div className="grid grid-cols-2 gap-1.5">
+                  {[
+                    { value: "self", label: "🔒 仅自己" },
+                    { value: "coach_mentor", label: "👨‍🏫 教练与师傅" },
+                    { value: "selected_clubs", label: "🏃 指定跑团" },
+                    { value: "all_clubs", label: "🌐 全部跑团" },
+                  ].map((opt) => {
+                    const selected = canovaCritiqueVisibility === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        disabled={savingVisibility}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          persistCanovaVisibility(opt.value, canovaCritiqueClubIds);
+                        }}
+                        className={`px-2.5 py-2 rounded-xl text-[11px] font-bold border text-left transition truncate ${
+                          selected
+                            ? "bg-[#FC4C02] text-white border-[#FC4C02] shadow-sm"
+                            : "bg-[var(--rgm-card-2)] border-[var(--rgm-border)] text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)]"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="text-[11px] text-[var(--rgm-text-muted)] truncate">
+                  {canovaCritiqueVisibility === "selected_clubs"
+                    ? `已勾选 ${canovaCritiqueClubIds.length} 个指定跑团 · 点击展开管理跑团白名单`
+                    : "即时生效 · 精确控制 Canova 点评在教练与团友间的可见范围"}
+                </div>
+              </TextureCardContent>
+              <TextureSeparator />
+              <TextureCardFooter className="px-4 py-2.5 text-[11px] text-[var(--rgm-text-muted)]">
+                <span className="truncate">支持分团颗粒度授权</span>
+                <span className="text-[#FC4C02] font-bold shrink-0">隐私配置 ›</span>
+              </TextureCardFooter>
+            </TextureCard>
+
+            {/* Card 5: 轨迹 · 心率保密与数据清理 */}
+            <TextureCard
+              role="button"
+              tabIndex={0}
+              aria-label="展开轨迹心率保密与数据清理"
+              onClick={() => openProfileModule("privacy")}
+              onKeyDown={(e) => handleProfileCardKeyDown(e, "privacy")}
+              className="h-[238px] max-md:h-auto max-md:min-h-[210px] cursor-pointer transition-transform duration-200 hover:-translate-y-0.5 motion-reduce:hover:translate-y-0"
+              innerClassName="h-full flex flex-col"
+            >
+              <TextureCardHeader className="px-4 py-3 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="w-7 h-7 rounded-xl bg-rose-500/15 text-rose-400 flex items-center justify-center shrink-0">
+                    <Lock className="w-4 h-4" />
+                  </div>
+                  <span className="text-sm font-black text-[var(--rgm-text)] truncate">轨迹心率保密 & 清理</span>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] text-[var(--rgm-text-2)] shrink-0">
+                    {hideGpsRoute || hideBiometrics ? "保密开启" : "团友可见"}
+                  </span>
+                </div>
+                <span className="text-[11px] font-semibold text-[var(--rgm-text-muted)] inline-flex items-center gap-1 shrink-0">
+                  展开详情 <Maximize2 className="w-3 h-3" />
+                </span>
+              </TextureCardHeader>
+              <TextureSeparator />
+              <TextureCardContent className="px-4 py-3 flex-1 min-h-0 flex flex-col justify-between gap-2 overflow-hidden">
+                <button
+                  type="button"
+                  disabled={savingConfidentiality}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    persistConfidentialityToggle("hide_gps_route", !hideGpsRoute);
+                  }}
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] flex items-center justify-between gap-2"
+                >
+                  <span className="text-xs font-bold text-[var(--rgm-text)] truncate">🗺️ GPS 轨迹地图保密</span>
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                    hideGpsRoute ? "bg-emerald-500/20 text-emerald-400" : "bg-[var(--rgm-card)] text-[var(--rgm-text-muted)]"
+                  }`}>
+                    {hideGpsRoute ? "🔒 保密中" : "团友可见"}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={savingConfidentiality}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    persistConfidentialityToggle("hide_biometrics", !hideBiometrics);
+                  }}
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] flex items-center justify-between gap-2"
+                >
+                  <span className="text-xs font-bold text-[var(--rgm-text)] truncate">💓 生理心率与 HRV 保密</span>
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                    hideBiometrics ? "bg-emerald-500/20 text-emerald-400" : "bg-[var(--rgm-card)] text-[var(--rgm-text-muted)]"
+                  }`}>
+                    {hideBiometrics ? "🔒 保密中" : "团友可见"}
+                  </span>
+                </button>
+              </TextureCardContent>
+              <TextureSeparator />
+              <TextureCardFooter className="px-4 py-2.5 text-[11px] text-[var(--rgm-text-muted)]">
+                <span className="truncate text-rose-400 font-semibold">含搜索范围设置与云端数据清理</span>
+                <span className="text-[#FC4C02] font-bold shrink-0">安全与清理 ›</span>
+              </TextureCardFooter>
+            </TextureCard>
+
+            {/* Card 6: 完整实名与生理档案表单 */}
+            <TextureCard
+              role="button"
+              tabIndex={0}
+              aria-label="展开完整实名与生理档案表单"
+              onClick={() => openProfileModule("profile")}
+              onKeyDown={(e) => handleProfileCardKeyDown(e, "profile")}
+              className="h-[238px] max-md:h-auto max-md:min-h-[210px] cursor-pointer transition-transform duration-200 hover:-translate-y-0.5 motion-reduce:hover:translate-y-0"
+              innerClassName="h-full flex flex-col"
+            >
+              <TextureCardHeader className="px-4 py-3 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="w-7 h-7 rounded-xl bg-purple-500/15 text-purple-400 flex items-center justify-center shrink-0">
+                    <User className="w-4 h-4" />
+                  </div>
+                  <span className="text-sm font-black text-[var(--rgm-text)] truncate">实名与生理参数表单</span>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-500/15 text-purple-300 border border-purple-500/30 shrink-0">
+                    生理 {bodyFilledCount}/6
+                  </span>
+                </div>
+                <span className="text-[11px] font-semibold text-[var(--rgm-text-muted)] inline-flex items-center gap-1 shrink-0">
+                  展开详情 <Maximize2 className="w-3 h-3" />
+                </span>
+              </TextureCardHeader>
+              <TextureSeparator />
+              <TextureCardContent className="px-4 py-3 flex-1 min-h-0 flex flex-col justify-between gap-2 overflow-hidden">
+                <div className="grid grid-cols-3 gap-1.5">
+                  <div className="px-2 py-1.5 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)]">
+                    <div className="text-[10px] text-[var(--rgm-text-muted)]">最大跑力</div>
+                    <div className="text-xs font-black text-[#FC4C02] font-mono">{vo2max || "—"}</div>
+                  </div>
+                  <div className="px-2 py-1.5 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)]">
+                    <div className="text-[10px] text-[var(--rgm-text-muted)]">静息/最大HR</div>
+                    <div className="text-xs font-black text-[var(--rgm-text)] font-mono truncate">{restHr || "—"}/{maxHr || "—"}</div>
+                  </div>
+                  <div className="px-2 py-1.5 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)]">
+                    <div className="text-[10px] text-[var(--rgm-text-muted)]">常驻城市</div>
+                    <div className="text-xs font-bold text-[var(--rgm-text)] truncate">{city || "未填写"}</div>
+                  </div>
+                </div>
+                <p className="text-[11px] text-[var(--rgm-text-muted)] leading-snug line-clamp-2">
+                  昵称 <b className="text-[var(--rgm-text)]">{displayName || "未设置"}</b> · 点击展开完整个人档案、身高体重、商学院届别与 PB 成绩管理表单。
+                </p>
+              </TextureCardContent>
+              <TextureSeparator />
+              <TextureCardFooter
+                onClick={(e) => e.stopPropagation()}
+                className="px-4 py-2 text-[11px] text-[var(--rgm-text-muted)]"
+              >
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FC4C02] hover:brightness-110 text-white text-[10px] font-bold transition disabled:opacity-50"
+                >
+                  <Save className="w-3 h-3" />
+                  <span>{saving ? "保存中..." : "全量保存档案"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openProfileModule("profile")}
+                  className="text-[#FC4C02] font-bold shrink-0"
+                >
+                  打开完整表单 ›
+                </button>
+              </TextureCardFooter>
+            </TextureCard>
+          </div>
+
+          {/* Click-to-Expand Detail Modal (stays INSIDE <form> so submit buttons work!) */}
+          {activeProfileModule && (
+            <div
+              className="fixed inset-0 z-[45] flex items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-6 [.theme-light_&]:bg-slate-900/45"
+              onClick={closeProfileModule}
+            >
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label="个人档案与隐私模块详情"
+                onClick={(e) => e.stopPropagation()}
+                className="bg-[var(--rgm-card)] border border-[var(--rgm-border)] rounded-3xl shadow-2xl w-full max-w-6xl max-h-[90vh] flex flex-col overflow-hidden"
+              >
+                {/* Modal Header with Quick Switcher */}
+                <div className="px-4 sm:px-6 py-3.5 border-b border-[var(--rgm-border)] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shrink-0">
+                  <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0">
+                    {PROFILE_MODULES.map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => openProfileModule(m.id)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition ${
+                          activeProfileModule === m.id
+                            ? "bg-[#FC4C02] text-white shadow-sm"
+                            : "bg-[var(--rgm-card-2)] text-[var(--rgm-text-2)] border border-[var(--rgm-border)] hover:text-[var(--rgm-text)]"
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={closeProfileModule}
+                    aria-label="关闭详情弹窗"
+                    className="self-end sm:self-auto p-1.5 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)] transition shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {/* Modal Body */}
+                <div className="overflow-y-auto p-4 sm:p-6 space-y-6 flex-1">
+                  {activeProfileModule === "compliance" && (
+                    <div className="max-w-3xl mx-auto">
                   {/* ── COLUMN 1: 大群 14 天准入合规 & AES-256 实名安全区 ── */}
                   <TextureCard accentTop innerClassName="flex flex-col justify-between">
                     <TextureCardHeader className="p-4 sm:p-5 flex items-center justify-between gap-2">
@@ -1680,179 +2242,11 @@ const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
                       </button>
                     </TextureCardFooter>
                   </TextureCard>
-
-                  {/* ── COLUMN 2: 手表直连同步 (Garmin/COROS) & 12 月跑量目标柱状图 ── */}
-                  <TextureCard accentTop innerClassName="flex flex-col justify-between">
-                    <TextureCardHeader className="p-4 sm:p-5 flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <div className="p-2 rounded-xl bg-blue-500/15 text-blue-400">
-                          <Watch className="w-4 h-4" />
-                        </div>
-                        <div>
-                          <h2 className="text-sm font-black text-white">双平台手表直连 & 年度跑量</h2>
-                          <p className="text-[11px] text-zinc-400">Garmin / COROS 自动拉取训练日志</p>
-                        </div>
-                      </div>
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-500/15 text-blue-300 border border-blue-500/30">
-                        已连 {connectedWatchCount}/2
-                      </span>
-                    </TextureCardHeader>
-                    <TextureSeparator />
-
-                    <TextureCardContent className="p-4 sm:p-5 space-y-4 flex-1">
-                    {/* Watch Connections */}
-                    <div className="space-y-2">
-                      <div className="p-3 rounded-2xl bg-white/[0.03] border border-white/10 flex items-center justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5 text-xs font-bold text-white">
-                            <span
-                              className={`w-2 h-2 rounded-full ${
-                                garminConnected ? "bg-emerald-400" : "bg-zinc-600"
-                              }`}
-                            />
-                            <span>Garmin 佳明</span>
-                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/5 text-zinc-400 font-normal">
-                              {garminDomain}
-                            </span>
-                          </div>
-                          <div className="text-[11px] text-zinc-400 truncate mt-0.5">
-                            {garminConnected ? garminEmail || "已授权同步心率/配速" : "点击授权账号直连"}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setModalBrand("garmin");
-                            setGarminModalOpen(true);
-                          }}
-                          className={`px-3 py-1.5 rounded-xl text-[11px] font-bold shrink-0 transition ${
-                            garminConnected
-                              ? "bg-white/5 hover:bg-white/10 text-zinc-300 border border-white/10"
-                              : "bg-[#FC4C02] text-white"
-                          }`}
-                        >
-                          {garminConnected ? "管理" : "连接"}
-                        </button>
-                      </div>
-
-                      <div className="p-3 rounded-2xl bg-white/[0.03] border border-white/10 flex items-center justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5 text-xs font-bold text-white">
-                            <span
-                              className={`w-2 h-2 rounded-full ${
-                                corosConnected ? "bg-emerald-400" : "bg-zinc-600"
-                              }`}
-                            />
-                            <span>COROS 高驰</span>
-                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/5 text-zinc-400 font-normal">
-                              {corosDomain.includes("cn") ? "中国区" : "国际区"}
-                            </span>
-                          </div>
-                          <div className="text-[11px] text-zinc-400 truncate mt-0.5">
-                            {corosConnected ? corosAccount || "已授权同步训练数据" : "点击授权账号直连"}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setModalBrand("coros");
-                            setGarminModalOpen(true);
-                          }}
-                          className={`px-3 py-1.5 rounded-xl text-[11px] font-bold shrink-0 transition ${
-                            corosConnected
-                              ? "bg-white/5 hover:bg-white/10 text-zinc-300 border border-white/10"
-                              : "bg-[#FC4C02] text-white"
-                          }`}
-                        >
-                          {corosConnected ? "管理" : "连接"}
-                        </button>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-2 pt-0.5">
-                        <button
-                          type="button"
-                          onClick={handleSyncDeviceProfile}
-                          disabled={syncingDeviceProfile || (!garminConnected && !corosConnected)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 disabled:opacity-40 border border-white/10 text-[11px] font-bold text-zinc-200 transition"
-                        >
-                          <RefreshCw className={`w-3 h-3 ${syncingDeviceProfile ? "animate-spin" : ""}`} />
-                          <span>{syncingDeviceProfile ? "同步中..." : "同步手表最新 VO2max/心率"}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => switchProfileTab("device")}
-                          className="text-[11px] font-bold text-[#FC4C02] hover:underline"
-                        >
-                          手表明细 →
-                        </button>
-                      </div>
                     </div>
+                  )}
 
-                    {/* 12-Month Running Volume Bar Chart */}
-                    <div className="p-3.5 rounded-2xl bg-white/[0.02] border border-white/10 space-y-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <div>
-                          <div className="text-xs font-bold text-white">12 个月跑量规划柱状图</div>
-                          <div className="text-[10px] text-zinc-400">
-                            年度累计目标 <strong className="text-[#FC4C02]">{annualPlanKm} km</strong> · 已设{" "}
-                            {races.length} 场赛事
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => switchProfileTab("training")}
-                          className="text-[11px] font-bold text-[#FC4C02] hover:underline shrink-0"
-                        >
-                          调整规划 →
-                        </button>
-                      </div>
-
-                      <div className="h-24 flex items-end gap-1.5 pt-2">
-                        {monthlyTargets.map((km, mIdx) => {
-                          const pct = Math.max(12, Math.round(((Number(km) || 0) / maxMonthTarget) * 100));
-                          return (
-                            <div key={mIdx} className="flex-1 flex flex-col items-center gap-1 group">
-                              <div className="w-full h-16 flex items-end">
-                                <div
-                                  title={`${mIdx + 1}月目标 ${km} km`}
-                                  className="w-full rounded-t-md bg-[#FC4C02] opacity-85 group-hover:opacity-100 transition-all"
-                                  style={{ height: `${pct}%` }}
-                                />
-                              </div>
-                              <span className="text-[9px] text-zinc-400 font-mono">{mIdx + 1}</span>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                    </TextureCardContent>
-                    <TextureSeparator />
-                    {/* Inline Quick Weekly Target Save */}
-                    <TextureCardFooter className="px-4 sm:px-5 py-3">
-                      <div className="flex items-center gap-2 text-xs text-zinc-300">
-                        <Target className="w-3.5 h-3.5 text-[#FC4C02]" />
-                        <span>常规周目标:</span>
-                        <input
-                          type="number"
-                          min={5}
-                          max={300}
-                          value={weeklyTarget}
-                          onChange={(e) => setWeeklyTarget(Number(e.target.value) || 0)}
-                          className="w-16 px-2 py-1 rounded-lg bg-[#1c1c22] border border-white/15 text-xs font-bold text-white text-center"
-                        />
-                        <span className="text-[11px] text-zinc-400">km/周</span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={handleSaveWeeklyOnly}
-                        disabled={savingWeekly}
-                        className="px-2.5 py-1 rounded-lg bg-[#FC4C02] text-white text-[11px] font-bold hover:brightness-110 transition disabled:opacity-50"
-                      >
-                        {savingWeekly ? "保存中..." : "快捷保存"}
-                      </button>
-                    </TextureCardFooter>
-                  </TextureCard>
-
+                  {activeProfileModule === "privacy" && (
+                    <div className="max-w-3xl mx-auto">
                   {/* ── COLUMN 3: 4 档 Canova 评语授权与数据生命周期高危清理区 ── */}
                   <TextureCard accentTop innerClassName="flex flex-col justify-between">
                     <TextureCardHeader className="p-4 sm:p-5 flex items-center justify-between gap-2">
@@ -2045,41 +2439,13 @@ const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
                       </button>
                     </TextureCardFooter>
                   </TextureCard>
-                </div>
-
-                {/* Bottom Action Strip */}
-                <TextureCard>
-                  <TextureCardFooter className="px-4 sm:px-5 py-3.5 flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="text-xs text-zinc-400">
-                      💡 提示：4 档评语隐私、GPS/HRV 开关与周目标均已支持即时保存；如需增改赛事计划或编辑全部表单字段，可切至明细表单并提交保存。
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => switchProfileTab("profile")}
-                        className="px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-zinc-200 transition"
-                      >
-                        打开完整明细表单
-                      </button>
-                      <button
-                        type="submit"
-                        disabled={saving}
-                        className="flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[#FC4C02] hover:brightness-110 text-white text-xs font-bold transition shadow-lg shadow-[#FC4C02]/25"
-                      >
-                        <Save className="w-3.5 h-3.5" />
-                        <span>{saving ? "保存中..." : "全量保存档案"}</span>
-                      </button>
-                    </div>
-                  </TextureCardFooter>
-                </TextureCard>
-              </div>
-            );
-          })()}
+                  )}
 
           {/* ══════════════════════════════════════════════════════════════════ */}
           {/* TAB 1: 隐私设定 (Unified Personal Data & Privacy Center)            */}
           {/* ══════════════════════════════════════════════════════════════════ */}
-          {activeTab === "profile" && (
+          {(activeProfileModule === "profile" || activeTab === "profile") && (
             <div className="max-w-5xl space-y-8">
               {/* ── 顶部总览与快速跳转 ── */}
               <div className="bg-[#121215] border border-emerald-500/20 rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4">
@@ -3215,8 +3581,8 @@ const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
           {/* ══════════════════════════════════════════════════════════════════ */}
           {/* TAB 2: 手表连接 (Device Connections & Sync)                       */}
           {/* ══════════════════════════════════════════════════════════════════ */}
-          {activeTab === "device" && (
-            <div className="max-w-5xl space-y-8">
+          {(activeProfileModule === "device" || activeTab === "device") && (
+            <div className="max-w-5xl mx-auto space-y-8">
               {renderWatchConnectionsCard(false)}
             </div>
           )}
@@ -3224,7 +3590,7 @@ const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
           {/* ══════════════════════════════════════════════════════════════════ */}
           {/* TAB 3: 训练档案 (Training Metrics & Races)                        */}
           {/* ══════════════════════════════════════════════════════════════════ */}
-          {activeTab === "training" && (
+          {(activeProfileModule === "training" || activeTab === "training") && (
             <div className="max-w-5xl space-y-8">
               {/* ── CARD 2: 最佳成绩 (PB) - 从 Garmin 导入 ── */}
           <div id="section-pb-records" className="bg-[#121215] border border-white/[0.08] rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6 scroll-mt-24">
@@ -4171,6 +4537,10 @@ const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
                 {saving ? "正在保存..." : "🎯 保存训练目标与生理参数"}
               </button>
             </div>
+            </div>
+          )}
+                </div>
+              </div>
             </div>
           )}
         </form>

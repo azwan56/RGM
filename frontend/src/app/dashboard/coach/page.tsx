@@ -31,8 +31,23 @@ import {
   User,
   Heart,
   Calendar,
-  AlertTriangle
+  AlertTriangle,
+  Maximize2,
+  X,
+  Compass,
+  MessageSquare,
 } from "lucide-react";
+
+type CoachModuleId = "plan" | "chat" | "macrocycle" | "diagnosis" | "zones" | "focus";
+
+const COACH_MODULES: Array<{ id: CoachModuleId; label: string }> = [
+  { id: "plan", label: "周期训练课表" },
+  { id: "chat", label: "AI 教练对话舱" },
+  { id: "macrocycle", label: "多赛事与备赛配置" },
+  { id: "diagnosis", label: "专项推理与诊断" },
+  { id: "zones", label: "五区专项刺激" },
+  { id: "focus", label: "关键课与恢复" },
+];
 
 export default function CoachPage() {
   const router = useRouter();
@@ -47,6 +62,43 @@ export default function CoachPage() {
   const [updatingPriority, setUpdatingPriority] = useState<string | null>(null);
   const [isCoachOrOwner, setIsCoachOrOwner] = useState(false);
   const [showRaceSetup, setShowRaceSetup] = useState(false);
+  const [activeCoachModule, setActiveCoachModule] = useState<CoachModuleId | null>(null);
+
+  const openCoachModule = (mod: CoachModuleId) => {
+    setActiveCoachModule(mod);
+    if (mod === "diagnosis" || mod === "zones" || mod === "focus" || mod === "macrocycle") {
+      setActiveTab("report");
+    } else {
+      setActiveTab("plan");
+    }
+    if (typeof window !== "undefined") {
+      const nextTab = mod === "plan" || mod === "chat" ? "plan" : "report";
+      window.history.replaceState(null, "", `/dashboard/coach?tab=${nextTab}`);
+    }
+  };
+
+  const closeCoachModule = () => {
+    setActiveCoachModule(null);
+    if (typeof window !== "undefined") {
+      window.history.replaceState(null, "", `/dashboard/coach`);
+    }
+  };
+
+  const handleCoachCardKeyDown = (e: React.KeyboardEvent, mod: CoachModuleId) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      openCoachModule(mod);
+    }
+  };
+
+  useEffect(() => {
+    if (!activeCoachModule) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeCoachModule();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [activeCoachModule]);
 
   // 支持 ?tab=report 深链（与「训练」三段切换器 & Sidebar rgm-nav-intent 联动）
   useEffect(() => {
@@ -56,7 +108,15 @@ export default function CoachPage() {
         ? `?${customHref.split("?")[1]}`
         : window.location.search;
       const t = new URLSearchParams(q).get("tab");
-      if (t === "report" || t === "plan") setActiveTab(t);
+      if (t === "report") {
+        setActiveTab("report");
+        setActiveCoachModule("diagnosis");
+      } else if (t === "plan") {
+        setActiveTab("plan");
+        setActiveCoachModule("plan");
+      } else {
+        setActiveCoachModule(null);
+      }
     };
     syncTab();
     const onPop = () => syncTab();
@@ -70,9 +130,10 @@ export default function CoachPage() {
   }, []);
 
   function switchTab(k: "plan" | "report") {
-    setActiveTab(k);
-    if (typeof window !== "undefined") {
-      window.history.replaceState(null, "", `/dashboard/coach?tab=${k}`);
+    if (k === "report") {
+      openCoachModule("diagnosis");
+    } else {
+      openCoachModule("plan");
     }
   }
 
@@ -253,150 +314,565 @@ export default function CoachPage() {
     return String(content);
   };
 
+  const sortedUpcoming = [...userRaces]
+    .filter((r) => r.status !== "completed" && !r.is_completed && !r.is_past)
+    .sort((a, b) => String(a.race_date || "").localeCompare(String(b.race_date || "")));
+  let conflictMsg = "";
+  if (sortedUpcoming.length >= 2) {
+    for (let i = 0; i < sortedUpcoming.length - 1; i++) {
+      const d1 = new Date(sortedUpcoming[i].race_date).getTime();
+      const d2 = new Date(sortedUpcoming[i + 1].race_date).getTime();
+      if (!isNaN(d1) && !isNaN(d2)) {
+        const diffDays = Math.round((d2 - d1) / 86400000);
+        if (diffDays >= 0 && diffDays <= 45) {
+          conflictMsg = `赛程冲突诊断：${sortedUpcoming[i].name} 与 ${sortedUpcoming[i + 1].name} 间隔仅 ${diffDays} 天，建议将前者设为 B 级「以赛代练」并在赛后安排 7–10 天主动恢复期。`;
+          break;
+        }
+      }
+    }
+  }
+  const zoneEntries = zones ? Object.entries(zones) : [];
+
   return (
     <div className="min-h-screen bg-[var(--rgm-bg)] text-[var(--rgm-text)]">
       <Navbar />
 
       <div className="rgm-web3-page">
-      <main className="rgm-page-container py-4 space-y-4">
-        {/* Title Header — 与小程序「训练」页一致：标题 + 三段切换 */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="flex items-center gap-3 flex-wrap">
-            <h1 className="text-2xl font-black">训练</h1>
+      <main className="rgm-page-container py-3 space-y-3">
+        {/* Compact Header Bar — 一屏总览顶部控制条 */}
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <h1 className="text-xl sm:text-2xl font-black">训练</h1>
             <TrainingTabSwitcher active={activeTab} onChange={(k) => k !== "analysis" && switchTab(k)} />
+            <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${getTsbColor(tsb)}`}>
+              {statusLabel} · TSB {tsb > 0 ? `+${tsb}` : tsb}
+            </span>
           </div>
-          {isCoachOrOwner && (
+          <div className="flex items-center gap-2 flex-wrap">
             <button
-              onClick={() => router.push("/dashboard/team?tab=coach")}
-              className="self-start md:self-auto flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 hover:bg-amber-500/20 text-amber-300 text-xs font-bold transition"
+              type="button"
+              onClick={handleGenerateAnalysis}
+              disabled={loading || !user?.id}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold transition active:scale-95 disabled:opacity-50"
             >
-              跑团教练工作台 ›
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+              <span>{loading ? "推理中..." : analysis ? "重新诊断" : "启动诊断"}</span>
             </button>
-          )}
-        </div>
-
-        {activeTab === "plan" ? (
-          <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-            <div className="xl:col-span-8 min-w-0">
-              <TrainingPlanView
-                user={user}
-                userRaces={userRaces}
-                initialTargetRace={targetRace}
-                initialTargetTime={targetTime}
-              />
-            </div>
-            {user?.id && (
-              <div className="hidden xl:block xl:col-span-4">
-                <CoachChatBox
-                  uid={user.id}
-                  mode="docked"
-                  onPlanUpdated={() => loadLatestAnalysis(user.id)}
-                />
-              </div>
+            {isCoachOrOwner && (
+              <button
+                type="button"
+                onClick={() => router.push("/dashboard/team?tab=coach")}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/30 hover:bg-amber-500/20 text-amber-400 text-xs font-bold transition"
+              >
+                跑团教练工作台 ›
+              </button>
             )}
           </div>
-        ) : (
-          <>
-            {/* Web 3.0 W6.1 多赛事战略周期路线图 + 冲突诊断 */}
-            {userRaces.length > 0 && (() => {
-              const sortedUpcoming = [...userRaces]
-                .filter((r) => r.status !== "completed" && !r.is_completed && !r.is_past)
-                .sort((a, b) => String(a.race_date || "").localeCompare(String(b.race_date || "")));
-              let conflictMsg = "";
-              if (sortedUpcoming.length >= 2) {
-                for (let i = 0; i < sortedUpcoming.length - 1; i++) {
-                  const d1 = new Date(sortedUpcoming[i].race_date).getTime();
-                  const d2 = new Date(sortedUpcoming[i + 1].race_date).getTime();
-                  if (!isNaN(d1) && !isNaN(d2)) {
-                    const diffDays = Math.round((d2 - d1) / 86400000);
-                    if (diffDays >= 0 && diffDays <= 45) {
-                      conflictMsg = `赛程冲突诊断：${sortedUpcoming[i].name} 与 ${sortedUpcoming[i + 1].name} 间隔仅 ${diffDays} 天，建议将前者设为 B 级「以赛代练」并在赛后安排 7–10 天主动恢复期。`;
-                      break;
-                    }
-                  }
-                }
-              }
-              return (
-                <TextureCard accentTop>
-                  <TextureCardHeader className="p-4 sm:p-5 flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-black text-[var(--rgm-text)]">
-                        多赛事战略周期路线图 (Macrocycle Roadmap)
-                      </span>
-                      <span className="px-2 py-0.5 rounded-full bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] text-[10px] font-bold text-[var(--rgm-text-2)]">
-                        {sortedUpcoming.length} 场待赛 · A/B/C 优先级联动
-                      </span>
-                    </div>
-                    {conflictMsg && (
-                      <span className="px-2.5 py-1 rounded-full bg-[var(--rgm-amber-tint)] border border-amber-500/40 text-amber-500 text-[11px] font-bold">
-                        已识别赛程冲突
-                      </span>
-                    )}
-                  </TextureCardHeader>
-                  <TextureSeparator />
+        </div>
 
-                  <TextureCardContent className="p-4 sm:p-5 space-y-4">
-                  {/* 4 Canova Phases Bar */}
-                  <div className="grid grid-cols-4 gap-1.5">
-                    {[
-                      { label: "基础期 Base", pct: "w-full", cls: "bg-emerald-500" },
-                      { label: "特异期 Specific", pct: "w-full", cls: "bg-sky-500" },
-                      { label: "巅峰期 Peak", pct: "w-full", cls: "bg-[#FC4C02]" },
-                      { label: "赛前减量 Taper", pct: "w-full", cls: "bg-purple-500" },
-                    ].map((ph) => (
-                      <div key={ph.label} className="space-y-1.5">
-                        <div className="text-[11px] font-bold text-[var(--rgm-text-2)] truncate">{ph.label}</div>
-                        <div className={`h-2 rounded-full ${ph.cls} opacity-85`} />
-                      </div>
-                    ))}
+        {/* Fixed-Geometry Single-Screen 6-Module Bento Grid (Click Card to Expand Detail Modal) */}
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+          {/* Card 1: 周期训练课表 */}
+          <TextureCard
+            accentTop
+            role="button"
+            tabIndex={0}
+            aria-label="展开周期训练课表详情"
+            onClick={() => openCoachModule("plan")}
+            onKeyDown={(e) => handleCoachCardKeyDown(e, "plan")}
+            className="h-[238px] max-md:h-auto max-md:min-h-[210px] cursor-pointer transition-transform duration-200 hover:-translate-y-0.5 motion-reduce:hover:translate-y-0"
+            innerClassName="h-full flex flex-col"
+          >
+            <TextureCardHeader className="px-4 py-3 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-7 h-7 rounded-xl bg-[#FC4C02]/15 text-[#FC4C02] flex items-center justify-center shrink-0">
+                  <Calendar className="w-4 h-4" />
+                </div>
+                <span className="text-sm font-black text-[var(--rgm-text)] truncate">周期训练课表</span>
+                <span className="px-2 py-0.5 rounded-full bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] text-[10px] font-bold text-[var(--rgm-text-2)] truncate max-w-[110px]">
+                  {analysis?.periodization_phase || "Canova 周期"}
+                </span>
+              </div>
+              <span className="text-[11px] font-semibold text-[var(--rgm-text-muted)] inline-flex items-center gap-1 shrink-0">
+                展开详情 <Maximize2 className="w-3 h-3" />
+              </span>
+            </TextureCardHeader>
+            <TextureSeparator />
+            <TextureCardContent className="px-4 py-3 flex-1 min-h-0 flex flex-col justify-between gap-2 overflow-hidden">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-bold text-[var(--rgm-text)] truncate">🎯 {targetRace || "暂未设定主赛事"}</span>
+                  <span className="font-mono font-bold text-[#FC4C02] shrink-0">{targetTime || "—"}</span>
+                </div>
+                <p className="text-[11px] text-[var(--rgm-text-muted)] leading-snug line-clamp-2">
+                  点击展开完整 Canova 周课表生成器、历史方案切换（{userRaces.length} 场已登记备赛）与逐日执行打卡。
+                </p>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <div className="px-2.5 py-1.5 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)]">
+                  <div className="text-[10px] text-[var(--rgm-text-muted)]">体能 CTL</div>
+                  <div className="text-xs font-black text-cyan-400 font-mono">{ctl}</div>
+                </div>
+                <div className="px-2.5 py-1.5 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)]">
+                  <div className="text-[10px] text-[var(--rgm-text-muted)]">疲劳 ATL</div>
+                  <div className="text-xs font-black text-amber-400 font-mono">{atl}</div>
+                </div>
+                <div className="px-2.5 py-1.5 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)]">
+                  <div className="text-[10px] text-[var(--rgm-text-muted)]">状态 TSB</div>
+                  <div className={`text-xs font-black font-mono ${tsb >= 0 ? "text-emerald-400" : "text-purple-400"}`}>
+                    {tsb > 0 ? `+${tsb}` : tsb}
                   </div>
-                  </TextureCardContent>
+                </div>
+              </div>
+            </TextureCardContent>
+            <TextureSeparator />
+            <TextureCardFooter className="px-4 py-2.5 text-[11px] text-[var(--rgm-text-muted)]">
+              <span className="truncate">{athlete?.recent_weekly_km ? `近周均跑量 ${athlete.recent_weekly_km} km` : "18 个月实战动态适配"}</span>
+              <span className="text-[#FC4C02] font-bold shrink-0">查看周期课表 ›</span>
+            </TextureCardFooter>
+          </TextureCard>
 
-                  {(sortedUpcoming.length > 0 || conflictMsg) && (
-                    <>
-                      <TextureSeparator />
-                      <TextureCardFooter className="flex-col items-stretch gap-3 px-4 sm:px-5 py-3.5">
-                        {sortedUpcoming.length > 0 && (
-                          <div className="flex flex-wrap gap-2">
-                            {sortedUpcoming.slice(0, 4).map((rc) => {
-                              const lv =
-                                rc.priority === 2 || rc.priority === "B"
-                                  ? "B"
-                                  : rc.priority === 3 || rc.priority === "C"
-                                  ? "C"
-                                  : "A";
-                              return (
-                                <div
-                                  key={rc.id || rc.name}
-                                  className="px-3 py-1.5 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] flex items-center gap-2 text-xs"
-                                >
-                                  <span
-                                    className={`w-5 h-5 rounded-md flex items-center justify-center text-[10px] font-black text-white ${
-                                      lv === "A" ? "bg-[#FC4C02]" : lv === "B" ? "bg-blue-600" : "bg-zinc-600"
-                                    }`}
-                                  >
-                                    {lv}
-                                  </span>
-                                  <span className="font-bold text-[var(--rgm-text)]">{rc.name}</span>
-                                  <span className="text-[11px] text-[var(--rgm-text-muted)] font-mono">{rc.race_date}</span>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        )}
+          {/* Card 2: Canova AI 教练舱 */}
+          <TextureCard
+            role="button"
+            tabIndex={0}
+            aria-label="展开 Canova AI 教练对话舱"
+            onClick={() => openCoachModule("chat")}
+            onKeyDown={(e) => handleCoachCardKeyDown(e, "chat")}
+            className="h-[238px] max-md:h-auto max-md:min-h-[210px] cursor-pointer transition-transform duration-200 hover:-translate-y-0.5 motion-reduce:hover:translate-y-0"
+            innerClassName="h-full flex flex-col"
+          >
+            <TextureCardHeader className="px-4 py-3 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-7 h-7 rounded-xl bg-orange-500/15 text-[#FC4C02] flex items-center justify-center shrink-0">
+                  <MessageSquare className="w-4 h-4" />
+                </div>
+                <span className="text-sm font-black text-[var(--rgm-text)] truncate">Canova AI 教练舱</span>
+                <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-bold text-emerald-400 shrink-0">
+                  在线诊断
+                </span>
+              </div>
+              <span className="text-[11px] font-semibold text-[var(--rgm-text-muted)] inline-flex items-center gap-1 shrink-0">
+                展开详情 <Maximize2 className="w-3 h-3" />
+              </span>
+            </TextureCardHeader>
+            <TextureSeparator />
+            <TextureCardContent className="px-4 py-3 flex-1 min-h-0 flex flex-col justify-between gap-2 overflow-hidden">
+              <div className="grid grid-cols-3 gap-1.5">
+                <div className="px-2 py-1.5 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)]">
+                  <div className="text-[10px] text-[var(--rgm-text-muted)]">训练情况</div>
+                  <div className="text-[11px] font-bold text-[var(--rgm-text)] truncate">CTL {ctl}</div>
+                </div>
+                <div className="px-2 py-1.5 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)]">
+                  <div className="text-[10px] text-[var(--rgm-text-muted)]">周期进度</div>
+                  <div className="text-[11px] font-bold text-[var(--rgm-text)] truncate">{analysis ? "已诊断" : "就绪"}</div>
+                </div>
+                <div className="px-2 py-1.5 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)]">
+                  <div className="text-[10px] text-[var(--rgm-text-muted)]">身体反应</div>
+                  <div className="text-[11px] font-bold text-emerald-400 truncate">{riskWarning ? "需关注" : "良好"}</div>
+                </div>
+              </div>
+              <p className="text-[11px] text-[var(--rgm-text-2)] leading-snug line-clamp-2">
+                {analysis?.fitness_status || "基于近期训练情况、周期课表与身体反应三支柱实时协同调课，支持体感疲劳反馈与临时换课。"}
+              </p>
+            </TextureCardContent>
+            <TextureSeparator />
+            <TextureCardFooter className="px-4 py-2.5 text-[11px] text-[var(--rgm-text-muted)]">
+              <span className="truncate">点选今日体感或直接对话微调</span>
+              <span className="text-[#FC4C02] font-bold shrink-0">开启对话 ›</span>
+            </TextureCardFooter>
+          </TextureCard>
 
-                        {conflictMsg && (
-                          <div className="p-3 rounded-xl bg-[var(--rgm-amber-tint)] border border-amber-500/40 text-xs font-semibold text-amber-500 flex items-start gap-2">
-                            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                            <span>{conflictMsg}</span>
-                          </div>
-                        )}
-                      </TextureCardFooter>
-                    </>
+          {/* Card 3: 多赛事战略路线与目标配置 */}
+          <TextureCard
+            role="button"
+            tabIndex={0}
+            aria-label="展开多赛事路线图与备赛配置"
+            onClick={() => openCoachModule("macrocycle")}
+            onKeyDown={(e) => handleCoachCardKeyDown(e, "macrocycle")}
+            className="h-[238px] max-md:h-auto max-md:min-h-[210px] cursor-pointer transition-transform duration-200 hover:-translate-y-0.5 motion-reduce:hover:translate-y-0"
+            innerClassName="h-full flex flex-col"
+          >
+            <TextureCardHeader className="px-4 py-3 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-7 h-7 rounded-xl bg-sky-500/15 text-sky-400 flex items-center justify-center shrink-0">
+                  <Compass className="w-4 h-4" />
+                </div>
+                <span className="text-sm font-black text-[var(--rgm-text)] truncate">多赛事路线与配置</span>
+                <span className="px-2 py-0.5 rounded-full bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] text-[10px] font-bold text-[var(--rgm-text-2)] shrink-0">
+                  {sortedUpcoming.length} 场待赛
+                </span>
+              </div>
+              <span className="text-[11px] font-semibold text-[var(--rgm-text-muted)] inline-flex items-center gap-1 shrink-0">
+                展开详情 <Maximize2 className="w-3 h-3" />
+              </span>
+            </TextureCardHeader>
+            <TextureSeparator />
+            <TextureCardContent className="px-4 py-3 flex-1 min-h-0 flex flex-col justify-between gap-2 overflow-hidden">
+              {sortedUpcoming.length > 0 ? (
+                <div className="space-y-1.5">
+                  {sortedUpcoming.slice(0, 2).map((rc) => {
+                    const lv = rc.priority === 2 || rc.priority === "B" ? "B" : rc.priority === 3 || rc.priority === "C" ? "C" : "A";
+                    return (
+                      <div key={rc.id || rc.name} className="px-2.5 py-1.5 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] flex items-center justify-between gap-2 text-xs">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className={`w-4 h-4 rounded flex items-center justify-center text-[10px] font-black text-white shrink-0 ${lv === "A" ? "bg-[#FC4C02]" : lv === "B" ? "bg-blue-600" : "bg-zinc-600"}`}>
+                            {lv}
+                          </span>
+                          <span className="font-bold text-[var(--rgm-text)] truncate">{rc.name}</span>
+                        </div>
+                        <span className="text-[10px] text-[var(--rgm-text-muted)] font-mono shrink-0">{rc.race_date}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="text-xs text-[var(--rgm-text-muted)] leading-relaxed">
+                  支持从已登记赛历快速套用或预设经典赛道模板（戈壁 / 武功山 / 马拉松），点击展开切换主备赛。
+                </p>
+              )}
+              <div className="grid grid-cols-4 gap-1">
+                {[
+                  { label: "基础", cls: "bg-emerald-500" },
+                  { label: "特异", cls: "bg-sky-500" },
+                  { label: "巅峰", cls: "bg-[#FC4C02]" },
+                  { label: "减量", cls: "bg-purple-500" },
+                ].map((ph) => (
+                  <div key={ph.label} className="space-y-1">
+                    <div className="text-[9px] text-[var(--rgm-text-muted)] truncate">{ph.label}</div>
+                    <div className={`h-1.5 rounded-full ${ph.cls} opacity-85`} />
+                  </div>
+                ))}
+              </div>
+            </TextureCardContent>
+            <TextureSeparator />
+            <TextureCardFooter className="px-4 py-2.5 text-[11px] text-[var(--rgm-text-muted)]">
+              <span className={conflictMsg ? "text-amber-500 font-bold truncate" : "truncate"}>
+                {conflictMsg ? "⚠️ 已识别赛程冲突预警" : "A/B/C 优先级统筹与冲突诊断"}
+              </span>
+              <span className="text-[#FC4C02] font-bold shrink-0">统筹与切换 ›</span>
+            </TextureCardFooter>
+          </TextureCard>
+
+          {/* Card 4: Canova 专项推理与诊断 */}
+          <TextureCard
+            role="button"
+            tabIndex={0}
+            aria-label="展开 Canova 专项推理与诊断报告"
+            onClick={() => openCoachModule("diagnosis")}
+            onKeyDown={(e) => handleCoachCardKeyDown(e, "diagnosis")}
+            className="h-[238px] max-md:h-auto max-md:min-h-[210px] cursor-pointer transition-transform duration-200 hover:-translate-y-0.5 motion-reduce:hover:translate-y-0"
+            innerClassName="h-full flex flex-col"
+          >
+            <TextureCardHeader className="px-4 py-3 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-7 h-7 rounded-xl bg-purple-500/15 text-purple-400 flex items-center justify-center shrink-0">
+                  <Sparkles className="w-4 h-4" />
+                </div>
+                <span className="text-sm font-black text-[var(--rgm-text)] truncate">专项推理与诊断</span>
+                <span className="px-2 py-0.5 rounded-full bg-purple-500/15 border border-purple-500/30 text-[10px] font-bold text-purple-300 shrink-0">
+                  {analysis ? "已生成" : "待生成"}
+                </span>
+              </div>
+              <span className="text-[11px] font-semibold text-[var(--rgm-text-muted)] inline-flex items-center gap-1 shrink-0">
+                展开详情 <Maximize2 className="w-3 h-3" />
+              </span>
+            </TextureCardHeader>
+            <TextureSeparator />
+            <TextureCardContent className="px-4 py-3 flex-1 min-h-0 flex flex-col justify-between gap-2 overflow-hidden">
+              {analysis ? (
+                <>
+                  <div className="text-xs font-black text-[var(--rgm-text)] line-clamp-2 leading-snug">
+                    {analysis.summary}
+                  </div>
+                  <div className="text-[11px] text-[var(--rgm-text-muted)] leading-snug line-clamp-2">
+                    {analysis.multi_race_strategy
+                      ? `已统筹 ${(analysis.multi_race_strategy.race_timeline_advice || []).length} 场赛事战术配速与减量规程`
+                      : analysis.fitness_status}
+                  </div>
+                </>
+              ) : (
+                <div className="space-y-2">
+                  <p className="text-xs text-[var(--rgm-text-2)] leading-snug">
+                    结合您的近期 Garmin / COROS 训练负荷，生成 Canova 专项期生理评估与多赛事战略报告。
+                  </p>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleGenerateAnalysis();
+                    }}
+                    disabled={loading || !user?.id}
+                    className="px-3 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-[11px] font-bold transition disabled:opacity-50"
+                  >
+                    {loading ? "推理中..." : "立即生成诊断"}
+                  </button>
+                </div>
+              )}
+            </TextureCardContent>
+            <TextureSeparator />
+            <TextureCardFooter className="px-4 py-2.5 text-[11px] text-[var(--rgm-text-muted)]">
+              <span className="truncate">{riskWarning ? "含疲劳预警提示" : "AI 周期化结论与赛前策略"}</span>
+              <span className="text-[#FC4C02] font-bold shrink-0">查看报告 ›</span>
+            </TextureCardFooter>
+          </TextureCard>
+
+          {/* Card 5: Canova 五区专项刺激 */}
+          <TextureCard
+            role="button"
+            tabIndex={0}
+            aria-label="展开 Canova 五区专项刺激区间"
+            onClick={() => openCoachModule("zones")}
+            onKeyDown={(e) => handleCoachCardKeyDown(e, "zones")}
+            className="h-[238px] max-md:h-auto max-md:min-h-[210px] cursor-pointer transition-transform duration-200 hover:-translate-y-0.5 motion-reduce:hover:translate-y-0"
+            innerClassName="h-full flex flex-col"
+          >
+            <TextureCardHeader className="px-4 py-3 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-7 h-7 rounded-xl bg-cyan-500/15 text-cyan-400 flex items-center justify-center shrink-0">
+                  <Activity className="w-4 h-4" />
+                </div>
+                <span className="text-sm font-black text-[var(--rgm-text)] truncate">Canova 五区刺激</span>
+                <span className="px-2 py-0.5 rounded-full bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] text-[10px] font-bold text-[var(--rgm-text-2)] uppercase shrink-0">
+                  {raceType}
+                </span>
+              </div>
+              <span className="text-[11px] font-semibold text-[var(--rgm-text-muted)] inline-flex items-center gap-1 shrink-0">
+                展开详情 <Maximize2 className="w-3 h-3" />
+              </span>
+            </TextureCardHeader>
+            <TextureSeparator />
+            <TextureCardContent className="px-4 py-3 flex-1 min-h-0 flex flex-col justify-between gap-2 overflow-hidden">
+              {zoneEntries.length > 0 ? (
+                <div className="grid grid-cols-2 gap-1.5">
+                  {zoneEntries.slice(0, 4).map(([k, z]: [string, any]) => (
+                    <div key={k} className="px-2.5 py-1.5 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] min-w-0">
+                      <div className="text-[10px] text-[var(--rgm-text-muted)] truncate">{z.name}</div>
+                      <div className="text-[11px] font-black text-purple-400 truncate">{z.range}</div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-1.5">
+                  {[
+                    { name: "基础有氧区间", range: "75–85% 比赛配速" },
+                    { name: "混合阈值区间", range: "90–95% 比赛配速" },
+                    { name: "专项耐力区间", range: "98–102% 比赛配速" },
+                    { name: "超专项刺激", range: "105–110% 比赛配速" },
+                  ].map((z) => (
+                    <div key={z.name} className="px-2.5 py-1.5 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] min-w-0">
+                      <div className="text-[10px] text-[var(--rgm-text-muted)] truncate">{z.name}</div>
+                      <div className="text-[11px] font-bold text-[var(--rgm-text-2)] truncate">{z.range}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </TextureCardContent>
+            <TextureSeparator />
+            <TextureCardFooter className="px-4 py-2.5 text-[11px] text-[var(--rgm-text-muted)]">
+              <span className="truncate">围绕 {targetRace || "目标赛事"} 动态锚定区间</span>
+              <span className="text-[#FC4C02] font-bold shrink-0">五区矩阵 ›</span>
+            </TextureCardFooter>
+          </TextureCard>
+
+          {/* Card 6: 本周关键课与恢复要点 */}
+          <TextureCard
+            role="button"
+            tabIndex={0}
+            aria-label="展开本周核心关键课与恢复指导"
+            onClick={() => openCoachModule("focus")}
+            onKeyDown={(e) => handleCoachCardKeyDown(e, "focus")}
+            className="h-[238px] max-md:h-auto max-md:min-h-[210px] cursor-pointer transition-transform duration-200 hover:-translate-y-0.5 motion-reduce:hover:translate-y-0"
+            innerClassName="h-full flex flex-col"
+          >
+            <TextureCardHeader className="px-4 py-3 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-7 h-7 rounded-xl bg-emerald-500/15 text-emerald-400 flex items-center justify-center shrink-0">
+                  <Target className="w-4 h-4" />
+                </div>
+                <span className="text-sm font-black text-[var(--rgm-text)] truncate">关键课与恢复要点</span>
+                <span className="px-2 py-0.5 rounded-full bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] text-[10px] font-bold text-[var(--rgm-text-2)] shrink-0">
+                  {(analysis?.key_suggestions || []).length || 3} 条要点
+                </span>
+              </div>
+              <span className="text-[11px] font-semibold text-[var(--rgm-text-muted)] inline-flex items-center gap-1 shrink-0">
+                展开详情 <Maximize2 className="w-3 h-3" />
+              </span>
+            </TextureCardHeader>
+            <TextureSeparator />
+            <TextureCardContent className="px-4 py-3 flex-1 min-h-0 flex flex-col justify-between gap-2 overflow-hidden">
+              <div className="px-2.5 py-2 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)]">
+                <div className="text-[10px] font-bold text-purple-400 mb-0.5">本周核心专项关键课</div>
+                <div className="text-[11px] text-[var(--rgm-text)] line-clamp-1">
+                  {formatAdviceContent(analysis?.focus_workout_of_the_week) || "热身 3km + 3 × 4000m @ 专项配速 + 2km 冷身"}
+                </div>
+              </div>
+              <div className="px-2.5 py-2 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)]">
+                <div className="text-[10px] font-bold text-emerald-400 mb-0.5">生理恢复与超量恢复指导</div>
+                <div className="text-[11px] text-[var(--rgm-text-2)] line-clamp-1">
+                  {formatAdviceContent(analysis?.recovery_advice) || "大课后 30 分钟内补充碳水与蛋白，监控晨起 HRV 基准"}
+                </div>
+              </div>
+            </TextureCardContent>
+            <TextureSeparator />
+            <TextureCardFooter className="px-4 py-2.5 text-[11px] text-[var(--rgm-text-muted)]">
+              <span className="truncate">含执行重点拆解与 HRV 恢复建议</span>
+              <span className="text-[#FC4C02] font-bold shrink-0">完整指导 ›</span>
+            </TextureCardFooter>
+          </TextureCard>
+        </div>
+
+        {/* Click-to-Expand Detail Modal */}
+        {activeCoachModule && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-6 [.theme-light_&]:bg-slate-900/45"
+            onClick={closeCoachModule}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="训练与 AI 教练模块详情"
+              onClick={(e) => e.stopPropagation()}
+              className="bg-[var(--rgm-card)] border border-[var(--rgm-border)] rounded-3xl shadow-2xl w-full max-w-6xl max-h-[90vh] flex flex-col overflow-hidden"
+            >
+              {/* Modal Header */}
+              <div className="px-4 sm:px-6 py-3.5 border-b border-[var(--rgm-border)] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shrink-0">
+                <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0">
+                  {COACH_MODULES.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => openCoachModule(m.id)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition ${
+                        activeCoachModule === m.id
+                          ? "bg-[#FC4C02] text-white shadow-sm"
+                          : "bg-[var(--rgm-card-2)] text-[var(--rgm-text-2)] border border-[var(--rgm-border)] hover:text-[var(--rgm-text)]"
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={closeCoachModule}
+                  aria-label="关闭详情弹窗"
+                  className="self-end sm:self-auto p-1.5 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)] transition shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Modal Body */}
+              <div className="overflow-y-auto p-4 sm:p-6 space-y-5 flex-1">
+                {activeCoachModule === "plan" && (
+                  <TrainingPlanView
+                    user={user}
+                    userRaces={userRaces}
+                    initialTargetRace={targetRace}
+                    initialTargetTime={targetTime}
+                  />
+                )}
+
+                {activeCoachModule === "chat" && (
+                  user?.id ? (
+                    <div className="max-w-3xl mx-auto">
+                      <CoachChatBox
+                        uid={user.id}
+                        mode="docked"
+                        onPlanUpdated={() => loadLatestAnalysis(user.id)}
+                      />
+                    </div>
+                  ) : (
+                    <div className="text-center py-12 text-xs text-[var(--rgm-text-muted)]">
+                      请先登录后使用 Canova AI 教练实时对话舱。
+                    </div>
+                  )
+                )}
+
+                {activeCoachModule === "macrocycle" && (
+                  <>
+            {/* Web 3.0 W6.1 多赛事战略周期路线图 + 冲突诊断 */}
+            {userRaces.length > 0 && (
+              <TextureCard accentTop>
+                <TextureCardHeader className="p-4 sm:p-5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-black text-[var(--rgm-text)]">
+                      多赛事战略周期路线图 (Macrocycle Roadmap)
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] text-[10px] font-bold text-[var(--rgm-text-2)]">
+                      {sortedUpcoming.length} 场待赛 · A/B/C 优先级联动
+                    </span>
+                  </div>
+                  {conflictMsg && (
+                    <span className="px-2.5 py-1 rounded-full bg-[var(--rgm-amber-tint)] border border-amber-500/40 text-amber-500 text-[11px] font-bold">
+                      已识别赛程冲突
+                    </span>
                   )}
-                </TextureCard>
-              );
-            })()}
+                </TextureCardHeader>
+                <TextureSeparator />
+
+                <TextureCardContent className="p-4 sm:p-5 space-y-4">
+                {/* 4 Canova Phases Bar */}
+                <div className="grid grid-cols-4 gap-1.5">
+                  {[
+                    { label: "基础期 Base", pct: "w-full", cls: "bg-emerald-500" },
+                    { label: "特异期 Specific", pct: "w-full", cls: "bg-sky-500" },
+                    { label: "巅峰期 Peak", pct: "w-full", cls: "bg-[#FC4C02]" },
+                    { label: "赛前减量 Taper", pct: "w-full", cls: "bg-purple-500" },
+                  ].map((ph) => (
+                    <div key={ph.label} className="space-y-1.5">
+                      <div className="text-[11px] font-bold text-[var(--rgm-text-2)] truncate">{ph.label}</div>
+                      <div className={`h-2 rounded-full ${ph.cls} opacity-85`} />
+                    </div>
+                  ))}
+                </div>
+                </TextureCardContent>
+
+                {(sortedUpcoming.length > 0 || conflictMsg) && (
+                  <>
+                    <TextureSeparator />
+                    <TextureCardFooter className="flex-col items-stretch gap-3 px-4 sm:px-5 py-3.5">
+                      {sortedUpcoming.length > 0 && (
+                        <div className="flex flex-wrap gap-2">
+                          {sortedUpcoming.slice(0, 4).map((rc) => {
+                            const lv =
+                              rc.priority === 2 || rc.priority === "B"
+                                ? "B"
+                                : rc.priority === 3 || rc.priority === "C"
+                                ? "C"
+                                : "A";
+                            return (
+                              <div
+                                key={rc.id || rc.name}
+                                className="px-3 py-1.5 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] flex items-center gap-2 text-xs"
+                              >
+                                <span
+                                  className={`w-5 h-5 rounded-md flex items-center justify-center text-[10px] font-black text-white ${
+                                    lv === "A" ? "bg-[#FC4C02]" : lv === "B" ? "bg-blue-600" : "bg-zinc-600"
+                                  }`}
+                                >
+                                  {lv}
+                                </span>
+                                <span className="font-bold text-[var(--rgm-text)]">{rc.name}</span>
+                                <span className="text-[11px] text-[var(--rgm-text-muted)] font-mono">{rc.race_date}</span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {conflictMsg && (
+                        <div className="p-3 rounded-xl bg-[var(--rgm-amber-tint)] border border-amber-500/40 text-xs font-semibold text-amber-500 flex items-start gap-2">
+                          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                          <span>{conflictMsg}</span>
+                        </div>
+                      )}
+                    </TextureCardFooter>
+                  </>
+                )}
+              </TextureCard>
+            )}
             {/* 紧凑备赛摘要条（原「跑者档案 + 目标赛事」双大卡收纳为一行 + 可展开抽屉） */}
             <TextureCard>
               <TextureCardContent className="p-4 sm:p-5 space-y-3">
@@ -566,10 +1042,16 @@ export default function CoachPage() {
               )}
               </TextureCardContent>
             </TextureCard>
+                  </>
+                )}
 
+                {(activeCoachModule === "diagnosis" || activeCoachModule === "zones" || activeCoachModule === "focus") && (
+                  <>
         {/* Coach Analysis Result Display */}
         {analysis ? (
           <div className="space-y-6">
+            {activeCoachModule === "diagnosis" && (
+              <>
             {/* Summary Hero Card */}
             <div className="bg-gradient-to-br from-purple-900/30 via-[#121215] to-[#16161a] border border-purple-500/30 rounded-3xl p-6 sm:p-8 shadow-2xl">
               <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-purple-500/20 text-purple-300 text-xs font-bold mb-4 border border-purple-500/30">
@@ -774,9 +1256,13 @@ export default function CoachPage() {
                 )}
               </div>
             )}
+              </>
+            )}
 
+            {activeCoachModule === "zones" && (
+              <>
             {/* Specificity Training Zones (Canova Zones for Target Race) */}
-            {zones && (
+            {zones ? (
               <div className="bg-[#121215] border border-white/[0.08] rounded-3xl p-6 sm:p-8 shadow-2xl">
                 <h3 className="text-sm font-bold uppercase tracking-wider text-purple-400 mb-4 flex items-center gap-2">
                   <Activity className="w-4 h-4" /> Canova 比赛专项刺激区间参考 ({targetRace})
@@ -793,8 +1279,16 @@ export default function CoachPage() {
                   ))}
                 </div>
               </div>
+            ) : (
+              <div className="text-center py-12 bg-[#121215] border border-white/[0.08] rounded-3xl p-6 text-xs text-zinc-400">
+                当前诊断暂未返回专项区间矩阵，请点击右上角「重新诊断」刷新区间数据。
+              </div>
+            )}
+              </>
             )}
 
+            {activeCoachModule === "focus" && (
+              <>
             {/* Key Suggestions & Focus Workout */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               {/* Focus Workout */}
@@ -844,6 +1338,8 @@ export default function CoachPage() {
                 ))}
               </div>
             </div>
+              </>
+            )}
           </div>
         ) : (
           <div className="text-center py-20 bg-[#121215] border border-white/[0.08] rounded-3xl p-8 shadow-2xl">
@@ -863,7 +1359,11 @@ export default function CoachPage() {
             </button>
           </div>
         )}
-        </>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
         )}
       </main>
       </div>
