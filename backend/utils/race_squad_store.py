@@ -2289,7 +2289,7 @@ SEEDED_RACE_CATALOG: List[Dict[str, Any]] = [
         "region": "china",
         "city": "深圳",
         "location": "市民中心广场",
-        "race_date": "2026-12-20",
+        "race_date": "2026-12-06",
         "race_start_time": "07:30",
         "distance_km": 42.195,
         "distances": [{"label": "全程马拉松", "distance_km": 42.195}],
@@ -2297,7 +2297,7 @@ SEEDED_RACE_CATALOG: List[Dict[str, Any]] = [
         "race_level": "国际金标",
         "registration_status": "已抽签",
         "official_url": "https://shenzhenmarathon.org.cn",
-        "source_summary": "深圳马拉松组委会官方公告",
+        "source_summary": "深圳马拉松官网(shenzhenmarathon.org.cn)官方公告核验",
         "description": "市民中心广场起跑，串联深南大道、深圳湾滨海长廊至宝安海滨广场。",
     },
     {
@@ -2309,15 +2309,15 @@ SEEDED_RACE_CATALOG: List[Dict[str, Any]] = [
         "region": "china",
         "city": "厦门",
         "location": "厦门国际会展中心",
-        "race_date": "2027-01-03",
-        "race_start_time": "07:30",
+        "race_date": "2027-01-10",
+        "race_start_time": "07:00",
         "distance_km": 42.195,
         "distances": [{"label": "全程马拉松", "distance_km": 42.195}],
         "elevation_gain_m": 125.0,
         "race_level": "世界白金标",
         "registration_status": "报名已截止",
         "official_url": "https://www.xmim.org",
-        "source_summary": "厦门马拉松官方竞赛规程",
+        "source_summary": "厦门马拉松官网(xmim.org)2027竞赛规程核验",
         "description": "新年开年白金标全马，沿最美环岛路海滨折返，冬季气候温和适宜长距离。",
     },
     {
@@ -2410,9 +2410,9 @@ SEEDED_RACE_CATALOG: List[Dict[str, Any]] = [
         ],
         "elevation_gain_m": 68.0,
         "race_level": "国内 A 类认证",
-        "registration_status": "即将开启",
+        "registration_status": "待官宣",
         "official_url": "https://www.suzhou-marathon.com",
-        "source_summary": "苏州马拉松组委会参考赛历",
+        "source_summary": "苏州马拉松组委会参考档期（2027正式日期尚待官宣）",
         "description": "串联高新区、姑苏古城护城河与金鸡湖景区，早春气候温润宜跑。",
     },
     {
@@ -2444,7 +2444,7 @@ SEEDED_RACE_CATALOG: List[Dict[str, Any]] = [
         "region": "china",
         "city": "无锡",
         "location": "太湖大道隐秀路口",
-        "race_date": "2027-03-28",
+        "race_date": "2027-03-14",
         "race_start_time": "07:00",
         "distance_km": 42.195,
         "distances": [
@@ -2455,7 +2455,7 @@ SEEDED_RACE_CATALOG: List[Dict[str, Any]] = [
         "race_level": "国际金标",
         "registration_status": "即将开启",
         "official_url": "https://www.wuximarathon.com",
-        "source_summary": "汇跑赛事无锡马拉松官方赛历",
+        "source_summary": "汇跑赛事无锡马拉松官网(wuximarathon.com)核验",
         "description": "国内著名破三高速樱花赛道，途经十里芳堤、鼋头渚樱花林与尚贤河湿地。",
     },
     {
@@ -2467,15 +2467,15 @@ SEEDED_RACE_CATALOG: List[Dict[str, Any]] = [
         "region": "china",
         "city": "南京",
         "location": "仙林羊山公园西门",
-        "race_date": "2027-04-11",
-        "race_start_time": "07:30",
+        "race_date": "2027-02-28",
+        "race_start_time": "08:00",
         "distance_km": 21.0975,
         "distances": [{"label": "半程马拉松", "distance_km": 21.0975}],
         "elevation_gain_m": 95.0,
         "race_level": "国内 A1 类认证",
         "registration_status": "待报名",
         "official_url": "https://www.nj-halfmarathon.com",
-        "source_summary": "中国田协路跑赛历参考",
+        "source_summary": "南京仙林半程马拉松官网公告核验",
         "description": "串联仙林大学城林荫大道与羊山湖风光，春季半马口碑赛事。",
     },
     {
@@ -2487,7 +2487,7 @@ SEEDED_RACE_CATALOG: List[Dict[str, Any]] = [
         "region": "china",
         "city": "上海",
         "location": "浦东东方明珠丰和路 -> 东方体育中心",
-        "race_date": "2027-04-18",
+        "race_date": "2027-03-21",
         "race_start_time": "07:00",
         "distance_km": 21.0975,
         "distances": [{"label": "半程马拉松", "distance_km": 21.0975}],
@@ -2495,7 +2495,7 @@ SEEDED_RACE_CATALOG: List[Dict[str, Any]] = [
         "race_level": "国际金标",
         "registration_status": "待报名",
         "official_url": "https://www.shang-ma.com",
-        "source_summary": "上马系列赛官方赛历",
+        "source_summary": "世界田联及上马网(shang-ma.com)官方赛历核验",
         "description": "陆家嘴东方明珠起跑，沿世博大道、前滩滨江直抵东方体育中心，赛道平坦宽阔。",
     },
     {
@@ -2527,7 +2527,8 @@ SEEDED_RACE_CATALOG: List[Dict[str, Any]] = [
         "region": "overseas",
         "city": "伦敦",
         "location": "格林威治公园 -> 白金汉宫林荫大道",
-        "race_date": "2027-04-25",
+        "race_date": "2027-04-24",
+        "race_end_date": "2027-04-25",
         "race_start_time": "09:30",
         "distance_km": 42.195,
         "distances": [{"label": "全程马拉松", "distance_km": 42.195}],
@@ -2535,7 +2536,7 @@ SEEDED_RACE_CATALOG: List[Dict[str, Any]] = [
         "race_level": "世界马拉松大满贯",
         "registration_status": "抽签中",
         "official_url": "https://www.londonmarathonevents.co.uk",
-        "source_summary": "Abbott World Marathon Majors 官方赛历",
+        "source_summary": "London Marathon官网(londonmarathonevents.co.uk)2027双日赛历核验",
         "description": "格林威治起跑，途经伦敦塔桥、金丝雀码头、泰晤士河畔，终点白金汉宫前。",
     },
     {
@@ -2573,8 +2574,8 @@ SEEDED_RACE_CATALOG: List[Dict[str, Any]] = [
         "region": "overseas",
         "city": "霞慕尼",
         "location": "Chamonix Place du Triangle de l'Amitié",
-        "race_date": "2027-08-27",
-        "race_end_date": "2027-08-29",
+        "race_date": "2027-08-22",
+        "race_end_date": "2027-08-28",
         "race_start_time": "18:00",
         "distance_km": 171.0,
         "distances": [
@@ -2587,7 +2588,7 @@ SEEDED_RACE_CATALOG: List[Dict[str, Any]] = [
         "race_level": "UTMB全球总决赛",
         "registration_status": "Running Stones抽签",
         "official_url": "https://montblanc.utmb.world",
-        "source_summary": "UTMB Mont-Blanc 官方赛历",
+        "source_summary": "UTMB Mont-Blanc官网(montblanc.utmb.world)2027赛历核验（主赛8月25日起跑）",
         "description": "世界越野跑最高殿堂，霞慕尼起终点跨越法意瑞三国环绕勃朗峰。",
     },
     {
@@ -3633,48 +3634,99 @@ def seed_initial_race_catalog_and_squads() -> Dict[str, Any]:
                                 "UPDATE clubs SET race_distances_json = ? WHERE id = ?",
                                 (distances_json, linked_cid),
                             )
-                if eff_cal_id == "cal_2027_chongqing_marathon":
-                    cq_time = item.get("race_start_time") or "08:00"
-                    cq_reg = item.get("registration_status") or "已抽签"
+                _OFFICIAL_SEED_DATE_CORRECTIONS = {
+                    "cal_2026_shenzhen_marathon": {"stale_dates": ("2026-12-20",), "stale_times": (), "stale_reg": ()},
+                    "cal_2027_xiamen_marathon": {"stale_dates": ("2027-01-03",), "stale_times": ("07:30",), "stale_reg": ()},
+                    "cal_2027_chongqing_marathon": {"stale_dates": ("2027-03-21",), "stale_times": ("07:30",), "stale_reg": ("即将开启",)},
+                    "cal_2027_suzhou_marathon": {"stale_dates": (), "stale_times": (), "stale_reg": ("即将开启",)},
+                    "cal_2027_wuxi_marathon": {"stale_dates": ("2027-03-28",), "stale_times": (), "stale_reg": ()},
+                    "cal_2027_nanjing_xianlin_hm": {"stale_dates": ("2027-04-11",), "stale_times": ("07:30",), "stale_reg": ()},
+                    "cal_2027_shanghai_half_marathon": {"stale_dates": ("2027-04-18",), "stale_times": (), "stale_reg": ()},
+                    "cal_2027_london_marathon": {"stale_dates": ("2027-04-25",), "stale_times": (), "stale_reg": ()},
+                    "cal_2027_utmb_mont_blanc": {"stale_dates": ("2027-08-27",), "stale_times": (), "stale_reg": ()},
+                }
+                if eff_cal_id in _OFFICIAL_SEED_DATE_CORRECTIONS:
+                    corr = _OFFICIAL_SEED_DATE_CORRECTIONS[eff_cal_id]
+                    seed_time = item.get("race_start_time") or "07:00"
+                    seed_reg = item.get("registration_status") or ""
+                    seed_src = item.get("source_summary") or ""
                     cursor.execute(
-                        "SELECT race_date, race_start_time, registration_status, canonical_key FROM global_race_calendar WHERE id = ?",
+                        "SELECT race_date, race_end_date, race_start_time, registration_status, source_summary, canonical_key, status FROM global_race_calendar WHERE id = ?",
                         (eff_cal_id,),
                     )
-                    cq_row = cursor.fetchone()
-                    if cq_row is not None:
-                        cur_date = str(cq_row[0] or "")
-                        cur_start = str(cq_row[1] or "")
-                        cur_reg = str(cq_row[2] or "")
-                        cur_key = str(cq_row[3] or "")
-                        if cur_date == "2027-03-21" or cur_start != cq_time or cur_reg == "即将开启" or cur_key != c_key:
+                    cal_chk = cursor.fetchone()
+                    if cal_chk is not None:
+                        cur_date = str(cal_chk[0] or "")
+                        cur_end = str(cal_chk[1] or "")
+                        cur_start = str(cal_chk[2] or "")
+                        cur_reg = str(cal_chk[3] or "")
+                        cur_src = str(cal_chk[4] or "")
+                        cur_key = str(cal_chk[5] or "")
+                        cur_status = str(cal_chk[6] or "active")
+                        seed_end_str = str(race_end_date or "")
+                        needs_fix = (
+                            cur_date in corr["stale_dates"]
+                            or cur_date != race_date
+                            or cur_end != seed_end_str
+                            or cur_start in corr["stale_times"]
+                            or cur_start != seed_time
+                            or (seed_reg and cur_reg in corr["stale_reg"])
+                            or (seed_src and cur_src != seed_src)
+                            or cur_key != c_key
+                        )
+                        if needs_fix:
+                            eff_c_key = c_key
+                            if c_key != cur_key:
+                                cursor.execute(
+                                    "SELECT id FROM global_race_calendar WHERE canonical_key = ? AND id != ? LIMIT 1",
+                                    (c_key, eff_cal_id),
+                                )
+                                if cursor.fetchone():
+                                    eff_c_key = cur_key
+                            today_d_str = get_bj_now().date().isoformat()
+                            eff_cal_status = cur_status
+                            if eff_cal_id == "cal_2026_shenzhen_marathon" and (race_end_date or race_date) < today_d_str:
+                                eff_cal_status = "completed"
                             cursor.execute(
                                 """
                                 UPDATE global_race_calendar
-                                SET canonical_key = ?, race_date = ?, race_start_time = ?,
-                                    registration_status = ?, updated_at = ?
+                                SET canonical_key = ?, race_date = ?, race_end_date = ?,
+                                    race_start_time = ?, registration_status = ?, source_summary = ?,
+                                    status = ?, last_verified_at = ?, updated_at = ?
                                 WHERE id = ?
                                 """,
-                                (c_key, race_date, cq_time, cq_reg, now_iso, eff_cal_id),
+                                (
+                                    eff_c_key,
+                                    race_date,
+                                    race_end_date,
+                                    seed_time,
+                                    seed_reg or cur_reg,
+                                    seed_src or cur_src,
+                                    eff_cal_status,
+                                    now_iso,
+                                    now_iso,
+                                    eff_cal_id,
+                                ),
                             )
                             if linked_cid:
-                                cq_close = compute_auto_close_at(race_date, race_end_date)
-                                cursor.execute(
-                                    """
-                                    UPDATE clubs
-                                    SET race_date = ?, race_start_time = ?, auto_close_at = ?
-                                    WHERE id = ?
-                                    """,
-                                    (race_date, cq_time, cq_close, linked_cid),
+                                _sync_linked_race_squad_from_calendar(
+                                    cursor,
+                                    linked_club_id=linked_cid,
+                                    race_date=race_date,
+                                    race_end_date=race_end_date,
+                                    race_start_time=seed_time,
+                                    now_iso=now_iso,
                                 )
-                                cursor.execute(
-                                    """
-                                    UPDATE club_events
-                                    SET start_date = ?, end_date = ?, meet_time = ?,
-                                        auto_archive_at = ?, auto_close_at = ?
-                                    WHERE club_id = ? AND is_race_primary = 1
-                                    """,
-                                    (race_date, race_end_date or race_date, f"{race_date} {cq_time}", cq_close, cq_close, linked_cid),
-                                )
+                                if eff_cal_status == "completed":
+                                    cq_close = compute_auto_close_at(race_date, race_end_date)
+                                    cursor.execute(
+                                        "UPDATE clubs SET status = 'closed', closed_at = COALESCE(NULLIF(closed_at, ''), ?) WHERE id = ?",
+                                        (cq_close, linked_cid),
+                                    )
+                                    cursor.execute(
+                                        "UPDATE club_events SET status = 'archived', closed_at = COALESCE(NULLIF(closed_at, ''), ?) WHERE club_id = ? AND is_race_primary = 1",
+                                        (cq_close, linked_cid),
+                                    )
 
             if item.get("seed_active_squad"):
                 target_club_id = item["club_id"]
@@ -3830,6 +3882,21 @@ def seed_initial_race_catalog_and_squads() -> Dict[str, Any]:
                     """,
                     (resolved_sq_logo, sq_row["id"]),
                 )
+
+        # Clean up known hallucinated dead-domain 10K rows from early ungrounded crawls (never touch linked squads)
+        cursor.execute(
+            """
+            DELETE FROM global_race_calendar
+            WHERE (linked_club_id IS NULL OR TRIM(linked_club_id) = '')
+              AND official_url IN (
+                  'https://www.westbund10k.com',
+                  'https://www.beijing10k.org',
+                  'https://www.hzwestlake10k.com',
+                  'https://www.szbay10k.com',
+                  'https://www.njxwh10k.com'
+              )
+            """
+        )
 
         conn.commit()
 
@@ -5562,6 +5629,63 @@ def get_calendar_race(race_id: str) -> Dict[str, Any]:
         return d
 
 
+def _sync_linked_race_squad_from_calendar(
+    cursor,
+    *,
+    linked_club_id: Optional[str],
+    race_date: str,
+    race_end_date: Optional[str],
+    race_start_time: Optional[str],
+    location: Optional[str] = None,
+    now_iso: Optional[str] = None,
+) -> None:
+    """Propagates updated calendar race date/time/location/auto_close_at to its linked squad and primary event."""
+    cid = str(linked_club_id or "").strip()
+    if not cid:
+        return
+    eff_time = normalize_race_start_time(race_start_time, default="07:00")
+    auto_close = compute_auto_close_at(race_date, race_end_date)
+    if location is not None and str(location).strip():
+        loc_val = str(location).strip()
+        cursor.execute(
+            """
+            UPDATE clubs
+            SET race_date = ?, race_end_date = ?, race_start_time = ?,
+                race_location = ?, auto_close_at = ?
+            WHERE id = ?
+            """,
+            (race_date, race_end_date, eff_time, loc_val, auto_close, cid),
+        )
+        cursor.execute(
+            """
+            UPDATE club_events
+            SET start_date = ?, end_date = ?, meet_time = ?,
+                location = ?, auto_archive_at = ?, auto_close_at = ?
+            WHERE club_id = ? AND is_race_primary = 1
+            """,
+            (race_date, race_end_date or race_date, f"{race_date} {eff_time}", loc_val, auto_close, auto_close, cid),
+        )
+    else:
+        cursor.execute(
+            """
+            UPDATE clubs
+            SET race_date = ?, race_end_date = ?, race_start_time = ?,
+                auto_close_at = ?
+            WHERE id = ?
+            """,
+            (race_date, race_end_date, eff_time, auto_close, cid),
+        )
+        cursor.execute(
+            """
+            UPDATE club_events
+            SET start_date = ?, end_date = ?, meet_time = ?,
+                auto_archive_at = ?, auto_close_at = ?
+            WHERE club_id = ? AND is_race_primary = 1
+            """,
+            (race_date, race_end_date or race_date, f"{race_date} {eff_time}", auto_close, auto_close, cid),
+        )
+
+
 def upsert_calendar_race(
     race_data: Dict[str, Any],
     cursor=None,
@@ -5760,6 +5884,23 @@ def upsert_calendar_race(
                     f"cal_date_chg:{cal_id}:{race_date}:{status}",
                     now_iso=ts,
                 )
+        if ex.get("linked_club_id"):
+            schedule_or_loc_changed = (
+                date_changed
+                or (ex.get("race_end_date") != race_end_date)
+                or (race_start_time and ex.get("race_start_time") != race_start_time)
+                or (race_data.get("location") and ex.get("location") != race_data.get("location"))
+            )
+            if schedule_or_loc_changed:
+                _sync_linked_race_squad_from_calendar(
+                    cur,
+                    linked_club_id=ex.get("linked_club_id"),
+                    race_date=race_date,
+                    race_end_date=race_end_date,
+                    race_start_time=race_start_time or ex.get("race_start_time"),
+                    location=race_data.get("location"),
+                    now_iso=ts,
+                )
         if own_conn and conn is not None:
             conn.commit()
         return {
@@ -5918,6 +6059,22 @@ def update_calendar_race(race_id: str, data: Dict[str, Any]) -> Dict[str, Any]:
                 race_id,
             ),
         )
+        new_loc = data.get("location") if "location" in data else ex.get("location")
+        if ex.get("linked_club_id") and (
+            date_changed
+            or (ex.get("race_end_date") != new_end_date)
+            or (ex.get("race_start_time") != new_time)
+            or (ex.get("location") != new_loc)
+        ):
+            _sync_linked_race_squad_from_calendar(
+                cursor,
+                linked_club_id=ex.get("linked_club_id"),
+                race_date=new_date,
+                race_end_date=new_end_date,
+                race_start_time=new_time,
+                location=new_loc,
+                now_iso=now_iso,
+            )
         conn.commit()
 
     return get_calendar_race(race_id)

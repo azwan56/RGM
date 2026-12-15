@@ -285,9 +285,12 @@ def send_closing_soon_reminders_job():
 
 
 def weekly_global_race_crawl_job():
-    """Biweekly full 5-batch crawl (odd ISO weeks) + alternate-week lightweight 90-day recheck (even ISO weeks)."""
+    """Biweekly full 5-batch crawl (odd ISO weeks) + alternate-week lightweight 90-day recheck (even ISO weeks) + official-site verification."""
     try:
-        from utils.race_calendar_crawler import run_weekly_global_race_crawl
+        from utils.race_calendar_crawler import (
+            recheck_upcoming_races_against_official_sites,
+            run_weekly_global_race_crawl,
+        )
         from utils.race_squad_store import get_bj_now
 
         now_bj = get_bj_now()
@@ -298,8 +301,15 @@ def weekly_global_race_crawl_job():
             recheck_only=recheck_only,
             now_bj=now_bj,
         )
+        official_res = recheck_upcoming_races_against_official_sites(
+            days=180,
+            limit=15,
+            auto_apply=True,
+            now_bj=now_bj,
+        )
         logger.info(
-            f"[scheduler] 🌍 Global race crawl done (week={iso_week}, recheck_only={recheck_only}): crawl={crawl_res}"
+            f"[scheduler] 🌍 Global race crawl done (week={iso_week}, recheck_only={recheck_only}): "
+            f"crawl={crawl_res} | official_recheck={official_res}"
         )
     except Exception as e:
         logger.error(f"[scheduler] Weekly global race crawl failed: {e}")

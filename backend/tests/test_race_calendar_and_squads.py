@@ -254,7 +254,10 @@ def test_crawler_six_batch_sync_dedup_audit_and_date_change_alert():
             races = []
         return json.dumps({"races": races}, ensure_ascii=False)
 
-    with patch("utils.race_calendar_crawler.llm_client.chat_completion", side_effect=fake_chat_completion):
+    with patch("utils.race_calendar_crawler.llm_client.chat_completion", side_effect=fake_chat_completion), patch(
+        "utils.race_calendar_crawler.verify_official_url_reachable",
+        side_effect=lambda url, timeout=5.0: {"reachable": True, "status_code": 200, "excerpt": ""},
+    ):
         res1 = run_weekly_global_race_crawl(
             trigger_source="test_manual",
             enable_live_search=True,
@@ -317,7 +320,10 @@ def test_crawler_six_batch_sync_dedup_audit_and_date_change_alert():
             )
         return json.dumps({"races": []})
 
-    with patch("utils.race_calendar_crawler.llm_client.chat_completion", side_effect=fake_crawl_date_shift):
+    with patch("utils.race_calendar_crawler.llm_client.chat_completion", side_effect=fake_crawl_date_shift), patch(
+        "utils.race_calendar_crawler.verify_official_url_reachable",
+        side_effect=lambda url, timeout=5.0: {"reachable": True, "status_code": 200, "excerpt": ""},
+    ):
         res2 = run_weekly_global_race_crawl(
             trigger_source="test_date_shift",
             enable_live_search=True,
@@ -340,7 +346,10 @@ def test_crawler_six_batch_sync_dedup_audit_and_date_change_alert():
         recheck_calls += 1
         return json.dumps({"races": []})
 
-    with patch("utils.race_calendar_crawler.llm_client.chat_completion", side_effect=fake_recheck_only):
+    with patch("utils.race_calendar_crawler.llm_client.chat_completion", side_effect=fake_recheck_only), patch(
+        "utils.race_calendar_crawler.verify_official_url_reachable",
+        side_effect=lambda url, timeout=5.0: {"reachable": True, "status_code": 200, "excerpt": ""},
+    ):
         res3 = run_weekly_global_race_crawl(
             trigger_source="scheduler_recheck",
             enable_live_search=True,
@@ -1731,6 +1740,278 @@ def test_chongqing_marathon_2027_date_and_idempotent_migration():
     assert migrated["race_start_time"] == "08:00"
     assert migrated["registration_status"] == "已抽签"
     assert migrated["canonical_key"] == "2027-01-10::2027重庆马拉松"
+
+
+def test_official_race_dates_migration_cascade_and_dead_domain_cleanup():
+    from utils.race_squad_store import create_squad_from_calendar_race
+
+    expected_official = {
+        "cal_2026_shenzhen_marathon": ("2026-12-06", None, "07:30"),
+        "cal_2027_xiamen_marathon": ("2027-01-10", None, "07:00"),
+        "cal_2027_nanjing_xianlin_hm": ("2027-02-28", None, "08:00"),
+        "cal_2027_wuxi_marathon": ("2027-03-14", None, "07:00"),
+        "cal_2027_shanghai_half_marathon": ("2027-03-21", None, "07:00"),
+        "cal_2027_london_marathon": ("2027-04-24", "2027-04-25", "09:30"),
+        "cal_2027_utmb_mont_blanc": ("2027-08-22", "2027-08-28", "18:00"),
+    }
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.row_factory = sqlite3.Row
+        for cid, (exp_d, exp_e, exp_t) in expected_official.items():
+            row = conn.execute(
+                "SELECT race_date, race_end_date, race_start_time FROM global_race_calendar WHERE id = ?",
+                (cid,),
+            ).fetchone()
+            assert row is not None, f"Missing {cid}"
+            assert row["race_date"] == exp_d, f"{cid} date={row['race_date']} != {exp_d}"
+            assert row["race_end_date"] == exp_e, f"{cid} end={row['race_end_date']} != {exp_e}"
+            assert row["race_start_time"] == exp_t, f"{cid} time={row['race_start_time']} != {exp_t}"
+
+    # Create a linked squad for Xiamen Marathon, revert DB row to stale 2027-01-03 07:30, then re-seed
+    xm_sq = create_squad_from_calendar_race("cal_2027_xiamen_marathon", publish=True, admin_uid="rgm_super_admin")
+    assert xm_sq["id"]
+
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.execute(
+            """
+            UPDATE global_race_calendar
+            SET race_date = '2027-01-03', race_start_time = '07:30', canonical_key = '2027-01-03::2027厦门马拉松'
+            WHERE id = 'cal_2027_xiamen_marathon'
+            """
+        )
+        conn.execute(
+            "UPDATE clubs SET race_date = '2027-01-03', race_start_time = '07:30' WHERE id = ?",
+            (xm_sq["id"],),
+        )
+        conn.execute(
+            "UPDATE club_events SET start_date = '2027-01-03', meet_time = '2027-01-03 07:30' WHERE club_id = ? AND is_race_primary = 1",
+            (xm_sq["id"],),
+        )
+        # Insert hallucinated dead-domain 10K row
+        conn.execute(
+            """
+            INSERT INTO global_race_calendar (
+                id, canonical_key, race_name, race_category, region, country, city,
+                race_date, race_start_time, official_url, status, created_at, updated_at
+            )
+            VALUES (
+                'cal_fake_westbund', '2027-04-10::fake', '2027假西岸10K', '10k', 'china', '中国', '上海',
+                '2027-04-10', '07:30', 'https://www.westbund10k.com', 'active', '2026-11-30T00:00:00+08:00', '2026-11-30T00:00:00+08:00'
+            )
+            """
+        )
+        conn.commit()
+
+    seed_initial_race_catalog_and_squads()
+
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.row_factory = sqlite3.Row
+        xm_cal = conn.execute(
+            "SELECT race_date, race_start_time FROM global_race_calendar WHERE id = 'cal_2027_xiamen_marathon'"
+        ).fetchone()
+        xm_club = conn.execute("SELECT race_date, race_start_time FROM clubs WHERE id = ?", (xm_sq["id"],)).fetchone()
+        xm_ev = conn.execute(
+            "SELECT start_date, meet_time FROM club_events WHERE club_id = ? AND is_race_primary = 1",
+            (xm_sq["id"],),
+        ).fetchone()
+        fake_row = conn.execute("SELECT id FROM global_race_calendar WHERE id = 'cal_fake_westbund'").fetchone()
+
+    assert xm_cal["race_date"] == "2027-01-10" and xm_cal["race_start_time"] == "07:00"
+    assert xm_club["race_date"] == "2027-01-10" and xm_club["race_start_time"] == "07:00"
+    assert xm_ev["start_date"] == "2027-01-10" and xm_ev["meet_time"] == "2027-01-10 07:00"
+    assert fake_row is None
+
+
+def test_official_verification_gate_on_add_update_and_recheck():
+    from utils.race_calendar_crawler import (
+        recheck_upcoming_races_against_official_sites,
+        verify_race_with_official_source,
+    )
+    from utils.race_squad_store import create_squad_from_calendar_race
+
+    sa_headers = {"Authorization": f"Bearer {_make_super_admin_jwt()}"}
+
+    def fake_reach(url, timeout=5.0):
+        u = str(url or "")
+        if "unreachable-fake.invalid" in u:
+            return {"reachable": False, "reason": "dns_failed", "url": u, "status_code": None, "excerpt": ""}
+        return {"reachable": True, "reason": "ok", "url": u, "status_code": 200, "title": "官网", "excerpt": "2027年1月10日 7:00开跑"}
+
+    def fake_llm_verify(messages, *args, **kwargs):
+        return json.dumps(
+            {
+                "verified": True,
+                "is_confirmed_official": True,
+                "official_url": "https://www.xmim.org",
+                "race_date": "2027-01-10",
+                "race_end_date": None,
+                "race_start_time": "07:00",
+                "location": "厦门国际会展中心",
+                "registration_status": "报名已截止",
+                "status": "active",
+                "source_summary": "厦门马拉松官网(xmim.org)",
+                "evidence": "官网竞赛规程确认2027-01-10 07:00发枪",
+            },
+            ensure_ascii=False,
+        )
+
+    with patch("utils.race_calendar_crawler.verify_official_url_reachable", side_effect=fake_reach), patch(
+        "utils.race_calendar_crawler.llm_client.chat_completion", side_effect=fake_llm_verify
+    ):
+        # 1. Direct verifier detects discrepancy
+        v = verify_race_with_official_source(
+            race_name="2027 官网核验测试赛",
+            race_date="2027-01-03",
+            race_start_time="07:30",
+            official_url="https://www.xmim.org",
+            city="厦门",
+        )
+        assert v["verified"] is True and v["is_confirmed_official"] is True
+        assert len(v["discrepancies"]) == 2
+        assert {d["field"] for d in v["discrepancies"]} == {"race_date", "race_start_time"}
+
+        # 2. POST with unreachable URL -> 400
+        bad_url_res = client.post(
+            "/api/races/admin/calendar",
+            headers=sa_headers,
+            json={
+                "race_name": "2027 无效官网测试赛",
+                "race_date": "2027-01-10",
+                "race_start_time": "07:00",
+                "official_url": "https://unreachable-fake.invalid",
+                "verify_official": True,
+            },
+        )
+        assert bad_url_res.status_code == 400
+
+        # 3. POST with wrong date + verify_official=True -> 409 OFFICIAL_MISMATCH
+        mismatch_res = client.post(
+            "/api/races/admin/calendar",
+            headers=sa_headers,
+            json={
+                "race_name": "2027 核验阻断测试赛",
+                "race_date": "2027-01-03",
+                "race_start_time": "07:30",
+                "official_url": "https://www.xmim.org",
+                "city": "厦门",
+                "verify_official": True,
+                "auto_sync_official": False,
+            },
+        )
+        assert mismatch_res.status_code == 409, mismatch_res.text
+        detail = mismatch_res.json()["detail"]
+        assert detail["code"] == "OFFICIAL_MISMATCH"
+        assert detail["official_data"]["race_date"] == "2027-01-10"
+
+        # 4. POST with auto_sync_official=True saves corrected official date automatically
+        synced_res = client.post(
+            "/api/races/admin/calendar",
+            headers=sa_headers,
+            json={
+                "race_name": "2027 自动同步官网测试赛",
+                "race_date": "2027-01-03",
+                "race_start_time": "07:30",
+                "official_url": "https://www.xmim.org",
+                "city": "厦门",
+                "verify_official": True,
+                "auto_sync_official": True,
+            },
+        )
+        assert synced_res.status_code == 200, synced_res.text
+        saved_cal = synced_res.json()["race"]
+        assert saved_cal["race_date"] == "2027-01-10"
+        assert saved_cal["race_start_time"] == "07:00"
+
+        # 5. PUT with stale date + auto_sync_official=True cascades to linked squad
+        sq = create_squad_from_calendar_race(saved_cal["id"], publish=True, admin_uid="rgm_super_admin")
+        put_res = client.put(
+            f"/api/races/admin/calendar/{saved_cal['id']}",
+            headers=sa_headers,
+            json={
+                "race_date": "2027-01-03",
+                "race_start_time": "07:30",
+                "verify_official": True,
+                "auto_sync_official": True,
+            },
+        )
+        assert put_res.status_code == 200, put_res.text
+        assert put_res.json()["race"]["race_date"] == "2027-01-10"
+
+        # Force calendar & linked squad stale again and test verify-official apply_updates + batch recheck
+        with sqlite3.connect(DB_PATH) as conn:
+            conn.execute(
+                "UPDATE global_race_calendar SET race_date = '2027-01-03', race_start_time = '07:30' WHERE id = ?",
+                (saved_cal["id"],),
+            )
+            conn.execute(
+                "UPDATE clubs SET race_date = '2027-01-03', race_start_time = '07:30' WHERE id = ?",
+                (sq["id"],),
+            )
+            conn.commit()
+
+        v_apply = client.post(
+            "/api/races/admin/calendar/verify-official",
+            headers=sa_headers,
+            json={"calendar_race_id": saved_cal["id"], "apply_updates": True},
+        )
+        assert v_apply.status_code == 200, v_apply.text
+        assert v_apply.json()["updated"] is True
+        assert v_apply.json()["race"]["race_date"] == "2027-01-10"
+
+        with sqlite3.connect(DB_PATH) as conn:
+            conn.row_factory = sqlite3.Row
+            cl_row = conn.execute("SELECT race_date, race_start_time FROM clubs WHERE id = ?", (sq["id"],)).fetchone()
+        assert cl_row["race_date"] == "2027-01-10" and cl_row["race_start_time"] == "07:00"
+
+        # Batch recheck also works deterministically
+        with sqlite3.connect(DB_PATH) as conn:
+            conn.execute(
+                "UPDATE global_race_calendar SET race_date = '2027-01-03', race_start_time = '07:30', last_verified_at = '2026-01-01' WHERE id = ?",
+                (saved_cal["id"],),
+            )
+            conn.commit()
+        rec_res = recheck_upcoming_races_against_official_sites(
+            days=180,
+            limit=3,
+            auto_apply=True,
+            now_bj=datetime(2026, 12, 15, 10, 0, 0),
+        )
+        assert rec_res["checked_count"] >= 1
+        assert rec_res["verified_count"] >= 1
+        assert rec_res["error_count"] == 0
+
+    # 6. Crawler rejects non-recheck crawled races whose official_url is unreachable
+    def fake_crawl_with_dead_url(messages, *args, **kwargs):
+        return json.dumps(
+            {
+                "races": [
+                    {
+                        "race_name": "2027 虚假域名测试赛",
+                        "race_date": "2027-05-01",
+                        "race_start_time": "07:00",
+                        "country": "中国",
+                        "region": "china",
+                        "city": "上海",
+                        "race_category": "10k",
+                        "distance_km": 10.0,
+                        "official_url": "https://unreachable-fake.invalid",
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        )
+
+    with patch("utils.race_calendar_crawler.verify_official_url_reachable", side_effect=fake_reach), patch(
+        "utils.race_calendar_crawler.llm_client.chat_completion", side_effect=fake_crawl_with_dead_url
+    ):
+        crawl_rej = run_weekly_global_race_crawl(
+            trigger_source="test_url_gate",
+            enable_live_search=True,
+            recheck_only=False,
+            now_bj=datetime(2026, 12, 15, 10, 0, 0),
+        )
+        assert crawl_rej["added_count"] == 0
+        assert crawl_rej["rejected_count"] >= 4
+
 
 
 

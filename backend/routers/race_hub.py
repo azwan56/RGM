@@ -4,7 +4,7 @@ and User Race-Squad Creation Requests (mounted at `/api/races`).
 """
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
@@ -14,7 +14,9 @@ from routers.admin import verify_super_admin
 from utils.race_calendar_crawler import (
     generate_90day_pending_race_squads,
     list_sync_runs,
+    recheck_upcoming_races_against_official_sites,
     run_weekly_global_race_crawl,
+    verify_race_with_official_source,
 )
 from utils.race_squad_store import (
     OPEN_STANDALONE_CLUB_ID,
@@ -266,6 +268,8 @@ class AdminUpsertCalendarRaceRequest(BaseModel):
     source_summary: Optional[str] = None
     description: Optional[str] = None
     status: Optional[str] = "active"
+    verify_official: bool = False
+    auto_sync_official: bool = False
 
 
 class AdminUpdateCalendarRaceRequest(BaseModel):
@@ -294,6 +298,26 @@ class AdminUpdateCalendarRaceRequest(BaseModel):
     status: Optional[str] = None
     squad_auto_state: Optional[str] = None
     date_changed_alert: Optional[bool] = None
+    verify_official: bool = False
+    auto_sync_official: bool = False
+
+
+class AdminVerifyCalendarRaceRequest(BaseModel):
+    calendar_race_id: Optional[str] = None
+    race_name: Optional[str] = None
+    race_date: Optional[str] = None
+    race_end_date: Optional[str] = None
+    race_start_time: Optional[str] = None
+    official_url: Optional[str] = None
+    city: Optional[str] = None
+    race_category: Optional[str] = None
+    apply_updates: bool = False
+
+
+class AdminRecheckOfficialRequest(BaseModel):
+    days: int = Field(default=180, ge=7, le=365)
+    limit: int = Field(default=20, ge=1, le=50)
+    auto_apply: bool = True
 
 
 class AdminFetchRaceLogoRequest(BaseModel):
@@ -829,6 +853,81 @@ def admin_list_calendar_races_endpoint(
     )
 
 
+def _enforce_official_verification_if_requested(
+    payload: Dict[str, Any],
+    *,
+    existing: Optional[Dict[str, Any]] = None,
+) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
+    """
+    Runs live official-site verification when `verify_official=True`.
+    Blocks unreachable explicit URLs (400) or date/time mismatches (409) unless `auto_sync_official=True`.
+    """
+    verify_flag = bool(payload.pop("verify_official", False))
+    auto_sync = bool(payload.pop("auto_sync_official", False))
+    if not verify_flag:
+        return payload, None
+
+    eff_name = str(payload.get("race_name") or (existing.get("race_name") if existing else "") or "").strip()
+    eff_date = payload.get("race_date") if "race_date" in payload else (existing.get("race_date") if existing else None)
+    eff_end = payload.get("race_end_date") if "race_end_date" in payload else (existing.get("race_end_date") if existing else None)
+    eff_time = payload.get("race_start_time") if "race_start_time" in payload else (existing.get("race_start_time") if existing else None)
+    eff_url = payload.get("official_url") if "official_url" in payload else (existing.get("official_url") if existing else None)
+    eff_city = payload.get("city") if "city" in payload else (existing.get("city") if existing else None)
+    eff_cat = payload.get("race_category") if "race_category" in payload else (existing.get("race_category") if existing else None)
+
+    try:
+        vres = verify_race_with_official_source(
+            race_name=eff_name,
+            race_date=eff_date,
+            race_end_date=eff_end,
+            race_start_time=eff_time,
+            official_url=eff_url,
+            city=eff_city,
+            race_category=eff_cat,
+            enable_live_search=True,
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning(f"[race_hub] Official verification soft failure for '{eff_name}': {exc}")
+        return payload, {"verified": False, "error": str(exc)}
+
+    explicit_url = str(payload.get("official_url") or "").strip()
+    sub_check = vres.get("submitted_url_check") or vres.get("url_check") or {}
+    if explicit_url and sub_check.get("reachable") is False:
+        raise HTTPException(
+            status_code=400,
+            detail=f"赛事官网链接无法访问 ({sub_check.get('reason')})，请填写真实有效的赛事官网地址",
+        )
+
+    discs = vres.get("discrepancies") or []
+    if vres.get("verified") and vres.get("is_confirmed_official") and discs:
+        off_data = vres.get("official_data") or {}
+        if auto_sync:
+            for k in ("race_date", "race_end_date", "race_start_time", "registration_status", "official_url", "source_summary"):
+                if off_data.get(k):
+                    payload[k] = off_data[k]
+        else:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "OFFICIAL_MISMATCH",
+                    "message": "提交的赛事信息与赛事官网不一致，请核对后采用官网数据保存",
+                    "discrepancies": discs,
+                    "official_data": off_data,
+                    "evidence": vres.get("evidence"),
+                },
+            )
+    elif vres.get("verified") and vres.get("is_confirmed_official"):
+        off_data = vres.get("official_data") or {}
+        if not str(payload.get("source_summary") or "").strip() and off_data.get("source_summary"):
+            payload["source_summary"] = off_data["source_summary"]
+        if not str(payload.get("official_url") or "").strip() and off_data.get("official_url"):
+            payload["official_url"] = off_data["official_url"]
+
+    return payload, vres
+
+
 @router.post("/admin/calendar")
 def admin_upsert_calendar_race_endpoint(
     req: AdminUpsertCalendarRaceRequest,
@@ -836,10 +935,80 @@ def admin_upsert_calendar_race_endpoint(
 ):
     """Super Admin: creates or upserts a `global_race_calendar` entry."""
     try:
-        res = upsert_calendar_race(req.model_dump(exclude_none=True))
-        return {"success": True, "action": res["action"], "race": get_calendar_race(res["id"])}
+        payload = req.model_dump(exclude_none=True)
+        payload, verification = _enforce_official_verification_if_requested(payload)
+        res = upsert_calendar_race(payload)
+        out: Dict[str, Any] = {"success": True, "action": res["action"], "race": get_calendar_race(res["id"])}
+        if verification is not None:
+            out["official_verification"] = verification
+        return out
     except ValueError as exc:
         _raise_value_http(exc)
+
+
+@router.post("/admin/calendar/verify-official")
+def admin_verify_calendar_race_official_endpoint(
+    req: AdminVerifyCalendarRaceRequest,
+    admin_info: Dict[str, Any] = Depends(verify_super_admin),
+):
+    """Super Admin: checks a race against its official website & live web announcements, optionally applying updates."""
+    existing: Optional[Dict[str, Any]] = None
+    if req.calendar_race_id:
+        try:
+            existing = get_calendar_race(req.calendar_race_id)
+        except ValueError as exc:
+            _raise_value_http(exc)
+
+    eff_name = (req.race_name or (existing.get("race_name") if existing else "") or "").strip()
+    if not eff_name:
+        raise HTTPException(status_code=400, detail="请提供赛事名称或 calendar_race_id")
+
+    try:
+        vres = verify_race_with_official_source(
+            race_name=eff_name,
+            race_date=req.race_date if req.race_date is not None else (existing.get("race_date") if existing else None),
+            race_end_date=req.race_end_date if req.race_end_date is not None else (existing.get("race_end_date") if existing else None),
+            race_start_time=req.race_start_time if req.race_start_time is not None else (existing.get("race_start_time") if existing else None),
+            official_url=req.official_url if req.official_url is not None else (existing.get("official_url") if existing else None),
+            city=req.city if req.city is not None else (existing.get("city") if existing else None),
+            race_category=req.race_category if req.race_category is not None else (existing.get("race_category") if existing else None),
+            enable_live_search=True,
+        )
+    except ValueError as exc:
+        _raise_value_http(exc)
+
+    updated = False
+    updated_race = existing
+    if req.apply_updates and req.calendar_race_id and vres.get("verified") and vres.get("is_confirmed_official"):
+        off = vres.get("official_data") or {}
+        patch_data: Dict[str, Any] = {}
+        for k in ("race_date", "race_end_date", "race_start_time", "location", "registration_status", "official_url", "source_summary", "status"):
+            if off.get(k) is not None and off.get(k) != (existing or {}).get(k):
+                patch_data[k] = off[k]
+        if patch_data:
+            updated_race = update_calendar_race(req.calendar_race_id, patch_data)
+            updated = True
+
+    return {
+        "success": True,
+        "verification": vres,
+        "updated": updated,
+        "race": updated_race,
+    }
+
+
+@router.post("/admin/calendar/recheck-official")
+def admin_recheck_official_calendar_endpoint(
+    req: Optional[AdminRecheckOfficialRequest] = None,
+    admin_info: Dict[str, Any] = Depends(verify_super_admin),
+):
+    """Super Admin: batch-verifies upcoming calendar races individually against official websites."""
+    body = req or AdminRecheckOfficialRequest()
+    return recheck_upcoming_races_against_official_sites(
+        days=body.days,
+        limit=body.limit,
+        auto_apply=body.auto_apply,
+    )
 
 
 @router.post("/admin/calendar/crawl")
@@ -881,8 +1050,14 @@ def admin_update_calendar_race_endpoint(
 ):
     """Super Admin: updates or reschedules an existing `global_race_calendar` entry."""
     try:
-        race = update_calendar_race(race_id, req.model_dump(exclude_unset=True))
-        return {"success": True, "race": race}
+        payload = req.model_dump(exclude_unset=True)
+        existing = get_calendar_race(race_id)
+        payload, verification = _enforce_official_verification_if_requested(payload, existing=existing)
+        race = update_calendar_race(race_id, payload)
+        out: Dict[str, Any] = {"success": True, "race": race}
+        if verification is not None:
+            out["official_verification"] = verification
+        return out
     except ValueError as exc:
         _raise_value_http(exc)
 

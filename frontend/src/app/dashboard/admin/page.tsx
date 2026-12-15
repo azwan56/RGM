@@ -131,6 +131,11 @@ export default function AdminPage() {
   const [calFormStatus, setCalFormStatus] = useState("active");
   const [calFormClearAlert, setCalFormClearAlert] = useState(true);
   const [savingCalRace, setSavingCalRace] = useState(false);
+  const [verifyingCalOfficial, setVerifyingCalOfficial] = useState(false);
+  const [verifyingRowId, setVerifyingRowId] = useState<string | null>(null);
+  const [batchRecheckingOfficial, setBatchRecheckingOfficial] = useState(false);
+  const [calOfficialVerifyResult, setCalOfficialVerifyResult] = useState<any | null>(null);
+  const [calOfficialMismatch, setCalOfficialMismatch] = useState<any | null>(null);
 
   // Review User Request Modal
   const [reviewingReq, setReviewingReq] = useState<any | null>(null);
@@ -846,6 +851,8 @@ export default function AdminPage() {
     setCalFormDesc("");
     setCalFormStatus("active");
     setCalFormClearAlert(true);
+    setCalOfficialVerifyResult(null);
+    setCalOfficialMismatch(null);
     setShowCalRaceModal(true);
   }
 
@@ -872,13 +879,111 @@ export default function AdminPage() {
     setCalFormDesc(r.description || "");
     setCalFormStatus(r.status || "active");
     setCalFormClearAlert(true);
+    setCalOfficialVerifyResult(null);
+    setCalOfficialMismatch(null);
     setShowCalRaceModal(true);
   }
 
-  async function handleSaveCalRace(e: React.FormEvent) {
-    e.preventDefault();
+  function applyOfficialDataToForm(officialData: any) {
+    if (!officialData) return;
+    if (officialData.race_date) setCalFormDate(String(officialData.race_date).slice(0, 10));
+    if (officialData.race_end_date !== undefined) {
+      setCalFormEndDate(officialData.race_end_date ? String(officialData.race_end_date).slice(0, 10) : "");
+    }
+    if (officialData.race_start_time) setCalFormTime(String(officialData.race_start_time));
+    if (officialData.registration_status) setCalFormRegStatus(String(officialData.registration_status));
+    if (officialData.official_url) setCalFormUrl(String(officialData.official_url));
+    if (officialData.location && !calFormLocation.trim()) setCalFormLocation(String(officialData.location));
+    setCalOfficialMismatch(null);
+  }
+
+  async function handleVerifyCalFormOfficial() {
+    if (!adminToken || verifyingCalOfficial) return;
+    if (!calFormName.trim()) {
+      showToast("请先填写赛事名称后再核验官网");
+      return;
+    }
+    setVerifyingCalOfficial(true);
+    setCalOfficialMismatch(null);
+    try {
+      const res = await axios.post(
+        "/api/races/admin/calendar/verify-official",
+        {
+          calendar_race_id: editingCalRace?.id || undefined,
+          race_name: calFormName.trim(),
+          race_date: calFormDate || undefined,
+          race_end_date: calFormEndDate.trim() || undefined,
+          race_start_time: calFormTime || undefined,
+          official_url: calFormUrl.trim() || undefined,
+          city: calFormCity.trim() || undefined,
+          race_category: calFormCategory || undefined,
+          apply_updates: false,
+        },
+        { headers: { Authorization: `Bearer ${adminToken}` } }
+      );
+      setCalOfficialVerifyResult(res.data?.verification || null);
+    } catch (err: any) {
+      showToast(err?.response?.data?.detail || "核验赛事官网失败");
+    } finally {
+      setVerifyingCalOfficial(false);
+    }
+  }
+
+  async function handleVerifySingleCalendarRow(r: any) {
+    if (!adminToken || verifyingRowId) return;
+    setVerifyingRowId(r.id);
+    try {
+      const res = await axios.post(
+        "/api/races/admin/calendar/verify-official",
+        { calendar_race_id: r.id, apply_updates: true },
+        { headers: { Authorization: `Bearer ${adminToken}` } }
+      );
+      const v = res.data?.verification || {};
+      const updated = Boolean(res.data?.updated);
+      if (updated) {
+        setActionSuccessMsg(`🔍 【${r.race_name}】已按官网核验自动更新：${v.evidence || "日期/状态已同步官网"}`);
+        await loadRaceAdminData();
+      } else if (v.is_confirmed_official) {
+        setActionSuccessMsg(`✅ 【${r.race_name}】已核验：与官网信息一致（${v.official_data?.race_date || r.race_date}）`);
+      } else {
+        showToast(`⚠️ 【${r.race_name}】官网暂未发布新公告：${v.evidence || "请人工确认"}`);
+      }
+    } catch (err: any) {
+      showToast(err?.response?.data?.detail || "官网核验失败");
+    } finally {
+      setVerifyingRowId(null);
+    }
+  }
+
+  async function handleBatchRecheckOfficial() {
+    if (!adminToken || batchRecheckingOfficial) return;
+    setBatchRecheckingOfficial(true);
+    try {
+      const res = await axios.post(
+        "/api/races/admin/calendar/recheck-official",
+        { days: 180, limit: 20, auto_apply: true },
+        { headers: { Authorization: `Bearer ${adminToken}` } }
+      );
+      const d = res.data || {};
+      setActionSuccessMsg(
+        `🔍 官网批量核验完成：共核验 ${d.checked_count || 0} 场，确认官网 ${d.verified_count || 0} 场，发现差异 ${d.mismatch_count || 0} 场并已自动纠偏 ${d.updated_count || 0} 场`
+      );
+      await loadRaceAdminData();
+    } catch (err: any) {
+      showToast(err?.response?.data?.detail || "批量官网核验失败");
+    } finally {
+      setBatchRecheckingOfficial(false);
+    }
+  }
+
+  async function handleSaveCalRace(
+    e?: React.FormEvent,
+    opts?: { verifyOfficial?: boolean; autoSyncOfficial?: boolean }
+  ) {
+    if (e) e.preventDefault();
     if (!adminToken || savingCalRace) return;
     setSavingCalRace(true);
+    setCalOfficialMismatch(null);
     try {
       const headers = { Authorization: `Bearer ${adminToken}` };
       const body: Record<string, any> = {
@@ -902,21 +1007,28 @@ export default function AdminPage() {
         registration_pay_qr_url: calFormRegPayQrUrl.trim() || undefined,
         description: calFormDesc.trim() || undefined,
         status: calFormStatus,
+        verify_official: opts?.verifyOfficial ?? true,
+        auto_sync_official: opts?.autoSyncOfficial ?? false,
       };
       if (editingCalRace) {
         if (editingCalRace.date_changed_alert && calFormClearAlert) {
           body.date_changed_alert = false;
         }
         await axios.put(`/api/races/admin/calendar/${encodeURIComponent(editingCalRace.id)}`, body, { headers });
-        setActionSuccessMsg(`日历赛事【${calFormName.trim()}】已更新`);
+        setActionSuccessMsg(`日历赛事【${calFormName.trim()}】已更新${opts?.autoSyncOfficial ? "（已自动同步官网最新信息）" : ""}`);
       } else {
         await axios.post("/api/races/admin/calendar", body, { headers });
-        setActionSuccessMsg(`已添加日历赛事【${calFormName.trim()}】`);
+        setActionSuccessMsg(`已添加日历赛事【${calFormName.trim()}】${opts?.autoSyncOfficial ? "（已按官网核验保存）" : ""}`);
       }
       setShowCalRaceModal(false);
       await loadRaceAdminData();
     } catch (err: any) {
-      showToast(err?.response?.data?.detail || "保存日历赛事失败");
+      const detail = err?.response?.data?.detail;
+      if (err?.response?.status === 409 && detail && typeof detail === "object" && detail.code === "OFFICIAL_MISMATCH") {
+        setCalOfficialMismatch(detail);
+        return;
+      }
+      showToast(typeof detail === "string" ? detail : detail?.message || "保存日历赛事失败");
     } finally {
       setSavingCalRace(false);
     }
@@ -3732,6 +3844,15 @@ export default function AdminPage() {
                       </button>
                       <button
                         type="button"
+                        onClick={handleBatchRecheckOfficial}
+                        disabled={batchRecheckingOfficial}
+                        className="px-3.5 py-2 rounded-xl bg-cyan-500/15 border border-cyan-500/35 text-cyan-300 text-xs font-bold hover:bg-cyan-500/25 disabled:opacity-50 transition flex items-center gap-1.5"
+                      >
+                        <ShieldCheck className={`w-3.5 h-3.5 ${batchRecheckingOfficial ? "animate-pulse" : ""}`} />
+                        {batchRecheckingOfficial ? "核验中..." : "🔍 批量核验官网"}
+                      </button>
+                      <button
+                        type="button"
                         onClick={handleGenerate90DayDrafts}
                         disabled={generatingDrafts}
                         className="px-3.5 py-2 rounded-xl bg-amber-500/15 border border-amber-500/35 text-amber-300 text-xs font-bold hover:bg-amber-500/25 disabled:opacity-50 transition"
@@ -4224,6 +4345,14 @@ export default function AdminPage() {
                                     </span>
                                   </td>
                                   <td className="p-3.5 text-right space-x-1.5 whitespace-nowrap">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleVerifySingleCalendarRow(r)}
+                                      disabled={verifyingRowId === r.id}
+                                      className="px-2.5 py-1 rounded-lg bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 hover:bg-cyan-500/25 disabled:opacity-50 text-[11px] font-bold"
+                                    >
+                                      {verifyingRowId === r.id ? "核验中..." : "🔍 核验官网"}
+                                    </button>
                                     <button
                                       type="button"
                                       onClick={() => openEditCalRaceModal(r)}
@@ -6444,6 +6573,96 @@ export default function AdminPage() {
                     <span>保存后清除「日期变更告警」标记</span>
                   </label>
                 )}
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={handleVerifyCalFormOfficial}
+                    disabled={verifyingCalOfficial}
+                    className="px-3 py-1.5 rounded-xl bg-cyan-500/15 border border-cyan-500/35 text-cyan-300 hover:bg-cyan-500/25 disabled:opacity-50 font-bold flex items-center gap-1.5"
+                  >
+                    <ShieldCheck className={`w-3.5 h-3.5 ${verifyingCalOfficial ? "animate-pulse" : ""}`} />
+                    {verifyingCalOfficial ? "正在联网核验官网..." : "🔍 官网核验并对比"}
+                  </button>
+                  <span className="text-[11px] text-zinc-400">
+                    保存时将自动与赛事官网核对日期与开枪时间
+                  </span>
+                </div>
+                {calOfficialVerifyResult && (
+                  <div className="p-3 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-zinc-200 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-cyan-300">
+                        {calOfficialVerifyResult.is_confirmed_official
+                          ? "✅ 已核验到赛事官网最新定档信息"
+                          : "⚠️ 官网暂未明确官宣本届日期"}
+                      </span>
+                      {calOfficialVerifyResult.official_data && (
+                        <button
+                          type="button"
+                          onClick={() => applyOfficialDataToForm(calOfficialVerifyResult.official_data)}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px]"
+                        >
+                          一键填入官网数据
+                        </button>
+                      )}
+                    </div>
+                    {calOfficialVerifyResult.url_check && (
+                      <div className="text-[11px] text-zinc-300">
+                        官网链接状态：
+                        {calOfficialVerifyResult.url_check.reachable
+                          ? `🟢 可访问 (HTTP ${calOfficialVerifyResult.url_check.status_code})`
+                          : `🔴 无法访问 (${calOfficialVerifyResult.url_check.reason})`}
+                      </div>
+                    )}
+                    {calOfficialVerifyResult.official_data && (
+                      <div className="text-[11px] text-zinc-300 font-mono">
+                        官网日期: {calOfficialVerifyResult.official_data.race_date || "—"} | 起跑:{" "}
+                        {calOfficialVerifyResult.official_data.race_start_time || "—"} | 状态:{" "}
+                        {calOfficialVerifyResult.official_data.registration_status || "—"}
+                      </div>
+                    )}
+                    {calOfficialVerifyResult.evidence && (
+                      <div className="text-[11px] text-zinc-400 leading-relaxed">
+                        依据：{calOfficialVerifyResult.evidence}
+                      </div>
+                    )}
+                  </div>
+                )}
+                {calOfficialMismatch && (
+                  <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-100 space-y-2">
+                    <div className="font-bold text-amber-300">
+                      ⚠️ {calOfficialMismatch.message || "提交信息与赛事官网不一致"}
+                    </div>
+                    <div className="space-y-1 text-[11px]">
+                      {(calOfficialMismatch.discrepancies || []).map((d: any, idx: number) => (
+                        <div key={idx} className="font-mono">
+                          • {d.label || d.field}: 当前填写 <span className="text-rose-300 line-through">{d.submitted}</span> → 官网{" "}
+                          <span className="text-emerald-300 font-bold">{d.official}</span>
+                        </div>
+                      ))}
+                    </div>
+                    {calOfficialMismatch.evidence && (
+                      <div className="text-[11px] text-amber-200/80">{calOfficialMismatch.evidence}</div>
+                    )}
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      <button
+                        type="button"
+                        disabled={savingCalRace}
+                        onClick={() => handleSaveCalRace(undefined, { verifyOfficial: true, autoSyncOfficial: true })}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px]"
+                      >
+                        ✅ 采用官网数据并保存
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingCalRace}
+                        onClick={() => handleSaveCalRace(undefined, { verifyOfficial: false })}
+                        className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-zinc-200 font-bold text-[11px]"
+                      >
+                        忽略差异强制保存
+                      </button>
+                    </div>
+                  </div>
+                )}
                 <div className="flex gap-3 pt-2">
                   <button
                     type="button"
@@ -6457,7 +6676,7 @@ export default function AdminPage() {
                     disabled={savingCalRace}
                     className="flex-1 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white font-bold disabled:opacity-50"
                   >
-                    {savingCalRace ? "保存中..." : "保存日历条目"}
+                    {savingCalRace ? "核验并保存中..." : "核验官网并保存"}
                   </button>
                 </div>
               </form>
