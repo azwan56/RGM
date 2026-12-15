@@ -89,8 +89,19 @@ import {
   Globe,
   Coins,
   Search,
-  MoreHorizontal
+  MoreHorizontal,
+  Maximize2
 } from "lucide-react";
+
+type TeamModuleId =
+  | "org"
+  | "leaderboard"
+  | "feed"
+  | "mentorship"
+  | "events"
+  | "coach"
+  | "president"
+  | "club-info";
 
 const ORG_PROGRAM_OPTIONS = ["中文EMBA", "台大班", "复旦-BI（挪威）", "奥林班", "港大班"];
 const GOBI_EDITIONS = Array.from({ length: 21 }, (_, i) => `戈${21 - i}`);
@@ -108,6 +119,9 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
   // Tab: 'leaderboard', 'president', 'coach', 'events'
   const [activeTab, setActiveTab] = useState<"leaderboard" | "president" | "coach" | "events">(
     coachWorkbenchMode ? "coach" : "leaderboard"
+  );
+  const [activeTeamModule, setActiveTeamModule] = useState<TeamModuleId | null>(
+    coachWorkbenchMode ? "coach" : null
   );
   const [coachViewMode, setCoachViewMode] = useState<"compass" | "critique">("compass");
   const [pendingWeb3Intent, setPendingWeb3Intent] = useState<{
@@ -580,9 +594,14 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
       }
       if (qTab === "leaderboard" || qTab === "president" || qTab === "coach" || qTab === "events") {
         setActiveTab(qTab);
+        setActiveTeamModule(qTab);
+      } else if (!qTab && !qMode && !coachWorkbenchMode) {
+        setActiveTab("leaderboard");
+        setActiveTeamModule(null);
       }
       if (qMode === "batch-critique") {
         setActiveTab("coach");
+        setActiveTeamModule("coach");
         setCoachViewMode("critique");
       } else if (qMode === "compass") {
         setCoachViewMode("compass");
@@ -611,6 +630,7 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
 
   const switchTeamTab = (nextTab: "leaderboard" | "president" | "coach" | "events") => {
     setActiveTab(nextTab);
+    setActiveTeamModule(nextTab);
     if (typeof window !== "undefined") {
       const sp = new URLSearchParams(window.location.search);
       if (nextTab === "leaderboard") {
@@ -627,6 +647,77 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
       dispatchRgmNavIntent(targetHref);
     }
   };
+
+  const openTeamModule = (mod: TeamModuleId) => {
+    setActiveTeamModule(mod);
+    if (mod === "events" || mod === "coach" || mod === "president") {
+      switchTeamTab(mod);
+    } else if (mod === "leaderboard") {
+      setActiveTab("leaderboard");
+    }
+  };
+
+  const closeTeamModule = () => {
+    setActiveTeamModule(null);
+    if (typeof window !== "undefined") {
+      const sp = new URLSearchParams(window.location.search);
+      if (sp.has("tab") || sp.has("mode")) {
+        sp.delete("tab");
+        sp.delete("mode");
+        const q = sp.toString();
+        const targetHref = q ? `/dashboard/team?${q}` : "/dashboard/team";
+        window.history.replaceState(null, "", targetHref);
+        dispatchRgmNavIntent(targetHref);
+      }
+    }
+  };
+
+  const handleTeamCardKeyDown = (
+    e: React.KeyboardEvent<HTMLElement>,
+    mod: TeamModuleId,
+  ) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      openTeamModule(mod);
+    }
+  };
+
+  useEffect(() => {
+    if (!activeTeamModule) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.key === "Escape" &&
+        !selectedStudentForPlan &&
+        !selectedStudentForReport &&
+        !selectedMenteeDetail &&
+        !showAllClubsModal &&
+        !showJoinModal &&
+        !showOrgJoinModal &&
+        !showCreateEventModal &&
+        !showMentorshipBindModal &&
+        !showOrgRosterModal &&
+        !showOrgSettingsModal &&
+        !showOrgFieldRulesModal
+      ) {
+        closeTeamModule();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    activeTeamModule,
+    selectedStudentForPlan,
+    selectedStudentForReport,
+    selectedMenteeDetail,
+    showAllClubsModal,
+    showJoinModal,
+    showOrgJoinModal,
+    showCreateEventModal,
+    showMentorshipBindModal,
+    showOrgRosterModal,
+    showOrgSettingsModal,
+    showOrgFieldRulesModal,
+  ]);
 
   useEffect(() => {
     if (!pendingWeb3Intent) return;
@@ -663,6 +754,7 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
             void openClubInviteModal(currentClub);
           } else if (openAct === "create-event") {
             setActiveTab("events");
+            setActiveTeamModule("events");
             openCreateEventModal("group_run");
           } else if (openAct === "mentorship") {
             setActiveTab("leaderboard");
@@ -671,14 +763,17 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
             setShowBroadcastModal(true);
           } else if (openAct === "import-schedule") {
             setActiveTab("coach");
+            setActiveTeamModule("coach");
             setShowScheduleImportModal(true);
           } else if (openAct === "assign-template") {
             setActiveTab("coach");
+            setActiveTeamModule("coach");
             void openTemplateAssignModal();
           } else if (openAct === "club-showcase") {
             setShowcaseStudioMode("club");
           } else if (openAct === "targeted-recruit") {
             setActiveTab("president");
+            setActiveTeamModule("president");
             window.setTimeout(() => {
               document
                 .getElementById("section-targeted-recruit")
@@ -1969,11 +2064,11 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
 
   // Preload the template library so the workbench can show it inline (no modal hunting)
   useEffect(() => {
-    if (activeTab === "coach" && currentClub?.id && user?.id) {
+    if ((activeTab === "coach" || activeTeamModule === "coach") && currentClub?.id && user?.id) {
       loadCoachTemplates();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab, currentClub?.id, user?.id]);
+  }, [activeTab, activeTeamModule, currentClub?.id, user?.id]);
 
   function syncTemplateEditorFields(tpl: any) {
     if (!tpl) return;
@@ -3596,21 +3691,7 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
           </div>
         </main>
       ) : (
-        <main className="rgm-page-container py-4 space-y-4">
-          {activeManagedOrg && (
-            <OrgManagementHub
-              activeOrg={activeManagedOrg}
-              managedOrgs={managedOrgs}
-              currentUserId={user?.id}
-              onSelectOrg={(org) => setActiveManagedOrg(org)}
-              onOpenReport={openOrgReportModalFor}
-              onOpenEvents={openOrgEventsModalFor}
-              onOpenRoster={openOrgRosterModalFor}
-              onOpenSettings={openOrgSettingsModalFor}
-              onOpenFieldRules={openOrgFieldRulesModalFor}
-              onOpenArchiveDues={(org) => setOrgArchiveDuesTarget(org)}
-            />
-          )}
+        <main className="rgm-page-container py-3 space-y-3">
           {autoClosedClubNotice && (
             <div className="bg-amber-500/12 border border-amber-500/35 rounded-3xl p-4 sm:p-5 flex items-start justify-between gap-3">
               <div className="flex items-start gap-3">
@@ -3635,13 +3716,13 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
           {/* Header with Multi-Club Selector and Actions (Figma v3.0 60-30-10 Two-Tier Layout) */}
           <TextureCard accentTop allowOverflow>
             {/* Tier 1: Club Identity + Focused Action Cluster */}
-            <TextureCardHeader className="p-4 sm:p-5 flex flex-col lg:flex-row lg:items-start justify-between gap-4">
-              <div className="flex items-start gap-4 min-w-0 flex-1">
+            <TextureCardHeader className="px-4 py-2.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0 flex-1">
                 <div className="shrink-0 flex flex-col items-center gap-1">
                   <img
                     src={currentClub.logo_url || "/logo.png"}
                     alt="Club Logo"
-                    className={`w-14 h-14 sm:w-16 sm:h-16 rounded-2xl border border-[var(--rgm-border)] shadow-sm ${
+                    className={`w-10 h-10 sm:w-11 sm:h-11 rounded-xl border border-[var(--rgm-border)] shadow-sm ${
                       currentClub.club_type === "race_squad"
                         ? "object-contain bg-[#0e1528]/10 p-0.5"
                         : "object-cover"
@@ -3734,13 +3815,14 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                       </span>
                     )}
                   </div>
-                  <p className="text-sm text-[var(--rgm-text-2)] mt-1.5 line-clamp-2 max-w-2xl">
-                    {currentClub.description || "精英跑者联盟，追求 PB 突破与健康长久奔跑。"}
-                  </p>
-                  <div className="flex items-center gap-3 mt-1.5 flex-wrap">
-                    <span className="text-xs text-[var(--rgm-text-muted)]">
-                      📍 {currentClub.club_type === "race_squad" ? `举办地：${currentClub.race_location || currentClub.city || "赛事地"}（全国/全球跑友可跨城直入）` : currentClub.city || "上海"}
+                  <div className="flex items-center gap-2 text-xs text-[var(--rgm-text-2)] mt-1 min-w-0">
+                    <span className="text-[var(--rgm-text-muted)] shrink-0">
+                      📍 {currentClub.club_type === "race_squad" ? `举办地：${currentClub.race_location || currentClub.city || "赛事地"}` : currentClub.city || "上海"}
                     </span>
+                    <span className="text-[var(--rgm-text-muted)] shrink-0">·</span>
+                    <p className="truncate max-w-xl">
+                      {currentClub.description || "精英跑者联盟，追求 PB 突破与健康长久奔跑。"}
+                    </p>
                   </div>
                 </div>
               </div>
@@ -4097,7 +4179,7 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
               return (
                 <>
                   <TextureSeparator />
-                  <TextureCardFooter className="flex-col items-stretch gap-2.5 px-4 sm:px-5 py-3.5">
+                  <TextureCardFooter className="flex-col items-stretch gap-2 px-4 py-2">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-xs font-semibold text-[var(--rgm-text-muted)] shrink-0">
                         切换跑团:
@@ -4301,63 +4383,714 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
               )}
             </div>
           </div>
-        ) : (
-          <>
-            {/* Unified 4-Tab Navigation */}
-            <div className="flex items-center gap-2 border-b border-[var(--rgm-border)] pb-3 overflow-x-auto">
-              {(
-                [
-                  {
-                    key: "leaderboard" as const,
-                    label: "动态与排行",
-                    icon: Trophy,
-                    visible: true,
-                  },
-                  {
-                    key: "events" as const,
-                    label: `约跑活动 (${events.length})`,
-                    icon: Award,
-                    visible: true,
-                  },
-                  {
-                    key: "coach" as const,
-                    label: "教练工作台",
-                    icon: ClipboardCheck,
-                    visible: currentRole === "owner" || currentRole === "coach" || user?.is_admin,
-                  },
-                  {
-                    key: "president" as const,
-                    label: "成员与运营",
-                    icon: Users,
-                    visible: currentRole === "owner" || currentRole === "coach" || user?.is_admin,
-                  },
-                ]
+        ) : (() => {
+          const isClubManager = currentRole === "owner" || currentRole === "coach" || Boolean(user?.is_admin);
+          const pendingCritiqueCount = feed.filter(
+            (a: any) =>
+              !(a.comments || []).some(
+                (c: any) =>
+                  (user?.id && c.user_id === user.id) ||
+                  String(c.content || "").includes("教练点评")
               )
-                .filter((t) => t.visible)
-                .map((tabItem) => {
-                  const TabIcon = tabItem.icon;
-                  const isActive = activeTab === tabItem.key;
-                  return (
-                    <button
-                      key={tabItem.key}
-                      type="button"
-                      onClick={() => switchTeamTab(tabItem.key)}
-                      className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap shrink-0 cursor-pointer border ${
-                        isActive
-                          ? "bg-[#FC4C02] text-white border-[#FC4C02] shadow-sm shadow-[#FC4C02]/25"
-                          : "bg-[var(--rgm-card-2)] border-[var(--rgm-border)] text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)] hover:border-[#FC4C02]/40"
-                      }`}
-                    >
-                      <TabIcon className="w-4 h-4 shrink-0" />
-                      {tabItem.label}
-                    </button>
-                  );
-                })}
-            </div>
+          ).length;
+          const myLbIdx = user?.id
+            ? leaderboard.findIndex((r: any) => String(r.user_id) === String(user.id))
+            : -1;
+          const myLbRow = myLbIdx >= 0 ? leaderboard[myLbIdx] : null;
+          const teamCardCls =
+            "h-[238px] max-md:h-auto max-md:min-h-[210px] cursor-pointer text-left transition motion-reduce:transition-none hover:shadow-lg min-w-0";
+          const teamCardInnerCls = "flex flex-col justify-between h-full";
 
-        {/* ── TAB 1: 跑团总览与排行榜 ── */}
-        {activeTab === "leaderboard" && (
-          <div className="space-y-8">
+          const detailModuleTabs: { id: TeamModuleId; label: string }[] = [
+            ...(activeManagedOrg ? [{ id: "org" as const, label: "🏛️ 大群工作台" }] : []),
+            { id: "leaderboard", label: "🏆 英雄榜与数据" },
+            { id: "feed", label: "🔥 打卡动态" },
+            { id: "mentorship", label: "🥋 师徒传帮带" },
+            { id: "events", label: `🏅 约跑活动 (${events.length})` },
+            ...(isClubManager
+              ? [
+                  { id: "coach" as const, label: "🧢 教练工作台" },
+                  { id: "president" as const, label: "👥 成员与运营" },
+                ]
+              : [{ id: "club-info" as const, label: "✨ 跑团拓展" }]),
+          ];
+          const activeModuleInfo =
+            detailModuleTabs.find((m) => m.id === activeTeamModule) || detailModuleTabs[0];
+
+          return (
+          <>
+            {/* ══════════════════════════════════════════════════════════════════════════
+                Web 3.0 单屏定格 6 板块 Bento 总览（固定尺寸与坐标，点击任意板块展开详情弹层）
+               ══════════════════════════════════════════════════════════════════════════ */}
+            <section
+              aria-label="我的跑团六大板块总览"
+              className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5"
+            >
+              {/* 1. 大群管理工作台（有大群管理权限时）/ 跑团核心数据 */}
+              {activeManagedOrg ? (
+                <TextureCard
+                  accentTop
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => openTeamModule("org")}
+                  onKeyDown={(e) => handleTeamCardKeyDown(e, "org")}
+                  className={teamCardCls}
+                  innerClassName={teamCardInnerCls}
+                >
+                  <TextureCardHeader className="px-4 py-2.5 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="text-xs sm:text-sm font-black text-[var(--rgm-text)] truncate">
+                        🏛️ {activeManagedOrg.name}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#FC4C02]/15 text-[#FC4C02] shrink-0">
+                        {Number(activeManagedOrg.pending_review_count ?? 0) > 0
+                          ? `待审 ${activeManagedOrg.pending_review_count}`
+                          : `${activeManagedOrg.sub_clubs_count ?? 0} 个下属分团`}
+                      </span>
+                    </div>
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[var(--rgm-text-muted)] shrink-0">
+                      展开详情 <Maximize2 className="w-3.5 h-3.5" />
+                    </span>
+                  </TextureCardHeader>
+                  <TextureSeparator />
+                  <TextureCardContent className="px-4 py-2.5 flex-1 min-h-0 flex flex-col justify-center">
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {[
+                        { title: "大群报表与分团 PK", tag: "全域战报", fn: () => openOrgReportModalFor(activeManagedOrg) },
+                        { title: "跨跑团联合活动", tag: "多团联动", fn: () => openOrgEventsModalFor(activeManagedOrg) },
+                        {
+                          title: "大群花名册与审核",
+                          tag:
+                            Number(activeManagedOrg.pending_review_count ?? 0) > 0
+                              ? `待审 ${activeManagedOrg.pending_review_count} 人`
+                              : `${activeManagedOrg.member_count ?? 0} 人`,
+                          fn: () => openOrgRosterModalFor(activeManagedOrg),
+                        },
+                        { title: "大群设定与邀请码", tag: activeManagedOrg.join_mode === "free" ? "自由" : "凭码", fn: () => openOrgSettingsModalFor(activeManagedOrg) },
+                        { title: "准入信息字段配置", tag: "字段规则", fn: () => openOrgFieldRulesModalFor(activeManagedOrg) },
+                        { title: "统一档案与会费", tag: "统一治理", fn: () => setOrgArchiveDuesTarget(activeManagedOrg) },
+                      ].map((tile) => (
+                        <button
+                          key={tile.title}
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            tile.fn();
+                          }}
+                          className="p-2 rounded-xl bg-[var(--rgm-card-2)] hover:border-[#FC4C02]/45 border border-[var(--rgm-border)] text-left transition min-w-0 cursor-pointer"
+                        >
+                          <div className="text-[10px] font-bold text-[#FC4C02] truncate">{tile.tag}</div>
+                          <div className="text-[11px] font-bold text-[var(--rgm-text)] truncate mt-0.5">
+                            {tile.title}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </TextureCardContent>
+                  <TextureSeparator />
+                  <TextureCardFooter className="px-4 py-2 text-[11px]">
+                    <span className="text-[var(--rgm-text-muted)] truncate">
+                      {activeManagedOrg.member_count ?? 0} 位成员 ·{" "}
+                      {activeManagedOrg.join_mode === "free"
+                        ? "自由免码入会"
+                        : `邀请码 ${activeManagedOrg.invite_code || "未设"}`}
+                    </span>
+                    <span className="font-bold text-[#FC4C02] shrink-0">大群工作台 ›</span>
+                  </TextureCardFooter>
+                </TextureCard>
+              ) : (
+                <TextureCard
+                  accentTop
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => openTeamModule("leaderboard")}
+                  onKeyDown={(e) => handleTeamCardKeyDown(e, "leaderboard")}
+                  className={teamCardCls}
+                  innerClassName={teamCardInnerCls}
+                >
+                  <TextureCardHeader className="px-4 py-2.5 flex items-center justify-between gap-2">
+                    <h2 className="text-xs sm:text-sm font-black text-[var(--rgm-text)] truncate">
+                      📊 跑团核心数据
+                    </h2>
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[var(--rgm-text-muted)] shrink-0">
+                      展开详情 <Maximize2 className="w-3.5 h-3.5" />
+                    </span>
+                  </TextureCardHeader>
+                  <TextureSeparator />
+                  <TextureCardContent className="px-4 py-2.5 flex-1 min-h-0 flex flex-col justify-center">
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] px-3 py-2">
+                        <div className="text-[10px] text-[var(--rgm-text-2)]">🏃 本月跑团总里程</div>
+                        <div className="text-lg font-black text-[var(--rgm-text)] tabular-nums">
+                          {dashboardMetrics?.total_month_km || "16.0"} <span className="text-[11px] text-[#FC4C02]">km</span>
+                        </div>
+                      </div>
+                      <div className="rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] px-3 py-2">
+                        <div className="text-[10px] text-[var(--rgm-text-2)]">👥 注册跑者人数</div>
+                        <div className="text-lg font-black text-[var(--rgm-text)] tabular-nums">
+                          {dashboardMetrics?.members_count || members.length || 1} <span className="text-[11px] text-[var(--rgm-text-muted)]">人</span>
+                        </div>
+                      </div>
+                      <div className="rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] px-3 py-2">
+                        <div className="text-[10px] text-[var(--rgm-text-2)]">🧢 认证专业教练</div>
+                        <div className="text-lg font-black text-purple-400 tabular-nums">
+                          {dashboardMetrics?.coaches_count || 1} <span className="text-[11px] text-[var(--rgm-text-muted)]">位</span>
+                        </div>
+                      </div>
+                      <div className="rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] px-3 py-2">
+                        <div className="text-[10px] text-[var(--rgm-text-2)]">🎯 进行中挑战赛</div>
+                        <div className="text-lg font-black text-emerald-400 tabular-nums">
+                          {dashboardMetrics?.active_events_count || events.length || 1} <span className="text-[11px] text-[var(--rgm-text-muted)]">项</span>
+                        </div>
+                      </div>
+                    </div>
+                  </TextureCardContent>
+                  <TextureSeparator />
+                  <TextureCardFooter className="px-4 py-2 text-[11px]">
+                    <span className="text-[var(--rgm-text-muted)] truncate">
+                      {currentClub.org_name || currentClub.city || "上海"}
+                    </span>
+                    <span className="font-bold text-[#FC4C02] shrink-0">查看英雄榜 ›</span>
+                  </TextureCardFooter>
+                </TextureCard>
+              )}
+
+              {/* 2. 本月英雄榜与跑量 KPI */}
+              <TextureCard
+                role="button"
+                tabIndex={0}
+                onClick={() => openTeamModule("leaderboard")}
+                onKeyDown={(e) => handleTeamCardKeyDown(e, "leaderboard")}
+                className={teamCardCls}
+                innerClassName={teamCardInnerCls}
+              >
+                <TextureCardHeader className="px-4 py-2.5 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <h2 className="text-xs sm:text-sm font-black text-[var(--rgm-text)] truncate">
+                      🏆 本月英雄榜
+                    </h2>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#FC4C02]/15 text-[#FC4C02] shrink-0 tabular-nums">
+                      {dashboardMetrics?.total_month_km || "0"} km
+                    </span>
+                  </div>
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[var(--rgm-text-muted)] shrink-0">
+                    展开详情 <Maximize2 className="w-3.5 h-3.5" />
+                  </span>
+                </TextureCardHeader>
+                <TextureSeparator />
+                <TextureCardContent className="px-4 py-2.5 flex-1 min-h-0 flex flex-col justify-between gap-2">
+                  <div className="grid grid-cols-3 gap-2">
+                    {[0, 1, 2].map((idx) => {
+                      const runner = leaderboard[idx];
+                      const medal = idx === 0 ? "🥇" : idx === 1 ? "🥈" : "🥉";
+                      return (
+                        <div
+                          key={idx}
+                          className="rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] p-2 text-center min-w-0"
+                        >
+                          <div className="text-sm leading-none">{medal}</div>
+                          <div className="text-[11px] font-bold text-[var(--rgm-text)] truncate mt-1">
+                            {runner ? runner.display_name : "虚位以待"}
+                          </div>
+                          <div className="text-xs font-black tabular-nums text-[#FC4C02] mt-0.5">
+                            {runner ? `${runner.distance_km}k` : "—"}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5 text-[10px] tabular-nums">
+                    <div className="rounded-lg bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] px-2 py-1 text-center truncate text-[var(--rgm-text-2)]">
+                      👥 <strong className="text-[var(--rgm-text)]">{dashboardMetrics?.members_count || members.length || 0}</strong> 人
+                    </div>
+                    <div className="rounded-lg bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] px-2 py-1 text-center truncate text-[var(--rgm-text-2)]">
+                      🧢 <strong className="text-purple-400">{dashboardMetrics?.coaches_count || 0}</strong> 位教练
+                    </div>
+                    <div className="rounded-lg bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] px-2 py-1 text-center truncate text-[var(--rgm-text-2)]">
+                      🎯 <strong className="text-emerald-400">{dashboardMetrics?.active_events_count || events.length || 0}</strong> 项挑战
+                    </div>
+                  </div>
+                </TextureCardContent>
+                <TextureSeparator />
+                <TextureCardFooter className="px-4 py-2 text-[11px]">
+                  <span className="text-[var(--rgm-text-2)] truncate tabular-nums">
+                    {myLbRow
+                      ? `我的本月排名 #${myLbRow.rank || myLbIdx + 1} · ${myLbRow.distance_km} km`
+                      : `共 ${leaderboard.length} 位团友参与本月角逐`}
+                  </span>
+                  <span className="font-bold text-[#FC4C02] shrink-0">跑量/积分双榜 ›</span>
+                </TextureCardFooter>
+              </TextureCard>
+
+              {/* 3. 打卡动态 */}
+              <TextureCard
+                role="button"
+                tabIndex={0}
+                onClick={() => openTeamModule("feed")}
+                onKeyDown={(e) => handleTeamCardKeyDown(e, "feed")}
+                className={teamCardCls}
+                innerClassName={teamCardInnerCls}
+              >
+                <TextureCardHeader className="px-4 py-2.5 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <h2 className="text-xs sm:text-sm font-black text-[var(--rgm-text)] truncate">
+                      🔥 打卡动态
+                    </h2>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--rgm-green-tint)] text-emerald-500 shrink-0 tabular-nums">
+                      {feed.length} 条动态
+                    </span>
+                  </div>
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[var(--rgm-text-muted)] shrink-0">
+                    展开详情 <Maximize2 className="w-3.5 h-3.5" />
+                  </span>
+                </TextureCardHeader>
+                <TextureSeparator />
+                <TextureCardContent className="px-4 py-2.5 flex-1 min-h-0 flex flex-col justify-center">
+                  {feed.length > 0 ? (
+                    <div className="space-y-2">
+                      {feed.slice(0, 2).map((act: any) => (
+                        <div
+                          key={act.id}
+                          className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)]"
+                        >
+                          <div className="flex items-center gap-2 min-w-0 flex-1">
+                            <img
+                              src={act.avatar_url || "/defaults/default-avatar.svg"}
+                              alt={act.display_name}
+                              className="w-7 h-7 rounded-full object-cover border border-[var(--rgm-border)] shrink-0"
+                            />
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-[var(--rgm-text)] truncate">
+                                {act.display_name} · {act.name}
+                              </div>
+                              <div className="text-[10px] text-[var(--rgm-text-muted)] truncate">
+                                配速 {act.avg_pace_str || "—"}
+                                {act.comments?.length ? ` · ${act.comments.length} 条点评` : ""}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="text-xs font-black tabular-nums text-[#FC4C02] shrink-0">
+                            {act.distance_km} km
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] p-3.5 text-center text-xs text-[var(--rgm-text-muted)]">
+                      暂无队员近期打卡，快去完成今日跑步吧！
+                    </div>
+                  )}
+                </TextureCardContent>
+                <TextureSeparator />
+                <TextureCardFooter className="px-4 py-2 text-[11px]">
+                  <span className="text-[var(--rgm-text-muted)] truncate">❤️ 点赞 · 💬 评论 · AI 点评</span>
+                  <span className="font-bold text-[#FC4C02] shrink-0">查看全部动态 ›</span>
+                </TextureCardFooter>
+              </TextureCard>
+
+              {/* 4. 师徒传帮带 */}
+              <TextureCard
+                role="button"
+                tabIndex={0}
+                onClick={() => openTeamModule("mentorship")}
+                onKeyDown={(e) => handleTeamCardKeyDown(e, "mentorship")}
+                className={teamCardCls}
+                innerClassName={teamCardInnerCls}
+              >
+                <TextureCardHeader className="px-4 py-2.5 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <h2 className="text-xs sm:text-sm font-black text-[var(--rgm-text)] truncate">
+                      🥋 师徒传帮带
+                    </h2>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--rgm-green-tint)] text-emerald-500 shrink-0 tabular-nums">
+                      结对 {mentorshipOverview?.mentees_count || 0}/{mentorshipOverview?.max_mentees || 3}
+                    </span>
+                  </div>
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[var(--rgm-text-muted)] shrink-0">
+                    展开详情 <Maximize2 className="w-3.5 h-3.5" />
+                  </span>
+                </TextureCardHeader>
+                <TextureSeparator />
+                <TextureCardContent className="px-4 py-2.5 flex-1 min-h-0 flex flex-col justify-between gap-2">
+                  <div className="px-3 py-2 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] flex items-center justify-between gap-2">
+                    {mentorshipOverview?.my_mentor ? (
+                      <>
+                        <span className="text-xs font-bold text-[var(--rgm-text)] truncate">
+                          🙏 师傅 · {mentorshipOverview.my_mentor.display_name}
+                        </span>
+                        <span className="text-[10px] text-[var(--rgm-text-muted)] shrink-0">
+                          PB {mentorshipOverview.my_mentor.marathon_pb_str || "—"}
+                        </span>
+                      </>
+                    ) : (
+                      <span className="text-xs text-[var(--rgm-text-muted)] truncate">
+                        🙏 暂未拜师 · 点「+ 结对」输入师傅 ID
+                      </span>
+                    )}
+                  </div>
+
+                  {(mentorshipOverview?.my_mentees || []).length > 0 ? (
+                    <div className="space-y-1.5">
+                      {(mentorshipOverview?.my_mentees || []).slice(0, 2).map((mt: any) => (
+                        <div
+                          key={mt.mentee_id}
+                          className="px-3 py-1.5 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] flex items-center justify-between gap-2"
+                        >
+                          <span className="text-xs font-bold text-[var(--rgm-text)] truncate">
+                            {mt.display_name}
+                          </span>
+                          <span className="text-[10px] font-bold text-emerald-500 shrink-0 tabular-nums">
+                            7天 {mt.training_summary?.week_km || 0}km · TSB {mt.training_summary?.tsb ?? 0}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="px-3 py-2 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] text-xs text-[var(--rgm-text-muted)]">
+                      还没有徒弟（最多 {mentorshipOverview?.max_mentees || 3} 位）
+                    </div>
+                  )}
+                </TextureCardContent>
+                <TextureSeparator />
+                <TextureCardFooter className="px-4 py-2 text-[11px]">
+                  <span className="text-[var(--rgm-text-muted)] truncate">同大群可跨跑团拜师收徒</span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setShowMentorshipBindModal(true);
+                    }}
+                    className="font-bold text-emerald-500 hover:underline shrink-0 cursor-pointer"
+                  >
+                    + 结对 ›
+                  </button>
+                </TextureCardFooter>
+              </TextureCard>
+
+              {/* 5. 约跑活动 */}
+              <TextureCard
+                role="button"
+                tabIndex={0}
+                onClick={() => openTeamModule("events")}
+                onKeyDown={(e) => handleTeamCardKeyDown(e, "events")}
+                className={teamCardCls}
+                innerClassName={teamCardInnerCls}
+              >
+                <TextureCardHeader className="px-4 py-2.5 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <h2 className="text-xs sm:text-sm font-black text-[var(--rgm-text)] truncate">
+                      🏅 约跑活动 ({events.length})
+                    </h2>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--rgm-brand-tint)] text-[#FC4C02] shrink-0 tabular-nums">
+                      进行中 {dashboardMetrics?.active_events_count || events.length || 0} 项
+                    </span>
+                  </div>
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[var(--rgm-text-muted)] shrink-0">
+                    展开详情 <Maximize2 className="w-3.5 h-3.5" />
+                  </span>
+                </TextureCardHeader>
+                <TextureSeparator />
+                <TextureCardContent className="px-4 py-2.5 flex-1 min-h-0 flex flex-col justify-center">
+                  {events.length > 0 ? (
+                    <div className="space-y-2">
+                      {events.slice(0, 2).map((evt: any) => (
+                        <div
+                          key={evt.id}
+                          className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)]"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs font-bold text-[var(--rgm-text)] truncate">
+                              {evt.title}
+                            </div>
+                            <div className="text-[10px] text-[var(--rgm-text-muted)] truncate">
+                              {evt.start_date || evt.event_date || "进行中"} ·{" "}
+                              {evt.event_type === "group_run" ? "约跑" : "挑战赛"}
+                            </div>
+                          </div>
+                          <span className="text-xs font-black text-[#FC4C02] shrink-0 tabular-nums">
+                            {evt.participant_count ?? evt.participants_count ?? 0} 人
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] p-3.5 text-center text-xs text-[var(--rgm-text-muted)]">
+                      暂无进行中的约跑活动或月度挑战赛
+                    </div>
+                  )}
+                </TextureCardContent>
+                <TextureSeparator />
+                <TextureCardFooter className="px-4 py-2 text-[11px]">
+                  <span className="text-[var(--rgm-text-muted)] truncate">支持本团约跑合练与跑量挑战</span>
+                  <span className="font-bold text-[#FC4C02] shrink-0">查看活动 ›</span>
+                </TextureCardFooter>
+              </TextureCard>
+
+              {/* 6. 教练工作台与成员运营（管理视角）/ 跑团能力与拓展（跑者视角） */}
+              {isClubManager ? (
+                <TextureCard
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => openTeamModule("coach")}
+                  onKeyDown={(e) => handleTeamCardKeyDown(e, "coach")}
+                  className={teamCardCls}
+                  innerClassName={teamCardInnerCls}
+                >
+                  <TextureCardHeader className="px-4 py-2.5 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <h2 className="text-xs sm:text-sm font-black text-[var(--rgm-text)] truncate">
+                        🧢 教练工作台 · 成员运营
+                      </h2>
+                      {pendingCritiqueCount > 0 && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--rgm-amber-tint)] text-amber-500 shrink-0 tabular-nums">
+                          {pendingCritiqueCount} 待批
+                        </span>
+                      )}
+                    </div>
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[var(--rgm-text-muted)] shrink-0">
+                      展开详情 <Maximize2 className="w-3.5 h-3.5" />
+                    </span>
+                  </TextureCardHeader>
+                  <TextureSeparator />
+                  <TextureCardContent className="px-4 py-2.5 flex-1 min-h-0 flex flex-col justify-center">
+                    <div className="grid grid-cols-2 gap-2.5 h-full max-h-[120px]">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openTeamModule("coach");
+                        }}
+                        className="p-3 rounded-xl bg-[var(--rgm-card-2)] hover:border-[#FC4C02]/45 border border-[var(--rgm-border)] text-left flex flex-col justify-between transition cursor-pointer"
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-xs font-black text-[var(--rgm-text)] truncate">🧭 教练工作台</span>
+                          <span className="text-[10px] font-bold text-[#FC4C02] shrink-0">
+                            {sortedCoachStudents.length} 学员
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-[var(--rgm-text-muted)] line-clamp-2">
+                          全景学员罗盘、周课表与 5秒连续批阅
+                        </p>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openTeamModule("president");
+                        }}
+                        className="p-3 rounded-xl bg-[var(--rgm-card-2)] hover:border-[#FC4C02]/45 border border-[var(--rgm-border)] text-left flex flex-col justify-between transition cursor-pointer"
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-xs font-black text-[var(--rgm-text)] truncate">👥 成员与运营</span>
+                          <span className="text-[10px] font-bold text-emerald-500 shrink-0">
+                            {members.length} 成员
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-[var(--rgm-text-muted)] line-clamp-2">
+                          团长驾驶舱、品牌宣传页与权限治理
+                        </p>
+                      </button>
+                    </div>
+                  </TextureCardContent>
+                  <TextureSeparator />
+                  <TextureCardFooter className="px-4 py-2 text-[11px]">
+                    <span className="text-[var(--rgm-text-muted)] truncate">
+                      当前主控：{currentClub.name}
+                    </span>
+                    <span className="font-bold text-[#FC4C02] shrink-0">进入工作台 ›</span>
+                  </TextureCardFooter>
+                </TextureCard>
+              ) : (
+                <TextureCard
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => openTeamModule("club-info")}
+                  onKeyDown={(e) => handleTeamCardKeyDown(e, "club-info")}
+                  className={teamCardCls}
+                  innerClassName={teamCardInnerCls}
+                >
+                  <TextureCardHeader className="px-4 py-2.5 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <h2 className="text-xs sm:text-sm font-black text-[var(--rgm-text)] truncate">
+                        ✨ 跑团能力与拓展
+                      </h2>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--rgm-brand-tint)] text-[#FC4C02] shrink-0">
+                        核心团员
+                      </span>
+                    </div>
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[var(--rgm-text-muted)] shrink-0">
+                      展开详情 <Maximize2 className="w-3.5 h-3.5" />
+                    </span>
+                  </TextureCardHeader>
+                  <TextureSeparator />
+                  <TextureCardContent className="px-4 py-2.5 flex-1 min-h-0 flex flex-col justify-center">
+                    <div className="grid grid-cols-2 gap-2.5 h-full max-h-[120px]">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          router.push(`/dashboard/plaza?club_id=${encodeURIComponent(currentClub.id)}`);
+                        }}
+                        className="p-3 rounded-xl bg-[var(--rgm-card-2)] hover:border-[#FC4C02]/45 border border-[var(--rgm-border)] text-left flex flex-col justify-between transition cursor-pointer"
+                      >
+                        <div className="text-xs font-black text-[var(--rgm-text)] truncate">🌐 本团宣传页</div>
+                        <p className="text-[10px] text-[var(--rgm-text-muted)] line-clamp-2">
+                          查看跑团简介、名帅风采与招募动态
+                        </p>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          router.push("/dashboard/discover");
+                        }}
+                        className="p-3 rounded-xl bg-[var(--rgm-card-2)] hover:border-[#FC4C02]/45 border border-[var(--rgm-border)] text-left flex flex-col justify-between transition cursor-pointer"
+                      >
+                        <div className="text-xs font-black text-[var(--rgm-text)] truncate">🤝 同频寻搭子</div>
+                        <p className="text-[10px] text-[var(--rgm-text-muted)] line-clamp-2">
+                          按配速与常跑地标匹配同频跑友
+                        </p>
+                      </button>
+                    </div>
+                  </TextureCardContent>
+                  <TextureSeparator />
+                  <TextureCardFooter className="px-4 py-2 text-[11px]">
+                    <span className="text-[var(--rgm-text-muted)] truncate">探索更多跑团与同频跑友</span>
+                    <span className="font-bold text-[#FC4C02] shrink-0">查看详情 ›</span>
+                  </TextureCardFooter>
+                </TextureCard>
+              )}
+            </section>
+
+            {/* ══════════════════════════════════════════════════════════════════════════
+                点击板块后的展开详情弹层（保留 100% 原有功能、图表与交互，Esc / 点击遮罩 / 切换胶囊自由浏览）
+               ══════════════════════════════════════════════════════════════════════════ */}
+            {activeTeamModule && (
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label={`${activeModuleInfo?.label || "跑团板块"}详情`}
+                onClick={closeTeamModule}
+                className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4"
+              >
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="w-full max-w-6xl max-h-[92vh] rounded-3xl bg-[var(--rgm-bg)] border border-[var(--rgm-border)] shadow-2xl flex flex-col overflow-hidden"
+                >
+                  {/* Sticky Modal Header + Switcher Pills */}
+                  <div className="px-4 sm:px-6 py-3.5 border-b border-[var(--rgm-border)] bg-[var(--rgm-card)] flex flex-col lg:flex-row lg:items-center justify-between gap-3 shrink-0">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-sm sm:text-base font-black text-[var(--rgm-text)]">
+                        {activeModuleInfo?.label || "跑团板块详情"}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={closeTeamModule}
+                        aria-label="关闭详情"
+                        className="lg:hidden p-1.5 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] text-[var(--rgm-text-muted)] hover:text-[var(--rgm-text)] cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                      {detailModuleTabs.map((mod) => (
+                        <button
+                          key={mod.id}
+                          type="button"
+                          onClick={() => openTeamModule(mod.id)}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 border transition cursor-pointer ${
+                            activeTeamModule === mod.id
+                              ? "bg-[#FC4C02] text-white border-[#FC4C02] shadow-sm shadow-[#FC4C02]/20"
+                              : "bg-[var(--rgm-card-2)] border-[var(--rgm-border)] text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)]"
+                          }`}
+                        >
+                          {mod.label}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={closeTeamModule}
+                        aria-label="关闭详情"
+                        className="hidden lg:inline-flex p-1.5 ml-1 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] text-[var(--rgm-text-muted)] hover:text-[var(--rgm-text)] cursor-pointer shrink-0"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Scrollable Detail Content */}
+                  <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
+        {activeTeamModule === "org" && activeManagedOrg && (
+          <OrgManagementHub
+            activeOrg={activeManagedOrg}
+            managedOrgs={managedOrgs}
+            currentUserId={user?.id}
+            onSelectOrg={(org) => setActiveManagedOrg(org)}
+            onOpenReport={openOrgReportModalFor}
+            onOpenEvents={openOrgEventsModalFor}
+            onOpenRoster={openOrgRosterModalFor}
+            onOpenSettings={openOrgSettingsModalFor}
+            onOpenFieldRules={openOrgFieldRulesModalFor}
+            onOpenArchiveDues={(org) => setOrgArchiveDuesTarget(org)}
+          />
+        )}
+
+        {activeTeamModule === "club-info" && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <TextureCard accentTop>
+              <TextureCardHeader>
+                <h2 className="text-base font-black text-[var(--rgm-text)]">{currentClub.name}</h2>
+              </TextureCardHeader>
+              <TextureSeparator />
+              <TextureCardContent className="space-y-3 text-xs text-[var(--rgm-text-2)]">
+                <p>{currentClub.description || "精英跑者联盟，追求 PB 突破与健康长久奔跑。"}</p>
+                <p>📍 {currentClub.city || "上海"} · 共 {members.length} 位跑团成员</p>
+              </TextureCardContent>
+              <TextureSeparator />
+              <TextureCardFooter>
+                <button
+                  type="button"
+                  onClick={() => router.push(`/dashboard/plaza?club_id=${encodeURIComponent(currentClub.id)}`)}
+                  className="px-4 py-2 rounded-xl bg-[#FC4C02] text-white text-xs font-bold cursor-pointer"
+                >
+                  查看本团品牌宣传页 ›
+                </button>
+              </TextureCardFooter>
+            </TextureCard>
+            <TextureCard>
+              <TextureCardHeader>
+                <h2 className="text-base font-black text-[var(--rgm-text)]">🤝 同频寻搭子与选团展厅</h2>
+              </TextureCardHeader>
+              <TextureSeparator />
+              <TextureCardContent className="space-y-3 text-xs text-[var(--rgm-text-2)]">
+                <p>按照年龄组别、VDOT 跑力与常跑地标探索同大群或同城跑友，也能在选团展厅查看各团风采。</p>
+              </TextureCardContent>
+              <TextureSeparator />
+              <TextureCardFooter>
+                <button
+                  type="button"
+                  onClick={() => router.push("/dashboard/discover")}
+                  className="px-4 py-2 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] text-xs font-bold text-[var(--rgm-text)] cursor-pointer"
+                >
+                  进入同频寻搭子 ›
+                </button>
+                <button
+                  type="button"
+                  onClick={() => router.push("/dashboard/plaza")}
+                  className="px-4 py-2 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] text-xs font-bold text-[var(--rgm-text)] cursor-pointer"
+                >
+                  选团与名帅展厅 ›
+                </button>
+              </TextureCardFooter>
+            </TextureCard>
+          </div>
+        )}
+
+        {/* ── TAB 1A: 跑团总览与排行榜 ── */}
+        {activeTeamModule === "leaderboard" && (
+          <div className="space-y-6">
             {/* Top Stat Metrics */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
               <TextureCard>
@@ -4447,11 +5180,13 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                 </TextureCard>
               );
             })()}
+          </div>
+        )}
 
-            {/* 桌面双栏：左侧「师徒传帮带 + 英雄榜」，右侧打卡动态（主内容流） */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-              <div className="lg:col-span-5 space-y-6">
-            {/* 🥋 师徒传帮带（紧凑版，位于英雄榜上方） */}
+        {/* ── TAB 1B: 🥋 师徒传帮带 ── */}
+        {activeTeamModule === "mentorship" && (
+          <div>
+            {/* 🥋 师徒传帮带 */}
             <div className="rgm-bento-card border-emerald-500/25 rounded-3xl p-5 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <h2
@@ -4566,7 +5301,10 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                 </div>
               )}
             </div>
+          </div>
+        )}
             {/* Leaderboard Table (Distance vs Points) */}
+            {activeTeamModule === "leaderboard" && (
             <div className="rgm-bento-card rounded-3xl p-5">
               <div className="flex items-center justify-between gap-3 flex-wrap mb-4">
                 <div>
@@ -4767,9 +5505,11 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                 </div>
               )}
             </div>
+            )}
 
-              </div>
-              <div className="lg:col-span-7">
+        {/* ── TAB 1C: 🔥 打卡动态 ── */}
+        {activeTeamModule === "feed" && (
+            <div>
             {/* Recent Group Activities Feed with AI Coach Comments & Social Interaction */}
             <div className="rgm-bento-card rounded-3xl p-5 sm:p-6 space-y-5">
               <div className="flex items-center justify-between">
@@ -5184,13 +5924,11 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                 <p className="text-xs text-[var(--rgm-text-muted)] text-center py-8">暂无队员近期打卡，快去完成今日跑步吧！</p>
               )}
             </div>
-              </div>
             </div>
-          </div>
         )}
 
         {/* ── TAB 2: 👥 跑团成员与管理 ── */}
-        {activeTab === "president" && (currentRole === "owner" || currentRole === "coach" || user?.is_admin) && (
+        {activeTeamModule === "president" && (currentRole === "owner" || currentRole === "coach" || user?.is_admin) && (
           <div className="space-y-6">
             <CaptainExecutiveCockpit
               club={currentClub}
@@ -5812,7 +6550,7 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
         )}
 
         {/* ── TAB 3: 🧢 教练学员体能监控与计划罗盘 ── */}
-        {activeTab === "coach" && currentRole !== "owner" && currentRole !== "coach" && !user?.is_admin && (
+        {activeTeamModule === "coach" && currentRole !== "owner" && currentRole !== "coach" && !user?.is_admin && (
           <div className="bg-[#121215] border border-purple-500/30 rounded-3xl p-8 sm:p-12 text-center max-w-2xl mx-auto shadow-2xl space-y-5 my-4">
             <div className="w-16 h-16 rounded-3xl bg-purple-500/20 text-purple-300 flex items-center justify-center mx-auto text-3xl">
               🧢
@@ -5839,7 +6577,7 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
             </div>
           </div>
         )}
-        {activeTab === "coach" && (currentRole === "owner" || currentRole === "coach" || user?.is_admin) && (
+        {activeTeamModule === "coach" && (currentRole === "owner" || currentRole === "coach" || user?.is_admin) && (
           <div className="space-y-6">
             {/* W4.2 Mode Switcher: 学员罗盘 vs 5秒连续批阅工作台 */}
             <TextureCard>
@@ -8344,7 +9082,7 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
         )}
 
         {/* ── TAB 4: 🏆 跑团挑战赛与活动 ── */}
-        {activeTab === "events" && (
+        {activeTeamModule === "events" && (
           <div className="space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
@@ -8530,8 +9268,13 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
             </div>
           </div>
         )}
+                  </div>
+                </div>
+              </div>
+            )}
           </>
-        )}
+          );
+        })()}
       </main>
       )}
 
