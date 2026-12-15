@@ -2628,7 +2628,7 @@ async function handleAssignTemplateToMembers(asDraft: boolean, openPipelineAfter
   uni.showModal({
     title: asDraft ? "确认分配待审草案" : "确认派发并更新计划",
     content: `确定将【${tplName}】${asDraft ? "作为待审草案分配" : "正式派发并更新"}给已选的 ${cnt} 名队员吗？确认后将写入数据库。`,
-    confirmText: asDraft ? "确认分配草案" : "确认派发更新",
+    confirmText: asDraft ? "分配草案" : "确认派发",
     cancelText: "取消",
     confirmColor: "#10b981",
     success: async (mRes) => {
@@ -3219,7 +3219,7 @@ async function handleBatchGenerateDrafts(onlyWithoutPlan: boolean) {
       eligibleCount === 1
         ? `仅 1 位成员待制定 4 周周期排课草案，按 1× 标准扣除 ${batchCost} 可用积分，是否继续？`
         : `将为跑团${onlyWithoutPlan ? "尚未排课的" : "全部"}队员批量制定 4 周周期待审草案（2位及以上成员整批按 2× 封顶扣除 ${batchCost} 可用积分），是否继续？`,
-    confirmText: `确认(${batchCost}分)`,
+    confirmText: "确认消费",
     cancelText: "取消",
     confirmColor: "#10b981",
     success: async (mRes) => {
@@ -3376,7 +3376,7 @@ function closePlanModal() {
     uni.showModal({
       title: "放弃未确认的排课更改？",
       content: "当前排课或调课仅处于预览状态，尚未点击「确认派发/更新」，直接关闭将不会写入数据库。确认放弃并关闭吗？",
-      confirmText: "放弃并关闭",
+      confirmText: "放弃关闭",
       cancelText: "继续确认",
       confirmColor: "#ef4444",
       success: (mRes) => {
@@ -3407,7 +3407,7 @@ async function handleGenerateSingleDraft() {
     uni.showModal({
       title: "确认消费积分制定周期草案",
       content: `为学员制定 ${genWeeks.value} 周周期训练计划草案（单人 1×）将扣除教练可用积分 ${cost} 分，是否继续？`,
-      confirmText: `确认(${cost}分)`,
+      confirmText: "确认消费",
       cancelText: "取消",
       confirmColor: "#FC4C02",
       success: (res) => resolve(Boolean(res.confirm)),
@@ -3702,7 +3702,7 @@ async function handlePublishPlan(jumpNext = false) {
     title: isDraft ? "确认派发训练计划" : "确认更新训练计划",
     content: `确定将《${editPlanTitle.value || planObj.title}》正式${isDraft ? "派发" : "更新"}给队员【${stuName}】并写入数据库生效吗？`,
     confirmText: isDraft ? "确认派发" : "确认更新",
-    cancelText: "再检查一下",
+    cancelText: "再检查下",
     confirmColor: "#10b981",
     success: async (mRes) => {
       if (!mRes.confirm) return;

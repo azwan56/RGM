@@ -1125,7 +1125,7 @@ async function confirmJoinSquad() {
       title: "已加入赛事团 ⚠️ 报名提醒",
       content:
         "加入本赛事约跑团仅用于跑友集结、配速分组与交流，并不等同于完成官方赛事报名！请务必前往官方报名链接或官方小程序完成正式报名与缴费。",
-      confirmText: hasReg ? "查看官方报名" : "我知道了",
+      confirmText: hasReg ? "查看报名" : "我知道了",
       cancelText: "稍后查看",
       showCancel: hasReg,
       success: (mRes) => {

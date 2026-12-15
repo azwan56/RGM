@@ -1392,6 +1392,7 @@ async function handleSyncToGoals() {
 }
 
 async function handleGeneratePlan() {
+  if (generatingPlan.value) return;
   trackClick("coach_generate_plan", "点击「按目标匹配周期课表」", {
     goal_type: planGoalType.value,
     weeks: planWeeksCount.value,
@@ -1417,11 +1418,15 @@ async function handleGeneratePlan() {
     uni.showModal({
       title: "确认定制周期训练计划",
       content: `定制 ${planWeeksCount.value} 周周期训练计划将扣除 ${cost} 可用积分${availablePts !== null ? `（当前可用 ${availablePts} 分）` : ""}，累计积分排行榜不受影响。每次重制都会重新扣分，模版/识图导入免费。是否继续？`,
-      confirmText: `确认消费 ${cost} 分`,
+      confirmText: "确认消费",
       cancelText: "取消",
       confirmColor: "#FC4C02",
       success: (res) => resolve(Boolean(res.confirm)),
-      fail: () => resolve(false),
+      fail: (err) => {
+        console.error("Generate plan showModal fail:", err);
+        uni.showToast({ title: "确认弹窗打开失败，请重试", icon: "none" });
+        resolve(false);
+      },
     });
   });
   if (!confirmed) return;

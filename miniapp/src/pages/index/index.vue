@@ -3733,12 +3733,12 @@ async function executeCloudSync(
           : bMode === "huawei"
           ? "华为手表"
           : "Apple Watch");
-      const howTo = `因微信小程序无法直接读取手机本地「苹果健康 / 华为运动健康 / Suunto App」数据库，推荐直接截取「苹果健康 → 所有已记录的数据」列表图或单次跑步截图，点击【📸 选截图导入】一键批量识别入库！`;
+      const howTo = `因微信小程序无法直接读取手机本地「苹果健康 / 华为运动健康 / Suunto App」数据库，推荐直接截取「苹果健康 → 所有已记录的数据」列表图或单次跑步截图，点击【选图导入】一键批量识别入库！`;
       uni.showModal({
         title: `如何导入 ${bLabel} 跑步数据`,
         content: howTo,
-        cancelText: "稍后(跳过)",
-        confirmText: "📸 选截图导入",
+        cancelText: "稍后再说",
+        confirmText: "选图导入",
         success: async (mRes) => {
           if (mRes.confirm) {
             await triggerWechatScreenshotImport(uid, bMode, bLabel);

@@ -1549,7 +1549,7 @@ async function handleJoinGroupRun(evt: any) {
     uni.showModal({
       title: "🎉 报名成功！",
       content: `您已成功加入【${evt.title}】！\n⏰ 时间：${formatMeetTime(evt.meet_time || evt.start_date)}\n📍 地点：${evt.location || '跑团集合点'}\n\n是否立即将约跑添加到手机系统日历（支持提前30分钟响铃提醒）？`,
-      confirmText: "同步到日历",
+      confirmText: "同步日历",
       cancelText: "稍后设置",
       success: (mRes) => {
         if (mRes.confirm) {

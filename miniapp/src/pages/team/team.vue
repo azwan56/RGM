@@ -6315,7 +6315,7 @@ async function handleSubmitCreateClub() {
     uni.showModal({
       title: "确认消费积分创建跑团",
       content: `创建跑团「${name}」将扣除 ${ptsCost} 可用积分（当前可用 ${availPts} 分），累计积分榜不受影响。是否继续？`,
-      confirmText: `消费${ptsCost}分创建`,
+      confirmText: "确认创建",
       confirmColor: "#fc4c02",
       success: (mRes) => resolve(Boolean(mRes.confirm)),
       fail: () => resolve(false),
@@ -8485,7 +8485,7 @@ async function handleSetPrimaryClub(clubId: string) {
     content: isFirst
       ? "每个跑友全局仅有一个主跑团（纳入大群分团 PK 与默认战报统计）。首次切换后需等待 7 天才可再次切换，此后每次冷却 30 天。是否确认？"
       : "确认切换您的主跑团？切换后需等待 30 天方可再次变更。",
-    confirmText: "设为主跑团",
+    confirmText: "设为主团",
     confirmColor: "#fc4c02",
     success: async (mRes) => {
       if (!mRes.confirm) return;
@@ -9671,7 +9671,7 @@ async function handleAcceptClubInvite(e?: any) {
       uni.showModal({
         title: "大群资料已逾期",
         content: String(msg),
-        confirmText: "去补齐资料",
+        confirmText: "补齐资料",
         cancelText: "稍后",
         success: async (sm) => {
           if (sm.confirm) {
@@ -9746,7 +9746,7 @@ async function handleJoinClub(e?: any) {
         title: "大群认证提示",
         content: msg,
         showCancel: false,
-        confirmText: "去实名登记"
+        confirmText: "实名登记"
       });
     } else {
       uni.showToast({ title: msg, icon: "none" });
@@ -10130,7 +10130,7 @@ async function confirmJoinSquad() {
       title: "已加入赛事团 ⚠️ 报名提醒",
       content:
         "加入本赛事约跑团仅用于跑友集结与配速交流，并不等同于完成官方赛事报名！请务必前往官方报名链接或官方小程序完成正式报名与缴费。",
-      confirmText: hasReg ? "查看官方报名" : "我知道了",
+      confirmText: hasReg ? "查看报名" : "我知道了",
       cancelText: "稍后查看",
       showCancel: hasReg,
       success: (mRes) => {
@@ -10638,7 +10638,7 @@ async function handleJoinGroupRun(evt: any) {
     uni.showModal({
       title: "🎉 报名成功！",
       content: `已成功加入【${evt.title}】！\n已在小程序通知中心为您开启提醒。\n\n是否立即将约跑添加到手机系统日历（支持提前30分钟响铃闹钟）？`,
-      confirmText: "同步到日历",
+      confirmText: "同步日历",
       cancelText: "稍后设置",
       success: (mRes) => {
         if (mRes.confirm) {

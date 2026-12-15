@@ -1170,7 +1170,7 @@ function showPostJoinRegWarningModal() {
     title: "已加入约跑 ⚠️ 官方报名提醒",
     content:
       "请注意：加入本赛事约跑/集结活动并不等同于完成官方赛事报名！请务必通过官方报名链接或官方小程序完成正式报名与缴费。",
-    confirmText: hasReg ? "查看官方报名" : "我知道了",
+    confirmText: hasReg ? "查看报名" : "我知道了",
     cancelText: "稍后查看",
     showCancel: hasReg,
     success: (mRes) => {
@@ -1761,7 +1761,7 @@ async function handleOneTapJoin() {
         uni.showModal({
           title: "🎉 已入团并报名约跑！",
           content: "绑定运动手表后，跑步数据将自动同步到跑团榜单与约跑打卡，是否现在去绑定？",
-          confirmText: "去绑定手表",
+          confirmText: "绑定手表",
           cancelText: "稍后再绑",
           success: (mRes) => {
             if (mRes.confirm) {
@@ -2654,7 +2654,7 @@ function savePosterToAlbum() {
         title: "🎉 海报已保存到手机相册",
         content: "朋友圈配文也已自动复制！现在打开微信朋友圈，从相册选择刚保存的海报并粘贴文字即可发布。",
         showCancel: false,
-        confirmText: "去发朋友圈",
+        confirmText: "去朋友圈",
       });
     },
     fail: () => {
