@@ -20,7 +20,7 @@ const config: Config = {
         }
       },
       animation: {
-        aurora: "aurora 60s linear infinite",
+        aurora: "aurora 22s linear infinite",
       },
       keyframes: {
         aurora: {

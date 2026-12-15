@@ -8,6 +8,7 @@ import ComplianceFooter from "@/components/ComplianceFooter";
 import { supabase } from "@/lib/supabase";
 import apiClient from "@/lib/apiClient";
 import { showToast } from "@/components/ui/UiFeedbackProvider";
+import { BorderBeam } from "@/components/ui/border-beam";
 import GarminConnectModal from "@/components/GarminConnectModal";
 import RouteMapPreview from "@/components/RouteMapPreview";
 import OrgRequirementModal, { OrgReminderInfo } from "@/components/OrgRequirementModal";
@@ -975,7 +976,14 @@ export default function DashboardPage() {
           {/* ── LEFT COLUMN (7 cols): 训练与周期课表中心 ── */}
           <div className="lg:col-span-7 space-y-6">
             {/* 卡片 A：今日训练处方 Hero Card（视觉重心聚焦，收拢教练批注与诊断） */}
-            <div className="rgm-hero-prescription border rounded-[28px] p-6 sm:p-7 space-y-5">
+            <div className="rgm-hero-prescription relative overflow-hidden border rounded-[28px] p-6 sm:p-7 space-y-5">
+              <BorderBeam
+                size={240}
+                duration={9}
+                borderWidth={2}
+                colorFrom="#FC4C02"
+                colorTo="#fb923c"
+              />
               {todayWorkout ? (
                 <>
                   <div className="flex items-center justify-between gap-3 flex-wrap">

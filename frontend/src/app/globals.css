@@ -928,11 +928,72 @@ html.theme-light .rgm-org-tile-tag.is-ok {
 }
 
 .rgm-bento-card {
+  position: relative;
   background-color: var(--rgm-card);
   border: 1px solid var(--rgm-border);
   border-radius: 16px;
+  transition: border-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+.rgm-bento-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.28s ease;
+  background: radial-gradient(
+    280px circle at var(--rgm-mx, -999px) var(--rgm-my, -999px),
+    rgba(252, 76, 2, 0.14),
+    transparent 72%
+  );
+}
+
+.rgm-bento-card:hover {
+  border-color: rgba(252, 76, 2, 0.32);
+}
+
+.rgm-bento-card:hover::after {
+  opacity: 1;
 }
 
 html.theme-light .rgm-bento-card {
   box-shadow: 0 8px 24px -6px rgba(15, 23, 42, 0.045), 0 2px 6px -1px rgba(15, 23, 42, 0.025);
+}
+
+html.theme-light .rgm-bento-card::after {
+  background: radial-gradient(
+    280px circle at var(--rgm-mx, -999px) var(--rgm-my, -999px),
+    rgba(252, 76, 2, 0.09),
+    transparent 72%
+  );
+}
+
+.rgm-global-stage > div.min-h-screen,
+.rgm-global-stage > div > div.min-h-screen {
+  background-color: transparent !important;
+}
+
+@keyframes rgm-blur-fade-in {
+  0% {
+    opacity: 0;
+    transform: translateY(14px);
+    filter: blur(7px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+}
+
+.rgm-route-enter main {
+  animation: rgm-blur-fade-in 0.52s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rgm-route-enter main {
+    animation: none;
+  }
 }

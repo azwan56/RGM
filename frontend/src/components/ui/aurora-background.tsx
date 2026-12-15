@@ -30,19 +30,33 @@ export const AuroraBackground = ({
           style={
             {
               "--rgm-aurora":
-                "repeating-linear-gradient(100deg,#fc4c02_10%,#fb923c_16%,#38bdf8_22%,#10b981_28%,#fc4c02_34%)",
+                "repeating-linear-gradient(110deg,#fc4c02_0%,#fb923c_12%,#f59e0b_20%,#38bdf8_34%,#10b981_48%,#fc4c02_60%)",
               "--rgm-dark-stripe":
-                "repeating-linear-gradient(100deg,#0b0b0e_0%,#0b0b0e_7%,transparent_10%,transparent_12%,#0b0b0e_16%)",
+                "repeating-linear-gradient(110deg,#0b0b0e_0%,#0b0b0e_6%,transparent_11%,transparent_24%,#0b0b0e_30%)",
               "--rgm-light-stripe":
-                "repeating-linear-gradient(100deg,#f6f8fa_0%,#f6f8fa_7%,transparent_10%,transparent_12%,#f6f8fa_16%)",
+                "repeating-linear-gradient(110deg,#f6f8fa_0%,#f6f8fa_6%,transparent_11%,transparent_24%,#f6f8fa_30%)",
             } as React.CSSProperties
           }
         >
           <div
+            className="pointer-events-none absolute inset-0 opacity-100 [.theme-light_&]:opacity-0"
+            style={{
+              backgroundImage:
+                "radial-gradient(ellipse 68% 54% at 30% 15%, rgba(252,76,2,0.20), transparent 65%), radial-gradient(ellipse 56% 48% at 52% 28%, rgba(56,189,248,0.12), transparent 70%)",
+            }}
+          />
+          <div
+            className="pointer-events-none absolute inset-0 opacity-0 [.theme-light_&]:opacity-100"
+            style={{
+              backgroundImage:
+                "radial-gradient(ellipse 68% 54% at 30% 15%, rgba(252,76,2,0.12), transparent 65%), radial-gradient(ellipse 56% 48% at 52% 28%, rgba(56,189,248,0.10), transparent 70%)",
+            }}
+          />
+          <div
             className={cn(
-              `pointer-events-none absolute -inset-[10px] opacity-[0.22] blur-[18px] will-change-transform [background-image:var(--rgm-dark-stripe),var(--rgm-aurora)] [background-position:50%_50%,50%_50%] [background-size:300%,_200%] [.theme-light_&]:opacity-[0.14] [.theme-light_&]:[background-image:var(--rgm-light-stripe),var(--rgm-aurora)] after:absolute after:inset-0 after:animate-aurora after:opacity-75 after:[background-attachment:fixed] after:[background-image:var(--rgm-dark-stripe),var(--rgm-aurora)] after:[background-size:200%,_100%] after:content-[""] [.theme-light_&]:after:[background-image:var(--rgm-light-stripe),var(--rgm-aurora)] motion-reduce:after:animate-none`,
+              `pointer-events-none absolute -inset-[10px] opacity-[0.55] blur-[24px] will-change-transform [background-image:var(--rgm-dark-stripe),var(--rgm-aurora)] [background-position:50%_50%,50%_50%] [background-size:300%,_200%] [.theme-light_&]:opacity-[0.38] [.theme-light_&]:[background-image:var(--rgm-light-stripe),var(--rgm-aurora)] after:absolute after:inset-0 after:animate-aurora after:opacity-80 after:mix-blend-screen after:[background-attachment:fixed] after:[background-image:var(--rgm-dark-stripe),var(--rgm-aurora)] after:[background-size:200%,_100%] after:content-[""] [.theme-light_&]:after:mix-blend-multiply [.theme-light_&]:after:[background-image:var(--rgm-light-stripe),var(--rgm-aurora)] motion-reduce:after:animate-none`,
               showRadialGradient &&
-                `[mask-image:radial-gradient(ellipse_at_85%_10%,black_15%,transparent_72%)]`,
+                `[mask-image:radial-gradient(ellipse_85%_68%_at_35%_12%,black_32%,rgba(0,0,0,0.45)_65%,transparent_100%)]`,
             )}
           />
         </div>

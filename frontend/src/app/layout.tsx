@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import UiFeedbackProvider from "@/components/ui/UiFeedbackProvider";
+import { GlobalEffectsShell } from "@/components/ui/GlobalEffectsShell";
 
 export const viewport: Viewport = {
   themeColor: [
@@ -37,9 +38,7 @@ export default function RootLayout({
       </head>
       <body className="antialiased min-h-screen bg-[var(--rgm-bg)] text-[var(--rgm-text)]">
         <UiFeedbackProvider>
-          <div className="min-h-screen bg-[var(--rgm-bg)] text-[var(--rgm-text)] transition-colors duration-200">
-            {children}
-          </div>
+          <GlobalEffectsShell>{children}</GlobalEffectsShell>
         </UiFeedbackProvider>
       </body>
     </html>
