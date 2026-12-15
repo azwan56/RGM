@@ -1612,22 +1612,22 @@ const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
               className="h-[238px] max-md:h-auto max-md:min-h-[210px] cursor-pointer transition-transform duration-200 hover:-translate-y-0.5 motion-reduce:hover:translate-y-0"
               innerClassName="h-full flex flex-col"
             >
-              <TextureCardHeader className="px-4 py-3 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
+              <TextureCardHeader className="px-4 py-2.5 flex items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1.5 min-w-0">
                   <div className="w-7 h-7 rounded-xl bg-amber-500/15 text-amber-400 flex items-center justify-center shrink-0">
                     <Award className="w-4 h-4" />
                   </div>
-                  <span className="text-sm font-black text-[var(--rgm-text)] truncate">准入合规 & 实名保险箱</span>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 shrink-0">
+                  <span className="text-[13px] font-black text-[var(--rgm-text)] truncate">准入合规 & 实名</span>
+                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 shrink-0">
                     实名 {piiFilledCount}/4
                   </span>
                 </div>
                 <span className="text-[11px] font-semibold text-[var(--rgm-text-muted)] inline-flex items-center gap-1 shrink-0">
-                  展开详情 <Maximize2 className="w-3 h-3" />
+                  展开 <Maximize2 className="w-3 h-3" />
                 </span>
               </TextureCardHeader>
               <TextureSeparator />
-              <TextureCardContent className="px-4 py-3 flex-1 min-h-0 flex flex-col justify-between gap-2 overflow-hidden">
+              <TextureCardContent className="px-4 py-2 flex-1 min-h-0 flex flex-col justify-between gap-1.5 overflow-hidden">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-bold text-[var(--rgm-text-muted)] truncate">
                     {userOrgs && userOrgs.length > 0
@@ -1652,9 +1652,9 @@ const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
                     { label: "出生年月", val: showDob ? dateOfBirth || "未填写" : dateOfBirth ? `${dateOfBirth.slice(0, 4)}-**-**` : "未填写" },
                     { label: "证件编号", val: showIdCard ? idCard || "未填写" : maskValue(idCard, 3, 2) },
                   ].map((row) => (
-                    <div key={row.label} className="px-2.5 py-1.5 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] min-w-0">
+                    <div key={row.label} className="px-2.5 py-1 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] min-w-0 leading-tight">
                       <div className="text-[10px] text-[var(--rgm-text-muted)]">{row.label}</div>
-                      <div className="text-[11px] font-bold text-[var(--rgm-text)] font-mono truncate">{row.val}</div>
+                      <div className="text-[11px] font-bold text-[var(--rgm-text)] font-mono truncate mt-0.5">{row.val}</div>
                     </div>
                   ))}
                 </div>
@@ -1676,18 +1676,18 @@ const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
               className="h-[238px] max-md:h-auto max-md:min-h-[210px] cursor-pointer transition-transform duration-200 hover:-translate-y-0.5 motion-reduce:hover:translate-y-0"
               innerClassName="h-full flex flex-col"
             >
-              <TextureCardHeader className="px-4 py-3 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
+              <TextureCardHeader className="px-4 py-2.5 flex items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1.5 min-w-0">
                   <div className="w-7 h-7 rounded-xl bg-blue-500/15 text-blue-400 flex items-center justify-center shrink-0">
                     <Watch className="w-4 h-4" />
                   </div>
-                  <span className="text-sm font-black text-[var(--rgm-text)] truncate">双平台手表直连</span>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-500/15 text-blue-400 border border-blue-500/30 shrink-0">
+                  <span className="text-[13px] font-black text-[var(--rgm-text)] truncate">双平台手表直连</span>
+                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-500/15 text-blue-400 border border-blue-500/30 shrink-0">
                     已连 {connectedWatchCount}/2
                   </span>
                 </div>
                 <span className="text-[11px] font-semibold text-[var(--rgm-text-muted)] inline-flex items-center gap-1 shrink-0">
-                  展开详情 <Maximize2 className="w-3 h-3" />
+                  展开 <Maximize2 className="w-3 h-3" />
                 </span>
               </TextureCardHeader>
               <TextureSeparator />
@@ -1778,18 +1778,18 @@ const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
               className="h-[238px] max-md:h-auto max-md:min-h-[210px] cursor-pointer transition-transform duration-200 hover:-translate-y-0.5 motion-reduce:hover:translate-y-0"
               innerClassName="h-full flex flex-col"
             >
-              <TextureCardHeader className="px-4 py-3 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
+              <TextureCardHeader className="px-4 py-2.5 flex items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1.5 min-w-0">
                   <div className="w-7 h-7 rounded-xl bg-orange-500/15 text-[#FC4C02] flex items-center justify-center shrink-0">
                     <Target className="w-4 h-4" />
                   </div>
-                  <span className="text-sm font-black text-[var(--rgm-text)] truncate">跑量规划 & 赛事目标</span>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#FC4C02]/15 text-[#FC4C02] border border-[#FC4C02]/30 shrink-0">
+                  <span className="text-[13px] font-black text-[var(--rgm-text)] truncate">跑量与赛事目标</span>
+                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-[#FC4C02]/15 text-[#FC4C02] border border-[#FC4C02]/30 shrink-0">
                     {annualPlanKm} km
                   </span>
                 </div>
                 <span className="text-[11px] font-semibold text-[var(--rgm-text-muted)] inline-flex items-center gap-1 shrink-0">
-                  展开详情 <Maximize2 className="w-3 h-3" />
+                  展开 <Maximize2 className="w-3 h-3" />
                 </span>
               </TextureCardHeader>
               <TextureSeparator />
@@ -1861,18 +1861,18 @@ const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
               className="h-[238px] max-md:h-auto max-md:min-h-[210px] cursor-pointer transition-transform duration-200 hover:-translate-y-0.5 motion-reduce:hover:translate-y-0"
               innerClassName="h-full flex flex-col"
             >
-              <TextureCardHeader className="px-4 py-3 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
+              <TextureCardHeader className="px-4 py-2.5 flex items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1.5 min-w-0">
                   <div className="w-7 h-7 rounded-xl bg-emerald-500/15 text-emerald-400 flex items-center justify-center shrink-0">
                     <Shield className="w-4 h-4" />
                   </div>
-                  <span className="text-sm font-black text-[var(--rgm-text)] truncate">4 档评语隐私授权</span>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 shrink-0">
+                  <span className="text-[13px] font-black text-[var(--rgm-text)] truncate">4 档评语隐私授权</span>
+                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 shrink-0">
                     {critiqueVisSummary}
                   </span>
                 </div>
                 <span className="text-[11px] font-semibold text-[var(--rgm-text-muted)] inline-flex items-center gap-1 shrink-0">
-                  展开详情 <Maximize2 className="w-3 h-3" />
+                  展开 <Maximize2 className="w-3 h-3" />
                 </span>
               </TextureCardHeader>
               <TextureSeparator />
@@ -1928,18 +1928,18 @@ const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
               className="h-[238px] max-md:h-auto max-md:min-h-[210px] cursor-pointer transition-transform duration-200 hover:-translate-y-0.5 motion-reduce:hover:translate-y-0"
               innerClassName="h-full flex flex-col"
             >
-              <TextureCardHeader className="px-4 py-3 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
+              <TextureCardHeader className="px-4 py-2.5 flex items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1.5 min-w-0">
                   <div className="w-7 h-7 rounded-xl bg-rose-500/15 text-rose-400 flex items-center justify-center shrink-0">
                     <Lock className="w-4 h-4" />
                   </div>
-                  <span className="text-sm font-black text-[var(--rgm-text)] truncate">轨迹心率保密 & 清理</span>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] text-[var(--rgm-text-2)] shrink-0">
+                  <span className="text-[13px] font-black text-[var(--rgm-text)] truncate">轨迹心率保密与清理</span>
+                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] text-[var(--rgm-text-2)] shrink-0">
                     {hideGpsRoute || hideBiometrics ? "保密开启" : "团友可见"}
                   </span>
                 </div>
                 <span className="text-[11px] font-semibold text-[var(--rgm-text-muted)] inline-flex items-center gap-1 shrink-0">
-                  展开详情 <Maximize2 className="w-3 h-3" />
+                  展开 <Maximize2 className="w-3 h-3" />
                 </span>
               </TextureCardHeader>
               <TextureSeparator />
@@ -1994,18 +1994,18 @@ const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
               className="h-[238px] max-md:h-auto max-md:min-h-[210px] cursor-pointer transition-transform duration-200 hover:-translate-y-0.5 motion-reduce:hover:translate-y-0"
               innerClassName="h-full flex flex-col"
             >
-              <TextureCardHeader className="px-4 py-3 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
+              <TextureCardHeader className="px-4 py-2.5 flex items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1.5 min-w-0">
                   <div className="w-7 h-7 rounded-xl bg-purple-500/15 text-purple-400 flex items-center justify-center shrink-0">
                     <User className="w-4 h-4" />
                   </div>
-                  <span className="text-sm font-black text-[var(--rgm-text)] truncate">实名与生理参数表单</span>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-500/15 text-purple-300 border border-purple-500/30 shrink-0">
+                  <span className="text-[13px] font-black text-[var(--rgm-text)] truncate">实名与生理参数表单</span>
+                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-purple-500/15 text-purple-300 border border-purple-500/30 shrink-0">
                     生理 {bodyFilledCount}/6
                   </span>
                 </div>
                 <span className="text-[11px] font-semibold text-[var(--rgm-text-muted)] inline-flex items-center gap-1 shrink-0">
-                  展开详情 <Maximize2 className="w-3 h-3" />
+                  展开 <Maximize2 className="w-3 h-3" />
                 </span>
               </TextureCardHeader>
               <TextureSeparator />
