@@ -23,6 +23,14 @@ export function GlobalEffectsShell({
     pathname.startsWith("/join");
 
   useEffect(() => {
+    if (
+      typeof window === "undefined" ||
+      !window.matchMedia?.("(hover: hover) and (pointer: fine)").matches ||
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+    ) {
+      return;
+    }
+
     let activeCard: HTMLElement | null = null;
     let rafId = 0;
     let pendingEvent: PointerEvent | null = null;
@@ -40,7 +48,8 @@ export function GlobalEffectsShell({
       if (!e) return;
 
       const target = e.target as Element | null;
-      const card = target?.closest?.(".rgm-bento-card") as HTMLElement | null;
+      const rawCard = target?.closest?.(".rgm-bento-card") as HTMLElement | null;
+      const card = rawCard?.hasAttribute("data-spotlight-card") ? null : rawCard;
 
       if (activeCard && activeCard !== card) {
         clearCard(activeCard);
@@ -56,6 +65,7 @@ export function GlobalEffectsShell({
     };
 
     const handlePointerMove = (e: PointerEvent) => {
+      if (e.pointerType !== "mouse") return;
       pendingEvent = e;
       if (!rafId) {
         rafId = window.requestAnimationFrame(flush);

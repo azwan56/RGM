@@ -10,6 +10,7 @@ import apiClient from "@/lib/apiClient";
 import { showToast } from "@/components/ui/UiFeedbackProvider";
 import { AuroraBackground } from "@/components/ui/aurora-background";
 import { BorderBeam } from "@/components/ui/border-beam";
+import { CardSpotlight } from "@/components/ui/card-spotlight";
 import GarminConnectModal from "@/components/GarminConnectModal";
 import RouteMapPreview from "@/components/RouteMapPreview";
 import OrgRequirementModal, { OrgReminderInfo } from "@/components/OrgRequirementModal";
@@ -789,7 +790,9 @@ export default function DashboardPage() {
   const activeModuleMeta = DASHBOARD_MODULES.find((m) => m.id === activeModule) || null;
   const activeTodayTitle = todayWorkout?.title || "今日暂无专属课表";
   const activeGoalCardClass =
-    "h-[248px] max-md:h-auto max-md:min-h-[220px] flex flex-col justify-between p-4 sm:p-5 rounded-[22px] bg-[var(--rgm-card)] border border-[var(--rgm-border)] cursor-pointer text-left transition motion-reduce:transition-none hover:border-[#FC4C02]/50 hover:shadow-lg min-w-0";
+    "h-[248px] max-md:h-auto max-md:min-h-[220px] rounded-[22px] bg-[var(--rgm-card)] border border-[var(--rgm-border)] cursor-pointer text-left transition motion-reduce:transition-none hover:border-[#FC4C02]/45 hover:shadow-lg min-w-0";
+  const activeGoalCardContentClass =
+    "flex flex-col justify-between p-4 sm:p-5 h-full min-w-0";
 
   return (
     <AuroraBackground variant="dashboard" className="min-h-screen">
@@ -1027,12 +1030,16 @@ export default function DashboardPage() {
           className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4"
         >
           {/* 1. 今日核心处方 */}
-          <div
+          <CardSpotlight
             role="button"
             tabIndex={0}
             onClick={() => setActiveModule("prescription")}
             onKeyDown={(e) => handleModuleCardKeyDown(e, "prescription")}
-            className={`${activeGoalCardClass} rgm-hero-prescription relative overflow-hidden`}
+            className={`${activeGoalCardClass} rgm-hero-prescription`}
+            contentClassName={activeGoalCardContentClass}
+            radius={340}
+            color="rgba(252, 76, 2, 0.14)"
+            borderColor="rgba(252, 76, 2, 0.48)"
           >
             <BorderBeam
               size={220}
@@ -1097,15 +1104,19 @@ export default function DashboardPage() {
                 {todayWorkout ? "调课 ›" : "去生成 ›"}
               </Link>
             </div>
-          </div>
+          </CardSpotlight>
 
           {/* 2. 周期跑量与备赛目标 */}
-          <div
+          <CardSpotlight
             role="button"
             tabIndex={0}
             onClick={() => setActiveModule("goals")}
             onKeyDown={(e) => handleModuleCardKeyDown(e, "goals")}
             className={`${activeGoalCardClass} rgm-bento-card`}
+            contentClassName={activeGoalCardContentClass}
+            radius={320}
+            color="rgba(252, 76, 2, 0.13)"
+            borderColor="rgba(252, 76, 2, 0.42)"
           >
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-sm sm:text-base font-black text-[var(--rgm-text)] truncate">
@@ -1198,15 +1209,19 @@ export default function DashboardPage() {
                   : `日均 ${weeklyProgress.daily_required_km ?? 0}km`}
               </span>
             </div>
-          </div>
+          </CardSpotlight>
 
           {/* 3. 跑力罗盘与生理恢复 */}
-          <div
+          <CardSpotlight
             role="button"
             tabIndex={0}
             onClick={() => setActiveModule("readiness")}
             onKeyDown={(e) => handleModuleCardKeyDown(e, "readiness")}
             className={`${activeGoalCardClass} rgm-bento-card`}
+            contentClassName={activeGoalCardContentClass}
+            radius={320}
+            color="rgba(56, 189, 248, 0.13)"
+            borderColor="rgba(56, 189, 248, 0.42)"
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
@@ -1270,15 +1285,19 @@ export default function DashboardPage() {
                   : scienceData?.current_tsb ?? 0}
               </span>
             </div>
-          </div>
+          </CardSpotlight>
 
           {/* 4. 本周 7 日微周期 */}
-          <div
+          <CardSpotlight
             role="button"
             tabIndex={0}
             onClick={() => setActiveModule("week")}
             onKeyDown={(e) => handleModuleCardKeyDown(e, "week")}
             className={`${activeGoalCardClass} rgm-bento-card`}
+            contentClassName={activeGoalCardContentClass}
+            radius={320}
+            color="rgba(252, 76, 2, 0.12)"
+            borderColor="rgba(252, 76, 2, 0.40)"
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
@@ -1370,15 +1389,19 @@ export default function DashboardPage() {
                 </div>
               </>
             )}
-          </div>
+          </CardSpotlight>
 
           {/* 5. 跑团与社交脉搏 */}
-          <div
+          <CardSpotlight
             role="button"
             tabIndex={0}
             onClick={() => setActiveModule("club")}
             onKeyDown={(e) => handleModuleCardKeyDown(e, "club")}
             className={`${activeGoalCardClass} rgm-bento-card`}
+            contentClassName={activeGoalCardContentClass}
+            radius={320}
+            color="rgba(245, 158, 11, 0.12)"
+            borderColor="rgba(245, 158, 11, 0.40)"
           >
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-sm sm:text-base font-black text-[var(--rgm-text)] truncate">
@@ -1444,15 +1467,19 @@ export default function DashboardPage() {
                 </div>
               </>
             )}
-          </div>
+          </CardSpotlight>
 
           {/* 6. 近期跑步记录 */}
-          <div
+          <CardSpotlight
             role="button"
             tabIndex={0}
             onClick={() => setActiveModule("activities")}
             onKeyDown={(e) => handleModuleCardKeyDown(e, "activities")}
             className={`${activeGoalCardClass} rgm-bento-card`}
+            contentClassName={activeGoalCardContentClass}
+            radius={320}
+            color="rgba(16, 185, 129, 0.13)"
+            borderColor="rgba(16, 185, 129, 0.42)"
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
@@ -1502,7 +1529,7 @@ export default function DashboardPage() {
               </span>
               <span className="font-bold text-amber-500">TRIMP {totalMonthTrimp}</span>
             </div>
-          </div>
+          </CardSpotlight>
         </section>
 
         {/* ══════════════════════════════════════════════════════════════════════════

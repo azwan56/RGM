@@ -954,8 +954,14 @@ html.theme-light .rgm-org-tile-tag.is-ok {
   border-color: rgba(252, 76, 2, 0.32);
 }
 
-.rgm-bento-card:hover::after {
-  opacity: 1;
+.rgm-bento-card[data-spotlight-card="true"]::after {
+  display: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .rgm-bento-card:hover::after {
+    opacity: 1;
+  }
 }
 
 html.theme-light .rgm-bento-card {
@@ -993,6 +999,9 @@ html.theme-light .rgm-bento-card::after {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .rgm-bento-card::after {
+    display: none;
+  }
   .rgm-route-enter main {
     animation: none;
   }

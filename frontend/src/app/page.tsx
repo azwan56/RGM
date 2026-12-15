@@ -9,7 +9,7 @@ import ComplianceFooter from "@/components/ComplianceFooter";
 import AuthCockpitPanel from "@/components/web3/AuthCockpitPanel";
 import { BlurFade } from "@/components/ui/blur-fade";
 import { BorderBeam } from "@/components/ui/border-beam";
-import { MagicCard } from "@/components/ui/magic-card";
+import { CardSpotlight } from "@/components/ui/card-spotlight";
 import {
   Activity,
   ArrowRight,
@@ -80,12 +80,11 @@ export default function Home() {
             {/* 3 Bento Value Cards */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <BlurFade direction="up" delay={0.18} duration={0.6} offset={20} blur="8px" className="h-full">
-                <MagicCard
+                <CardSpotlight
                   className="h-full rounded-2xl shadow-sm"
-                  gradientFrom="#FC4C02"
-                  gradientTo="#fb923c"
-                  gradientColor="rgba(252, 76, 2, 0.18)"
-                  gradientOpacity={0.95}
+                  radius={300}
+                  color="rgba(252, 76, 2, 0.14)"
+                  borderColor="rgba(252, 76, 2, 0.45)"
                 >
                   <div id="ecosystem" className="h-full p-5 space-y-3">
                     <div className="w-10 h-10 rounded-xl bg-[var(--rgm-brand-tint)] border border-[#FC4C02]/30 flex items-center justify-center text-[#FC4C02]">
@@ -102,16 +101,15 @@ export default function Home() {
                       <div className="h-full w-4/5 bg-[#FC4C02] rounded-full" />
                     </div>
                   </div>
-                </MagicCard>
+                </CardSpotlight>
               </BlurFade>
 
               <BlurFade direction="up" delay={0.28} duration={0.6} offset={20} blur="8px" className="h-full">
-                <MagicCard
+                <CardSpotlight
                   className="h-full rounded-2xl shadow-sm"
-                  gradientFrom="#38bdf8"
-                  gradientTo="#818cf8"
-                  gradientColor="rgba(56, 189, 248, 0.18)"
-                  gradientOpacity={0.95}
+                  radius={300}
+                  color="rgba(56, 189, 248, 0.14)"
+                  borderColor="rgba(56, 189, 248, 0.45)"
                 >
                   <div id="canova" className="h-full p-5 space-y-3">
                     <div className="w-10 h-10 rounded-xl bg-[var(--rgm-blue-tint)] border border-sky-500/30 flex items-center justify-center text-sky-500">
@@ -128,16 +126,15 @@ export default function Home() {
                       <div className="h-full w-3/4 bg-sky-500 rounded-full" />
                     </div>
                   </div>
-                </MagicCard>
+                </CardSpotlight>
               </BlurFade>
 
               <BlurFade direction="up" delay={0.38} duration={0.6} offset={20} blur="8px" className="h-full">
-                <MagicCard
+                <CardSpotlight
                   className="h-full rounded-2xl shadow-sm"
-                  gradientFrom="#10b981"
-                  gradientTo="#34d399"
-                  gradientColor="rgba(16, 185, 129, 0.18)"
-                  gradientOpacity={0.95}
+                  radius={300}
+                  color="rgba(16, 185, 129, 0.14)"
+                  borderColor="rgba(16, 185, 129, 0.45)"
                 >
                   <div id="clubs" className="h-full p-5 space-y-3">
                     <div className="w-10 h-10 rounded-xl bg-[var(--rgm-green-tint)] border border-emerald-500/30 flex items-center justify-center text-emerald-500">
@@ -154,7 +151,7 @@ export default function Home() {
                       <div className="h-full w-2/3 bg-emerald-500 rounded-full" />
                     </div>
                   </div>
-                </MagicCard>
+                </CardSpotlight>
               </BlurFade>
             </div>
 
