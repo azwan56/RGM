@@ -4670,7 +4670,7 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                             </div>
                           </div>
                           <div className="text-xs font-black tabular-nums text-[#FC4C02] shrink-0">
-                            {act.distance_km} km
+                            {act.distance_km ?? roundKm(act.distance_meters)} km
                           </div>
                         </div>
                       ))}
