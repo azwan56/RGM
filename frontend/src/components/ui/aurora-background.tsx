@@ -5,7 +5,7 @@ import React, { ReactNode } from "react";
 interface AuroraBackgroundProps extends React.HTMLProps<HTMLDivElement> {
   children: ReactNode;
   showRadialGradient?: boolean;
-  variant?: "default" | "rgm";
+  variant?: "default" | "rgm" | "dashboard";
 }
 
 export const AuroraBackground = ({
@@ -57,6 +57,44 @@ export const AuroraBackground = ({
               `pointer-events-none absolute -inset-[10px] opacity-[0.55] blur-[24px] will-change-transform [background-image:var(--rgm-dark-stripe),var(--rgm-aurora)] [background-position:50%_50%,50%_50%] [background-size:300%,_200%] [.theme-light_&]:opacity-[0.38] [.theme-light_&]:[background-image:var(--rgm-light-stripe),var(--rgm-aurora)] after:absolute after:inset-0 after:animate-aurora after:opacity-80 after:mix-blend-screen after:[background-attachment:fixed] after:[background-image:var(--rgm-dark-stripe),var(--rgm-aurora)] after:[background-size:200%,_100%] after:content-[""] [.theme-light_&]:after:mix-blend-multiply [.theme-light_&]:after:[background-image:var(--rgm-light-stripe),var(--rgm-aurora)] motion-reduce:after:animate-none`,
               showRadialGradient &&
                 `[mask-image:radial-gradient(ellipse_85%_68%_at_35%_12%,black_32%,rgba(0,0,0,0.45)_65%,transparent_100%)]`,
+            )}
+          />
+        </div>
+        {children}
+      </div>
+    );
+  }
+
+  if (variant === "dashboard") {
+    return (
+      <div
+        className={cn(
+          "relative overflow-x-clip bg-[var(--rgm-bg)] text-[var(--rgm-text)]",
+          className,
+        )}
+        {...props}
+      >
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
+          style={
+            {
+              "--rgm-dash-aurora-dark":
+                "repeating-linear-gradient(115deg,#7c2d12_0%,#312e81_16%,#1e3a5f_32%,#134e4a_48%,#1e293b_64%,#7c2d12_80%)",
+              "--rgm-dash-aurora-light":
+                "repeating-linear-gradient(115deg,#cbd5e1_0%,#fdba74_18%,#93c5fd_36%,#99f6e4_54%,#cbd5e1_72%)",
+              "--rgm-dash-dark-stripe":
+                "repeating-linear-gradient(115deg,#0b0b0e_0%,#0b0b0e_7%,transparent_12%,transparent_24%,#0b0b0e_30%)",
+              "--rgm-dash-light-stripe":
+                "repeating-linear-gradient(115deg,#f6f8fa_0%,#f6f8fa_7%,transparent_12%,transparent_24%,#f6f8fa_30%)",
+            } as React.CSSProperties
+          }
+        >
+          <div
+            className={cn(
+              `pointer-events-none absolute -inset-[10px] opacity-[0.30] blur-[32px] will-change-transform [background-image:var(--rgm-dash-dark-stripe),var(--rgm-dash-aurora-dark)] [background-position:50%_50%,50%_50%] [background-size:300%,_200%] [.theme-light_&]:opacity-[0.22] [.theme-light_&]:[background-image:var(--rgm-dash-light-stripe),var(--rgm-dash-aurora-light)] after:absolute after:inset-0 after:animate-aurora-slow after:opacity-75 after:mix-blend-screen after:[background-attachment:fixed] after:[background-image:var(--rgm-dash-dark-stripe),var(--rgm-dash-aurora-dark)] after:[background-size:200%,_100%] after:content-[""] [.theme-light_&]:after:mix-blend-multiply [.theme-light_&]:after:[background-image:var(--rgm-dash-light-stripe),var(--rgm-dash-aurora-light)] motion-reduce:after:animate-none`,
+              showRadialGradient &&
+                `[mask-image:radial-gradient(ellipse_90%_70%_at_50%_0%,black_25%,rgba(0,0,0,0.45)_62%,transparent_100%)]`,
             )}
           />
         </div>

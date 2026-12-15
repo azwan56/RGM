@@ -21,6 +21,7 @@ const config: Config = {
       },
       animation: {
         aurora: "aurora 22s linear infinite",
+        "aurora-slow": "aurora 55s linear infinite",
       },
       keyframes: {
         aurora: {
