@@ -31,6 +31,14 @@ import {
 } from "@/lib/raceGroupOptions";
 import { showToast, askConfirm } from "@/components/ui/UiFeedbackProvider";
 import {
+  TextureCard,
+  TextureCardHeader,
+  TextureCardContent,
+  TextureCardMeta,
+  TextureCardFooter,
+  TextureSeparator,
+} from "@/components/ui/texture-card";
+import {
   downloadCanvasAsPng,
   filterAndSortCoachStudents,
   renderClubInvitePosterCanvas,
@@ -3588,7 +3596,7 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
           </div>
         </main>
       ) : (
-        <main className="rgm-page-container py-6 space-y-6">
+        <main className="rgm-page-container py-4 space-y-4">
           {activeManagedOrg && (
             <OrgManagementHub
               activeOrg={activeManagedOrg}
@@ -3625,9 +3633,9 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
             </div>
           )}
           {/* Header with Multi-Club Selector and Actions (Figma v3.0 60-30-10 Two-Tier Layout) */}
-          <div className="flex flex-col gap-4 rgm-bento-card border-t-[3px] border-t-[#FC4C02] rounded-3xl p-5 sm:p-6">
+          <TextureCard accentTop allowOverflow>
             {/* Tier 1: Club Identity + Focused Action Cluster */}
-            <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+            <TextureCardHeader className="p-4 sm:p-5 flex flex-col lg:flex-row lg:items-start justify-between gap-4">
               <div className="flex items-start gap-4 min-w-0 flex-1">
                 <div className="shrink-0 flex flex-col items-center gap-1">
                   <img
@@ -4017,7 +4025,7 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                   </div>
                 );
               })()}
-            </div>
+            </TextureCardHeader>
 
             {/* Tier 2: Compact Collapsible Club Switcher */}
             {clubs.length > 1 && (() => {
@@ -4087,51 +4095,54 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
               ].filter((g) => g.items.length > 0);
 
               return (
-                <div className="pt-3.5 border-t border-[var(--rgm-border)] space-y-2.5">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-xs font-semibold text-[var(--rgm-text-muted)] shrink-0">
-                      切换跑团:
-                    </span>
-                    {quickClubs.map((c: any) => renderClubPill(c))}
-                    {clubs.length > MAX_QUICK_CLUBS && (
-                      <button
-                        type="button"
-                        onClick={() => setShowAllClubSwitcher((prev) => !prev)}
-                        className="px-3 py-1 rounded-xl text-xs font-bold bg-[var(--rgm-card-2)] hover:bg-[var(--rgm-card-3)] text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)] border border-[var(--rgm-border)] hover:border-[#FC4C02]/40 transition inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        {showAllClubSwitcher ? (
-                          <>
-                            收起跑团列表
-                            <ChevronUp className="w-3.5 h-3.5" />
-                          </>
-                        ) : (
-                          <>
-                            全部跑团 ({clubs.length})
-                            <ChevronDown className="w-3.5 h-3.5" />
-                          </>
-                        )}
-                      </button>
-                    )}
-                  </div>
-
-                  {showAllClubSwitcher && clubs.length > MAX_QUICK_CLUBS && (
-                    <div className="rounded-2xl bg-[var(--rgm-card-2)]/80 border border-[var(--rgm-border)] p-3.5 space-y-3">
-                      {switcherGroups.map((grp) => (
-                        <div key={grp.title} className="space-y-1.5">
-                          <div className="text-[11px] font-bold text-[var(--rgm-text-muted)]">
-                            {grp.title} ({grp.items.length})
-                          </div>
-                          <div className="flex items-center gap-2 flex-wrap">
-                            {grp.items.map((c: any) => renderClubPill(c, true))}
-                          </div>
-                        </div>
-                      ))}
+                <>
+                  <TextureSeparator />
+                  <TextureCardFooter className="flex-col items-stretch gap-2.5 px-4 sm:px-5 py-3.5">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-xs font-semibold text-[var(--rgm-text-muted)] shrink-0">
+                        切换跑团:
+                      </span>
+                      {quickClubs.map((c: any) => renderClubPill(c))}
+                      {clubs.length > MAX_QUICK_CLUBS && (
+                        <button
+                          type="button"
+                          onClick={() => setShowAllClubSwitcher((prev) => !prev)}
+                          className="px-3 py-1 rounded-xl text-xs font-bold bg-[var(--rgm-card-2)] hover:bg-[var(--rgm-card-3)] text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)] border border-[var(--rgm-border)] hover:border-[#FC4C02]/40 transition inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          {showAllClubSwitcher ? (
+                            <>
+                              收起跑团列表
+                              <ChevronUp className="w-3.5 h-3.5" />
+                            </>
+                          ) : (
+                            <>
+                              全部跑团 ({clubs.length})
+                              <ChevronDown className="w-3.5 h-3.5" />
+                            </>
+                          )}
+                        </button>
+                      )}
                     </div>
-                  )}
-                </div>
+
+                    {showAllClubSwitcher && clubs.length > MAX_QUICK_CLUBS && (
+                      <div className="rounded-2xl bg-[var(--rgm-card-2)]/80 border border-[var(--rgm-border)] p-3.5 space-y-3">
+                        {switcherGroups.map((grp) => (
+                          <div key={grp.title} className="space-y-1.5">
+                            <div className="text-[11px] font-bold text-[var(--rgm-text-muted)]">
+                              {grp.title} ({grp.items.length})
+                            </div>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              {grp.items.map((c: any) => renderClubPill(c, true))}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </TextureCardFooter>
+                </>
               );
             })()}
-          </div>
+          </TextureCard>
 
           {/* Limited-Time Race Squad Dedicated Banner */}
           {currentClub.club_type === "race_squad" && (
@@ -4349,30 +4360,50 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
           <div className="space-y-8">
             {/* Top Stat Metrics */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-              <div className="rgm-bento-card rounded-2xl p-5">
-                <span className="text-xs text-[var(--rgm-text-2)] font-medium">🏃 本月跑团总里程</span>
-                <div className="text-2xl font-black text-[var(--rgm-text)] mt-1">
-                  {dashboardMetrics?.total_month_km || "16.0"} <span className="text-xs text-[#FC4C02]">km</span>
-                </div>
-              </div>
-              <div className="rgm-bento-card rounded-2xl p-5">
-                <span className="text-xs text-[var(--rgm-text-2)] font-medium">👥 注册跑者人数</span>
-                <div className="text-2xl font-black text-[var(--rgm-text)] mt-1">
-                  {dashboardMetrics?.members_count || members.length || 1} <span className="text-xs text-[var(--rgm-text-muted)]">人</span>
-                </div>
-              </div>
-              <div className="rgm-bento-card rounded-2xl p-5">
-                <span className="text-xs text-[var(--rgm-text-2)] font-medium">🧢 认证专业教练</span>
-                <div className="text-2xl font-black text-purple-400 mt-1">
-                  {dashboardMetrics?.coaches_count || 1} <span className="text-xs text-[var(--rgm-text-muted)]">位</span>
-                </div>
-              </div>
-              <div className="rgm-bento-card rounded-2xl p-5">
-                <span className="text-xs text-[var(--rgm-text-2)] font-medium">🎯 进行中挑战赛</span>
-                <div className="text-2xl font-black text-emerald-400 mt-1">
-                  {dashboardMetrics?.active_events_count || events.length || 1} <span className="text-xs text-[var(--rgm-text-muted)]">项</span>
-                </div>
-              </div>
+              <TextureCard>
+                <TextureCardHeader className="px-4 pt-3.5 pb-2">
+                  <span className="text-xs text-[var(--rgm-text-2)] font-medium">🏃 本月跑团总里程</span>
+                </TextureCardHeader>
+                <TextureSeparator />
+                <TextureCardContent className="px-4 py-3">
+                  <div className="text-2xl font-black text-[var(--rgm-text)]">
+                    {dashboardMetrics?.total_month_km || "16.0"} <span className="text-xs text-[#FC4C02]">km</span>
+                  </div>
+                </TextureCardContent>
+              </TextureCard>
+              <TextureCard>
+                <TextureCardHeader className="px-4 pt-3.5 pb-2">
+                  <span className="text-xs text-[var(--rgm-text-2)] font-medium">👥 注册跑者人数</span>
+                </TextureCardHeader>
+                <TextureSeparator />
+                <TextureCardContent className="px-4 py-3">
+                  <div className="text-2xl font-black text-[var(--rgm-text)]">
+                    {dashboardMetrics?.members_count || members.length || 1} <span className="text-xs text-[var(--rgm-text-muted)]">人</span>
+                  </div>
+                </TextureCardContent>
+              </TextureCard>
+              <TextureCard>
+                <TextureCardHeader className="px-4 pt-3.5 pb-2">
+                  <span className="text-xs text-[var(--rgm-text-2)] font-medium">🧢 认证专业教练</span>
+                </TextureCardHeader>
+                <TextureSeparator />
+                <TextureCardContent className="px-4 py-3">
+                  <div className="text-2xl font-black text-purple-400">
+                    {dashboardMetrics?.coaches_count || 1} <span className="text-xs text-[var(--rgm-text-muted)]">位</span>
+                  </div>
+                </TextureCardContent>
+              </TextureCard>
+              <TextureCard>
+                <TextureCardHeader className="px-4 pt-3.5 pb-2">
+                  <span className="text-xs text-[var(--rgm-text-2)] font-medium">🎯 进行中挑战赛</span>
+                </TextureCardHeader>
+                <TextureSeparator />
+                <TextureCardContent className="px-4 py-3">
+                  <div className="text-2xl font-black text-emerald-400">
+                    {dashboardMetrics?.active_events_count || events.length || 1} <span className="text-xs text-[var(--rgm-text-muted)]">项</span>
+                  </div>
+                </TextureCardContent>
+              </TextureCard>
             </div>
 
             {/* W1.5: My-Rank Gap Strip */}
@@ -4385,33 +4416,35 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                   ? Math.max(0.1, Number(aheadRow.distance_km || 0) - Number(myRow.distance_km || 0)).toFixed(1)
                   : null;
               return (
-                <div className="rgm-bento-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span className="px-2.5 py-1 rounded-xl bg-[#FC4C02]/15 border border-[#FC4C02]/30 text-[#FC4C02] text-xs font-black shrink-0">
-                      {myRow ? `我的本月排名 #${myRow.rank || myIdx + 1}` : "本月暂未上榜"}
-                    </span>
-                    <div className="text-xs text-[var(--rgm-text-2)] truncate">
-                      {myRow ? (
-                        aheadRow && gapKm ? (
-                          <span>
-                            已跑 <strong className="text-[var(--rgm-text)]">{myRow.distance_km} km</strong>（目标完成 {myRow.progress_pct}%）· 距前一名「
-                            <strong className="text-[var(--rgm-text)]">{aheadRow.display_name}</strong>」仅差{" "}
-                            <strong className="text-[#FC4C02]">{gapKm} km</strong>，再跑一课即可反超！
-                          </span>
+                <TextureCard>
+                  <TextureCardMeta className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="px-2.5 py-1 rounded-xl bg-[#FC4C02]/15 border border-[#FC4C02]/30 text-[#FC4C02] text-xs font-black shrink-0">
+                        {myRow ? `我的本月排名 #${myRow.rank || myIdx + 1}` : "本月暂未上榜"}
+                      </span>
+                      <div className="text-xs text-[var(--rgm-text-2)] truncate">
+                        {myRow ? (
+                          aheadRow && gapKm ? (
+                            <span>
+                              已跑 <strong className="text-[var(--rgm-text)]">{myRow.distance_km} km</strong>（目标完成 {myRow.progress_pct}%）· 距前一名「
+                              <strong className="text-[var(--rgm-text)]">{aheadRow.display_name}</strong>」仅差{" "}
+                              <strong className="text-[#FC4C02]">{gapKm} km</strong>，再跑一课即可反超！
+                            </span>
+                          ) : (
+                            <span>
+                              🎉 领跑全团榜首！本月累计 <strong className="text-[var(--rgm-text)]">{myRow.distance_km} km</strong>，保持节奏！
+                            </span>
+                          )
                         ) : (
-                          <span>
-                            🎉 领跑全团榜首！本月累计 <strong className="text-[var(--rgm-text)]">{myRow.distance_km} km</strong>，保持节奏！
-                          </span>
-                        )
-                      ) : (
-                        <span>完成一次手表或小程序跑步同步，即可自动计入跑团英雄榜排名！</span>
-                      )}
+                          <span>完成一次手表或小程序跑步同步，即可自动计入跑团英雄榜排名！</span>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                  <span className="text-[11px] font-bold text-[var(--rgm-text-muted)] shrink-0">
-                    共 {leaderboard.length} 位团友参与本月角逐
-                  </span>
-                </div>
+                    <span className="text-[11px] font-bold text-[var(--rgm-text-muted)] shrink-0">
+                      共 {leaderboard.length} 位团友参与本月角逐
+                    </span>
+                  </TextureCardMeta>
+                </TextureCard>
               );
             })()}
 
@@ -5809,7 +5842,8 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
         {activeTab === "coach" && (currentRole === "owner" || currentRole === "coach" || user?.is_admin) && (
           <div className="space-y-6">
             {/* W4.2 Mode Switcher: 学员罗盘 vs 5秒连续批阅工作台 */}
-            <div className="rgm-bento-card p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <TextureCard>
+              <TextureCardMeta className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-center gap-2 flex-wrap">
                 <button
                   type="button"
@@ -5887,7 +5921,8 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                   </button>
                 )}
               </div>
-            </div>
+              </TextureCardMeta>
+            </TextureCard>
 
             {coachViewMode === "critique" ? (
               <BatchCritiqueCockpit

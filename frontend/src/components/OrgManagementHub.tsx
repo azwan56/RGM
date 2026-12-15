@@ -19,6 +19,12 @@ import {
   Wallet,
 } from "lucide-react";
 import { showToast } from "@/components/ui/UiFeedbackProvider";
+import {
+  TextureCard,
+  TextureCardHeader,
+  TextureCardContent,
+  TextureSeparator,
+} from "@/components/ui/texture-card";
 
 export interface OrgManagementHubProps {
   activeOrg: any;
@@ -115,9 +121,9 @@ export default function OrgManagementHub({
   if (!activeOrg) return null;
 
   return (
-    <section className="rgm-org-hub rounded-3xl p-5 sm:p-6 transition-all">
+    <TextureCard accentTop className="transition-all">
       {/* Tier 1: Full-Width Executive Header Bar */}
-      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+      <TextureCardHeader className="p-4 sm:p-5 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
         <div className="flex items-start sm:items-center gap-3.5 min-w-0">
           <div className="rgm-org-emblem w-11 h-11 sm:w-12 sm:h-12 rounded-2xl flex items-center justify-center shrink-0">
             <Landmark className="w-5 h-5 sm:w-6 sm:h-6" />
@@ -234,11 +240,14 @@ export default function OrgManagementHub({
             )}
           </button>
         </div>
-      </div>
+      </TextureCardHeader>
 
       {/* Tier 2: Balanced 6-Column Bento Action Grid */}
       {!collapsed && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3 pt-4 mt-4 border-t border-[var(--rgm-border)]">
+        <>
+          <TextureSeparator />
+          <TextureCardContent className="p-4 sm:p-5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
           {/* 1. 大群报表与分团 PK (Primary Highlight) */}
           <button
             type="button"
@@ -412,8 +421,10 @@ export default function OrgManagementHub({
               </div>
             </button>
           )}
-        </div>
+            </div>
+          </TextureCardContent>
+        </>
       )}
-    </section>
+    </TextureCard>
   );
 }

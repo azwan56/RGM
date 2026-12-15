@@ -7,6 +7,13 @@ import { supabase } from "@/lib/supabase";
 import apiClient from "@/lib/apiClient";
 import { showToast } from "@/components/ui/UiFeedbackProvider";
 import {
+  TextureCard,
+  TextureCardHeader,
+  TextureCardContent,
+  TextureCardFooter,
+  TextureSeparator,
+} from "@/components/ui/texture-card";
+import {
   Coins,
   Trophy,
   RefreshCw,
@@ -217,103 +224,137 @@ export default function PointsPage() {
     <div className="min-h-screen rgm-web3-page bg-[var(--rgm-bg)] text-[var(--rgm-text)]">
       <Navbar />
 
-      <main className="rgm-page-container py-6 space-y-6">
+      <main className="rgm-page-container py-4 space-y-4">
         {/* Top Hero Header */}
-        <div className="rgm-bento-card p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-[var(--rgm-brand-tint)] text-[#FC4C02] border border-[#FC4C02]/30">
-                <Coins className="w-3.5 h-3.5" />
-                万跑积分制 (Wanpao Points)
-              </span>
-              {summary?.points_start_date && (
-                <span className="text-[11px] font-semibold text-[var(--rgm-text-muted)]">
-                  自 {summary.points_start_date} 起计算
+        <TextureCard accentTop>
+          <TextureCardHeader className="p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-[var(--rgm-brand-tint)] text-[#FC4C02] border border-[#FC4C02]/30">
+                  <Coins className="w-3.5 h-3.5" />
+                  万跑积分制 (Wanpao Points)
                 </span>
-              )}
+                {summary?.points_start_date && (
+                  <span className="text-[11px] font-semibold text-[var(--rgm-text-muted)]">
+                    自 {summary.points_start_date} 起计算
+                  </span>
+                )}
+              </div>
+              <h1 className="text-xl sm:text-2xl font-black text-[var(--rgm-text)]">
+                我的积分账本与全站积分榜
+              </h1>
+              <p className="text-xs text-[var(--rgm-text-2)]">
+                手表跑步打卡、越野爬升加成、完赛双倍激励、首次绑表与教练点评自动入账，精确记录每一滴汗水。
+              </p>
             </div>
-            <h1 className="text-xl sm:text-2xl font-black text-[var(--rgm-text)]">
-              我的积分账本与全站积分榜
-            </h1>
-            <p className="text-xs text-[var(--rgm-text-2)]">
-              手表跑步打卡、越野爬升加成、完赛双倍激励、首次绑表与教练点评自动入账，精确记录每一滴汗水。
-            </p>
-          </div>
 
-          <div className="flex items-center gap-2.5 flex-wrap">
-            <button
-              type="button"
-              onClick={handleRecalculate}
-              disabled={recalculating || !user?.id}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#FC4C02] hover:bg-orange-600 text-white text-xs font-bold transition shadow-md shadow-[#FC4C02]/20 cursor-pointer disabled:opacity-50"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${recalculating ? "animate-spin" : ""}`} />
-              {recalculating ? "重算同步中..." : "重算同步"}
-            </button>
-            <div className="flex items-center gap-1.5 p-1 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)]">
+            <div className="flex items-center gap-2.5 flex-wrap">
               <button
                 type="button"
-                onClick={() => setActiveTab("ledger")}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                  activeTab === "ledger"
-                    ? "bg-[#FC4C02] text-white"
-                    : "text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)]"
-                }`}
+                onClick={handleRecalculate}
+                disabled={recalculating || !user?.id}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#FC4C02] hover:bg-orange-600 text-white text-xs font-bold transition shadow-md shadow-[#FC4C02]/20 cursor-pointer disabled:opacity-50"
               >
-                📒 积分明细 & 规则
+                <RefreshCw className={`w-3.5 h-3.5 ${recalculating ? "animate-spin" : ""}`} />
+                {recalculating ? "重算同步中..." : "重算同步"}
               </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab("leaderboard")}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                  activeTab === "leaderboard"
-                    ? "bg-[#FC4C02] text-white"
-                    : "text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)]"
-                }`}
-              >
-                🏆 全站积分榜
-              </button>
+              <div className="flex items-center gap-1.5 p-1 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)]">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("ledger")}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                    activeTab === "ledger"
+                      ? "bg-[#FC4C02] text-white"
+                      : "text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)]"
+                  }`}
+                >
+                  📒 积分明细 & 规则
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("leaderboard")}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                    activeTab === "leaderboard"
+                      ? "bg-[#FC4C02] text-white"
+                      : "text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)]"
+                  }`}
+                >
+                  🏆 全站积分榜
+                </button>
+              </div>
             </div>
-          </div>
-        </div>
+          </TextureCardHeader>
+        </TextureCard>
 
         {/* Summary Balance Cards */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="rgm-bento-card p-5 space-y-1">
-            <div className="text-xs font-bold text-[var(--rgm-text-muted)]">累计总积分 (Lifetime)</div>
-            <div className="text-2xl sm:text-3xl font-black text-[#FC4C02]">
-              {loadingSummary && !summary ? "--" : summary?.lifetime_points ?? 0}
-              <span className="text-xs font-bold ml-1 text-[var(--rgm-text-muted)]">分</span>
-            </div>
-            <div className="text-[11px] text-[var(--rgm-text-2)]">历史累计获得总积分</div>
-          </div>
+          <TextureCard innerClassName="flex flex-col justify-between">
+            <TextureCardHeader className="px-4 pt-3.5 pb-2">
+              <div className="text-xs font-bold text-[var(--rgm-text-muted)]">累计总积分 (Lifetime)</div>
+            </TextureCardHeader>
+            <TextureSeparator />
+            <TextureCardContent className="px-4 py-3">
+              <div className="text-2xl sm:text-3xl font-black text-[#FC4C02]">
+                {loadingSummary && !summary ? "--" : summary?.lifetime_points ?? 0}
+                <span className="text-xs font-bold ml-1 text-[var(--rgm-text-muted)]">分</span>
+              </div>
+            </TextureCardContent>
+            <TextureSeparator />
+            <TextureCardFooter className="px-4 py-2">
+              <div className="text-[11px] text-[var(--rgm-text-2)]">历史累计获得总积分</div>
+            </TextureCardFooter>
+          </TextureCard>
 
-          <div className="rgm-bento-card p-5 space-y-1">
-            <div className="text-xs font-bold text-[var(--rgm-text-muted)]">可用积分 (Available)</div>
-            <div className="text-2xl sm:text-3xl font-black text-emerald-500">
-              {loadingSummary && !summary ? "--" : summary?.available_points ?? 0}
-              <span className="text-xs font-bold ml-1 text-[var(--rgm-text-muted)]">分</span>
-            </div>
-            <div className="text-[11px] text-[var(--rgm-text-2)]">可用于荣誉勋章与权益兑换</div>
-          </div>
+          <TextureCard innerClassName="flex flex-col justify-between">
+            <TextureCardHeader className="px-4 pt-3.5 pb-2">
+              <div className="text-xs font-bold text-[var(--rgm-text-muted)]">可用积分 (Available)</div>
+            </TextureCardHeader>
+            <TextureSeparator />
+            <TextureCardContent className="px-4 py-3">
+              <div className="text-2xl sm:text-3xl font-black text-emerald-500">
+                {loadingSummary && !summary ? "--" : summary?.available_points ?? 0}
+                <span className="text-xs font-bold ml-1 text-[var(--rgm-text-muted)]">分</span>
+              </div>
+            </TextureCardContent>
+            <TextureSeparator />
+            <TextureCardFooter className="px-4 py-2">
+              <div className="text-[11px] text-[var(--rgm-text-2)]">可用于荣誉勋章与权益兑换</div>
+            </TextureCardFooter>
+          </TextureCard>
 
-          <div className="rgm-bento-card p-5 space-y-1">
-            <div className="text-xs font-bold text-[var(--rgm-text-muted)]">本月新增积分</div>
-            <div className="text-2xl sm:text-3xl font-black text-[var(--rgm-text)]">
-              {loadingSummary && !summary ? "--" : summary?.month_points ?? 0}
-              <span className="text-xs font-bold ml-1 text-[var(--rgm-text-muted)]">分</span>
-            </div>
-            <div className="text-[11px] text-[var(--rgm-text-2)]">当月跑步与奖励累计</div>
-          </div>
+          <TextureCard innerClassName="flex flex-col justify-between">
+            <TextureCardHeader className="px-4 pt-3.5 pb-2">
+              <div className="text-xs font-bold text-[var(--rgm-text-muted)]">本月新增积分</div>
+            </TextureCardHeader>
+            <TextureSeparator />
+            <TextureCardContent className="px-4 py-3">
+              <div className="text-2xl sm:text-3xl font-black text-[var(--rgm-text)]">
+                {loadingSummary && !summary ? "--" : summary?.month_points ?? 0}
+                <span className="text-xs font-bold ml-1 text-[var(--rgm-text-muted)]">分</span>
+              </div>
+            </TextureCardContent>
+            <TextureSeparator />
+            <TextureCardFooter className="px-4 py-2">
+              <div className="text-[11px] text-[var(--rgm-text-2)]">当月跑步与奖励累计</div>
+            </TextureCardFooter>
+          </TextureCard>
 
-          <div className="rgm-bento-card p-5 space-y-1">
-            <div className="text-xs font-bold text-[var(--rgm-text-muted)]">今年累计积分</div>
-            <div className="text-2xl sm:text-3xl font-black text-[var(--rgm-text)]">
-              {loadingSummary && !summary ? "--" : summary?.year_points ?? 0}
-              <span className="text-xs font-bold ml-1 text-[var(--rgm-text-muted)]">分</span>
-            </div>
-            <div className="text-[11px] text-[var(--rgm-text-2)]">本年度全部正向积分</div>
-          </div>
+          <TextureCard innerClassName="flex flex-col justify-between">
+            <TextureCardHeader className="px-4 pt-3.5 pb-2">
+              <div className="text-xs font-bold text-[var(--rgm-text-muted)]">今年累计积分</div>
+            </TextureCardHeader>
+            <TextureSeparator />
+            <TextureCardContent className="px-4 py-3">
+              <div className="text-2xl sm:text-3xl font-black text-[var(--rgm-text)]">
+                {loadingSummary && !summary ? "--" : summary?.year_points ?? 0}
+                <span className="text-xs font-bold ml-1 text-[var(--rgm-text-muted)]">分</span>
+              </div>
+            </TextureCardContent>
+            <TextureSeparator />
+            <TextureCardFooter className="px-4 py-2">
+              <div className="text-[11px] text-[var(--rgm-text-2)]">本年度全部正向积分</div>
+            </TextureCardFooter>
+          </TextureCard>
         </div>
 
         {/* Breakdown by Source Type */}

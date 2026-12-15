@@ -6,6 +6,13 @@ import Navbar from "@/components/Navbar";
 import { supabase } from "@/lib/supabase";
 import apiClient from "@/lib/apiClient";
 import { showToast, askConfirm } from "@/components/ui/UiFeedbackProvider";
+import {
+  TextureCard,
+  TextureCardHeader,
+  TextureCardContent,
+  TextureCardFooter,
+  TextureSeparator,
+} from "@/components/ui/texture-card";
 import { User, Target, Save, Heart, Shield, Award, Plus, Trash2, Zap, RefreshCw, Flame, Camera, CheckCircle2, Trophy, Clock, Image as ImageIcon, ExternalLink, X, Loader2, Eye, EyeOff, Lock, AlertTriangle, Check, BookOpen, Watch } from "lucide-react";
 
 export interface RacePlan {
@@ -1462,8 +1469,8 @@ const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
     <div className="min-h-screen rgm-web3-page bg-[var(--rgm-bg)] text-[var(--rgm-text)]">
       <Navbar />
 
-      <main className="rgm-page-container py-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+      <main className="rgm-page-container py-4 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-[var(--rgm-text)]">
               {activeTab === "bento"
@@ -1526,11 +1533,11 @@ const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
               return `${s.slice(0, keepFront)}${"*".repeat(Math.min(6, Math.max(2, s.length - keepFront - keepBack)))}${keepBack > 0 ? s.slice(-keepBack) : ""}`;
             };
             return (
-              <div className="space-y-5">
-                <div className="grid grid-cols-1 xl:grid-cols-3 gap-5 items-start">
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 items-stretch">
                   {/* ── COLUMN 1: 大群 14 天准入合规 & AES-256 实名安全区 ── */}
-                  <div className="rgm-bento-card p-5 space-y-4">
-                    <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/10">
+                  <TextureCard accentTop innerClassName="flex flex-col justify-between">
+                    <TextureCardHeader className="p-4 sm:p-5 flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <div className="p-2 rounded-xl bg-amber-500/15 text-amber-400">
                           <Award className="w-4 h-4" />
@@ -1543,8 +1550,10 @@ const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
                         实名 {piiFilledCount}/4
                       </span>
-                    </div>
+                    </TextureCardHeader>
+                    <TextureSeparator />
 
+                    <TextureCardContent className="p-4 sm:p-5 space-y-4 flex-1">
                     {/* 14-day Org Compliance Strip */}
                     <div className="space-y-2">
                       <div className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider">
@@ -1657,23 +1666,24 @@ const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
                           </div>
                         ))}
                       </div>
-
-                      <div className="flex items-center justify-between text-[11px] text-zinc-400 pt-1">
-                        <span>身体生理档案已填 {bodyFilledCount}/6 项 · VO2max {vo2max || "—"}</span>
-                        <button
-                          type="button"
-                          onClick={() => switchProfileTab("profile")}
-                          className="text-[#FC4C02] hover:underline font-bold"
-                        >
-                          编辑实名与身体参数 →
-                        </button>
-                      </div>
                     </div>
-                  </div>
+                    </TextureCardContent>
+                    <TextureSeparator />
+                    <TextureCardFooter className="px-4 sm:px-5 py-3 text-[11px] text-zinc-400">
+                      <span>身体生理档案已填 {bodyFilledCount}/6 项 · VO2max {vo2max || "—"}</span>
+                      <button
+                        type="button"
+                        onClick={() => switchProfileTab("profile")}
+                        className="text-[#FC4C02] hover:underline font-bold"
+                      >
+                        编辑实名与身体参数 →
+                      </button>
+                    </TextureCardFooter>
+                  </TextureCard>
 
                   {/* ── COLUMN 2: 手表直连同步 (Garmin/COROS) & 12 月跑量目标柱状图 ── */}
-                  <div className="rgm-bento-card p-5 space-y-4">
-                    <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/10">
+                  <TextureCard accentTop innerClassName="flex flex-col justify-between">
+                    <TextureCardHeader className="p-4 sm:p-5 flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <div className="p-2 rounded-xl bg-blue-500/15 text-blue-400">
                           <Watch className="w-4 h-4" />
@@ -1686,8 +1696,10 @@ const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-500/15 text-blue-300 border border-blue-500/30">
                         已连 {connectedWatchCount}/2
                       </span>
-                    </div>
+                    </TextureCardHeader>
+                    <TextureSeparator />
 
+                    <TextureCardContent className="p-4 sm:p-5 space-y-4 flex-1">
                     {/* Watch Connections */}
                     <div className="space-y-2">
                       <div className="p-3 rounded-2xl bg-white/[0.03] border border-white/10 flex items-center justify-between gap-2">
@@ -1812,37 +1824,38 @@ const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
                           );
                         })}
                       </div>
-
-                      {/* Inline Quick Weekly Target Save */}
-                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/10">
-                        <div className="flex items-center gap-2 text-xs text-zinc-300">
-                          <Target className="w-3.5 h-3.5 text-[#FC4C02]" />
-                          <span>常规周目标:</span>
-                          <input
-                            type="number"
-                            min={5}
-                            max={300}
-                            value={weeklyTarget}
-                            onChange={(e) => setWeeklyTarget(Number(e.target.value) || 0)}
-                            className="w-16 px-2 py-1 rounded-lg bg-[#1c1c22] border border-white/15 text-xs font-bold text-white text-center"
-                          />
-                          <span className="text-[11px] text-zinc-400">km/周</span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={handleSaveWeeklyOnly}
-                          disabled={savingWeekly}
-                          className="px-2.5 py-1 rounded-lg bg-[#FC4C02] text-white text-[11px] font-bold hover:brightness-110 transition disabled:opacity-50"
-                        >
-                          {savingWeekly ? "保存中..." : "快捷保存"}
-                        </button>
-                      </div>
                     </div>
-                  </div>
+                    </TextureCardContent>
+                    <TextureSeparator />
+                    {/* Inline Quick Weekly Target Save */}
+                    <TextureCardFooter className="px-4 sm:px-5 py-3">
+                      <div className="flex items-center gap-2 text-xs text-zinc-300">
+                        <Target className="w-3.5 h-3.5 text-[#FC4C02]" />
+                        <span>常规周目标:</span>
+                        <input
+                          type="number"
+                          min={5}
+                          max={300}
+                          value={weeklyTarget}
+                          onChange={(e) => setWeeklyTarget(Number(e.target.value) || 0)}
+                          className="w-16 px-2 py-1 rounded-lg bg-[#1c1c22] border border-white/15 text-xs font-bold text-white text-center"
+                        />
+                        <span className="text-[11px] text-zinc-400">km/周</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleSaveWeeklyOnly}
+                        disabled={savingWeekly}
+                        className="px-2.5 py-1 rounded-lg bg-[#FC4C02] text-white text-[11px] font-bold hover:brightness-110 transition disabled:opacity-50"
+                      >
+                        {savingWeekly ? "保存中..." : "快捷保存"}
+                      </button>
+                    </TextureCardFooter>
+                  </TextureCard>
 
                   {/* ── COLUMN 3: 4 档 Canova 评语授权与数据生命周期高危清理区 ── */}
-                  <div className="rgm-bento-card p-5 space-y-4">
-                    <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/10">
+                  <TextureCard accentTop innerClassName="flex flex-col justify-between">
+                    <TextureCardHeader className="p-4 sm:p-5 flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <div className="p-2 rounded-xl bg-emerald-500/15 text-emerald-400">
                           <Shield className="w-4 h-4" />
@@ -1855,8 +1868,10 @@ const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
                         {critiqueVisSummary}
                       </span>
-                    </div>
+                    </TextureCardHeader>
+                    <TextureSeparator />
 
+                    <TextureCardContent className="p-4 sm:p-5 space-y-4 flex-1">
                     {/* 4-Tier Visibility Selector */}
                     <div className="grid grid-cols-2 gap-2">
                       {[
@@ -2008,9 +2023,11 @@ const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
                         </div>
                       </div>
                     </div>
+                    </TextureCardContent>
+                    <TextureSeparator />
 
                     {/* Danger Zone: Purge Cloud Data */}
-                    <div className="p-3.5 rounded-2xl bg-rose-500/10 border border-rose-500/30 space-y-2">
+                    <TextureCardFooter className="block px-4 sm:px-5 py-3.5 bg-rose-500/[0.06] [.theme-light_&]:bg-rose-50/75 space-y-2">
                       <div className="flex items-center gap-1.5 text-xs font-bold text-rose-300">
                         <AlertTriangle className="w-3.5 h-3.5" />
                         <span>数据生命周期高危操作区</span>
@@ -2026,33 +2043,35 @@ const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
                         <Trash2 className="w-3.5 h-3.5" />
                         <span>一键彻底清除个人云端训练数据</span>
                       </button>
-                    </div>
-                  </div>
+                    </TextureCardFooter>
+                  </TextureCard>
                 </div>
 
                 {/* Bottom Action Strip */}
-                <div className="rgm-bento-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="text-xs text-zinc-400">
-                    💡 提示：4 档评语隐私、GPS/HRV 开关与周目标均已支持即时保存；如需增改赛事计划或编辑全部表单字段，可切至明细表单并提交保存。
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => switchProfileTab("profile")}
-                      className="px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-zinc-200 transition"
-                    >
-                      打开完整明细表单
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={saving}
-                      className="flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[#FC4C02] hover:brightness-110 text-white text-xs font-bold transition shadow-lg shadow-[#FC4C02]/25"
-                    >
-                      <Save className="w-3.5 h-3.5" />
-                      <span>{saving ? "保存中..." : "全量保存档案"}</span>
-                    </button>
-                  </div>
-                </div>
+                <TextureCard>
+                  <TextureCardFooter className="px-4 sm:px-5 py-3.5 flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="text-xs text-zinc-400">
+                      💡 提示：4 档评语隐私、GPS/HRV 开关与周目标均已支持即时保存；如需增改赛事计划或编辑全部表单字段，可切至明细表单并提交保存。
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => switchProfileTab("profile")}
+                        className="px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-zinc-200 transition"
+                      >
+                        打开完整明细表单
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={saving}
+                        className="flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[#FC4C02] hover:brightness-110 text-white text-xs font-bold transition shadow-lg shadow-[#FC4C02]/25"
+                      >
+                        <Save className="w-3.5 h-3.5" />
+                        <span>{saving ? "保存中..." : "全量保存档案"}</span>
+                      </button>
+                    </div>
+                  </TextureCardFooter>
+                </TextureCard>
               </div>
             );
           })()}

@@ -5,6 +5,13 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { openAiOperationAssistant } from "@/components/web3/AiOperationAssistant";
 import {
+  TextureCard,
+  TextureCardHeader,
+  TextureCardContent,
+  TextureCardFooter,
+  TextureSeparator,
+} from "@/components/ui/texture-card";
+import {
   BookOpen,
   User,
   Watch,
@@ -78,46 +85,49 @@ export default function ManualPage() {
       <Navbar />
 
       <div className="rgm-web3-page">
-      <main className="rgm-page-container py-6">
-        <div className="max-w-5xl space-y-10">
+      <main className="rgm-page-container py-4">
+        <div className="max-w-5xl space-y-6">
         {/* Hero Header */}
-        <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#18181c] via-[#121215] to-[#0d0d10] border border-white/10 p-6 sm:p-10 shadow-2xl">
-          <div className="absolute -right-12 -top-12 w-64 h-64 bg-[#FC4C02]/10 rounded-full blur-3xl pointer-events-none" />
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6 relative z-10">
-            <div className="space-y-3">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-bold bg-[#FC4C02]/15 text-[#FC4C02] border border-[#FC4C02]/30">
-                <BookOpen className="w-3.5 h-3.5" />
-                <span>万跑团 · 官方新用户手册</span>
+        <TextureCard accentTop>
+          <TextureCardHeader className="p-6 sm:p-8 relative">
+            <div className="absolute -right-12 -top-12 w-64 h-64 bg-[#FC4C02]/10 rounded-full blur-3xl pointer-events-none" />
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6 relative z-10">
+              <div className="space-y-3">
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-bold bg-[#FC4C02]/15 text-[#FC4C02] border border-[#FC4C02]/30">
+                  <BookOpen className="w-3.5 h-3.5" />
+                  <span>万跑团 · 官方新用户手册</span>
+                </div>
+                <h1 className="text-2xl sm:text-4xl font-black tracking-tight text-white">
+                  跑者快速上手与配置指南
+                </h1>
+                <p className="text-xs sm:text-sm text-zinc-400 max-w-2xl leading-relaxed">
+                  只需 3 分钟，完成账号一键登录、手表数据直连、复旦戈大群准入核验与年度周月训练目标规划。
+                </p>
               </div>
-              <h1 className="text-2xl sm:text-4xl font-black tracking-tight text-white">
-                跑者快速上手与配置指南
-              </h1>
-              <p className="text-xs sm:text-sm text-zinc-400 max-w-2xl leading-relaxed">
-                只需 3 分钟，完成账号一键登录、手表数据直连、复旦戈大群准入核验与年度周月训练目标规划。
-              </p>
-            </div>
 
-            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => openAiOperationAssistant({ autoVoice: false })}
-                className="inline-flex items-center gap-2 px-4 py-3 rounded-2xl text-xs sm:text-sm font-bold bg-white/10 hover:bg-white/15 border border-[#FC4C02]/45 text-amber-300 transition active:scale-95 cursor-pointer"
-              >
-                <Mic className="w-4 h-4 text-[#FC4C02]" />
-                <span>语音问 AI 操作助手，直接带你去入口</span>
-              </button>
-              <Link
-                href="/dashboard/profile"
-                className="inline-flex items-center gap-2 px-5 py-3 rounded-2xl text-sm font-bold bg-[#FC4C02] hover:bg-[#ff5d1a] text-white shadow-lg shadow-[#FC4C02]/25 transition active:scale-95 shrink-0"
-              >
-                <span>前往完善个人档案</span>
-                <ChevronRight className="w-4 h-4" />
-              </Link>
+              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => openAiOperationAssistant({ autoVoice: false })}
+                  className="inline-flex items-center gap-2 px-4 py-3 rounded-2xl text-xs sm:text-sm font-bold bg-white/10 hover:bg-white/15 border border-[#FC4C02]/45 text-amber-300 transition active:scale-95 cursor-pointer"
+                >
+                  <Mic className="w-4 h-4 text-[#FC4C02]" />
+                  <span>语音问 AI 操作助手，直接带你去入口</span>
+                </button>
+                <Link
+                  href="/dashboard/profile"
+                  className="inline-flex items-center gap-2 px-5 py-3 rounded-2xl text-sm font-bold bg-[#FC4C02] hover:bg-[#ff5d1a] text-white shadow-lg shadow-[#FC4C02]/25 transition active:scale-95 shrink-0"
+                >
+                  <span>前往完善个人档案</span>
+                  <ChevronRight className="w-4 h-4" />
+                </Link>
+              </div>
             </div>
-          </div>
+          </TextureCardHeader>
+          <TextureSeparator />
 
           {/* Quick Anchor Pills */}
-          <div className="flex flex-wrap gap-2 pt-6 mt-6 border-t border-white/5">
+          <TextureCardFooter className="px-6 sm:px-8 py-4 flex flex-wrap gap-2 justify-start">
             {sections.map((sec) => {
               const Icon = sec.icon;
               return (
@@ -131,12 +141,12 @@ export default function ManualPage() {
                 </button>
               );
             })}
-          </div>
-        </div>
+          </TextureCardFooter>
+        </TextureCard>
 
         {/* ── STEP 1: 账号注册与一键登录 ── */}
-        <section id="step1" className="bg-[#121215] border border-white/[0.08] rounded-3xl p-6 sm:p-8 shadow-xl space-y-6 scroll-mt-24">
-          <div className="flex items-center gap-3 border-b border-white/5 pb-4">
+        <TextureCard id="step1" className="scroll-mt-24">
+          <TextureCardHeader className="p-6 sm:px-8 sm:py-5 flex items-center gap-3">
             <div className="w-10 h-10 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 font-black">
               1
             </div>
@@ -144,7 +154,9 @@ export default function ManualPage() {
               <h2 className="text-lg sm:text-xl font-bold text-white">账号注册与一键登录</h2>
               <p className="text-xs text-zinc-400 mt-0.5">微信小程序与 Web 网页端数据全量打通、毫秒级实时同步</p>
             </div>
-          </div>
+          </TextureCardHeader>
+          <TextureSeparator />
+          <TextureCardContent className="p-6 sm:p-8">
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div className="p-5 rounded-2xl bg-white/[0.02] border border-white/5 space-y-3">
@@ -172,11 +184,12 @@ export default function ManualPage() {
               </ol>
             </div>
           </div>
-        </section>
+          </TextureCardContent>
+        </TextureCard>
 
         {/* ── STEP 2: 绑定手表与导入历史 ── */}
-        <section id="step2" className="bg-[#121215] border border-white/[0.08] rounded-3xl p-6 sm:p-8 shadow-xl space-y-6 scroll-mt-24">
-          <div className="flex items-center gap-3 border-b border-white/5 pb-4">
+        <TextureCard id="step2" className="scroll-mt-24">
+          <TextureCardHeader className="p-6 sm:px-8 sm:py-5 flex items-center gap-3">
             <div className="w-10 h-10 rounded-2xl bg-[#0A84FF]/10 border border-[#0A84FF]/20 flex items-center justify-center text-[#0A84FF] font-black">
               2
             </div>
@@ -184,7 +197,9 @@ export default function ManualPage() {
               <h2 className="text-lg sm:text-xl font-bold text-white">绑定运动手表与导入运动历史</h2>
               <p className="text-xs text-zinc-400 mt-0.5">Garmin 佳明与 COROS 高驰官方数据直连，运动保存后 1~3 分钟自动出报告</p>
             </div>
-          </div>
+          </TextureCardHeader>
+          <TextureSeparator />
+          <TextureCardContent className="p-6 sm:p-8 space-y-6">
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div className="p-5 rounded-2xl bg-white/[0.02] border border-white/5 space-y-3">
@@ -228,13 +243,12 @@ export default function ManualPage() {
               绑定佳明后，请切换到【🏃 训练档案】标签页，在 PB 卡片点击<strong>【⚡ 从 Garmin 一键导入】</strong>，系统会自动抓取您历史上全马、半马、10公里、5公里的最快真实比赛/训练记录，无需手动反复输入！
             </div>
           </div>
-        </section>
+          </TextureCardContent>
+        </TextureCard>
 
         {/* ── STEP 3: 加入复旦戈大群与资料规范 ── */}
-        <section id="step3" className="bg-[#121215] border border-amber-500/30 rounded-3xl p-6 sm:p-8 shadow-xl space-y-6 relative overflow-hidden scroll-mt-24">
-          <div className="absolute top-0 right-0 w-80 h-80 bg-amber-500/5 rounded-full blur-3xl pointer-events-none" />
-
-          <div className="flex items-center gap-3 border-b border-white/5 pb-4">
+        <TextureCard id="step3" className="scroll-mt-24">
+          <TextureCardHeader className="p-6 sm:px-8 sm:py-5 flex items-center gap-3 relative">
             <div className="w-10 h-10 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400 font-black">
               3
             </div>
@@ -242,7 +256,10 @@ export default function ManualPage() {
               <h2 className="text-lg sm:text-xl font-bold text-white">加入“复旦戈”大群与个人实名资料规范</h2>
               <p className="text-xs text-zinc-400 mt-0.5">严格实施“2周实名核验准入制” · 关系到大团及所有从属跑团的访问权限</p>
             </div>
-          </div>
+          </TextureCardHeader>
+          <TextureSeparator />
+          <TextureCardContent className="p-6 sm:p-8 space-y-6 relative">
+            <div className="absolute top-0 right-0 w-80 h-80 bg-amber-500/5 rounded-full blur-3xl pointer-events-none" />
 
           {/* Core Rule Alert */}
           <div className="p-5 rounded-2xl bg-rose-500/10 border border-rose-500/30 space-y-2">
@@ -322,11 +339,12 @@ export default function ManualPage() {
               * 填毕后点击【🛡️ 隐私设定】中的“💾 保存设定”生效。若超期被暂停，补齐并保存后联系大群管理员点击【确认转正】即可瞬间恢复！
             </p>
           </div>
-        </section>
+          </TextureCardContent>
+        </TextureCard>
 
         {/* ── STEP 4: 生理指标与配速测算 ── */}
-        <section id="step4" className="bg-[#121215] border border-white/[0.08] rounded-3xl p-6 sm:p-8 shadow-xl space-y-6 scroll-mt-24">
-          <div className="flex items-center gap-3 border-b border-white/5 pb-4">
+        <TextureCard id="step4" className="scroll-mt-24">
+          <TextureCardHeader className="p-6 sm:px-8 sm:py-5 flex items-center gap-3">
             <div className="w-10 h-10 rounded-2xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-center text-rose-400 font-black">
               4
             </div>
@@ -334,7 +352,9 @@ export default function ManualPage() {
               <h2 className="text-lg sm:text-xl font-bold text-white">运动生理参数与 Canova 配速体系</h2>
               <p className="text-xs text-zinc-400 mt-0.5">驱动意大利 Renato Canova 经典马拉松/戈壁训练法精准运转的核心引擎</p>
             </div>
-          </div>
+          </TextureCardHeader>
+          <TextureSeparator />
+          <TextureCardContent className="p-6 sm:p-8">
 
           <div className="space-y-4">
             <p className="text-xs text-zinc-400 leading-relaxed">
@@ -363,11 +383,12 @@ export default function ManualPage() {
               </div>
             </div>
           </div>
-        </section>
+          </TextureCardContent>
+        </TextureCard>
 
         {/* ── STEP 5: 设立周计划、月计划与比赛目标 ── */}
-        <section id="step5" className="bg-[#121215] border border-white/[0.08] rounded-3xl p-6 sm:p-8 shadow-xl space-y-6 scroll-mt-24">
-          <div className="flex items-center gap-3 border-b border-white/5 pb-4">
+        <TextureCard id="step5" className="scroll-mt-24">
+          <TextureCardHeader className="p-6 sm:px-8 sm:py-5 flex items-center gap-3">
             <div className="w-10 h-10 rounded-2xl bg-[#FC4C02]/10 border border-[#FC4C02]/20 flex items-center justify-center text-[#FC4C02] font-black">
               5
             </div>
@@ -375,7 +396,9 @@ export default function ManualPage() {
               <h2 className="text-lg sm:text-xl font-bold text-white">设立训练目标与周/月计划</h2>
               <p className="text-xs text-zinc-400 mt-0.5">个人跑量规划 · 本周目标卡 · 目标赛事倒计时与 AI 赛事情报</p>
             </div>
-          </div>
+          </TextureCardHeader>
+          <TextureSeparator />
+          <TextureCardContent className="p-6 sm:p-8">
 
           <div className="space-y-6">
             <div className="p-5 rounded-2xl bg-white/[0.02] border border-white/5 space-y-3">
@@ -418,11 +441,12 @@ export default function ManualPage() {
               </p>
             </div>
           </div>
-        </section>
+          </TextureCardContent>
+        </TextureCard>
 
         {/* ── FAQ ── */}
-        <section id="faq" className="bg-[#121215] border border-white/[0.08] rounded-3xl p-6 sm:p-8 shadow-xl space-y-6 scroll-mt-24">
-          <div className="flex items-center gap-3 border-b border-white/5 pb-4">
+        <TextureCard id="faq" className="scroll-mt-24">
+          <TextureCardHeader className="p-6 sm:px-8 sm:py-5 flex items-center gap-3">
             <div className="w-10 h-10 rounded-2xl bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center text-cyan-400 font-black">
               ?
             </div>
@@ -430,7 +454,9 @@ export default function ManualPage() {
               <h2 className="text-lg sm:text-xl font-bold text-white">常见问题与排错 (FAQ)</h2>
               <p className="text-xs text-zinc-400 mt-0.5">高频问题一键自查与解决指南</p>
             </div>
-          </div>
+          </TextureCardHeader>
+          <TextureSeparator />
+          <TextureCardContent className="p-6 sm:p-8">
 
           <div className="space-y-4">
             <div className="p-4 rounded-2xl bg-white/[0.02] border border-white/5 space-y-2">
@@ -454,7 +480,8 @@ export default function ManualPage() {
               </p>
             </div>
           </div>
-        </section>
+          </TextureCardContent>
+        </TextureCard>
 
         {/* Bottom CTA */}
         <div className="text-center py-6">

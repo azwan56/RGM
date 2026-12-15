@@ -26,7 +26,7 @@ export default function DiscoverBuddiesPage() {
   return (
     <div className="min-h-screen bg-[var(--rgm-bg)] text-[var(--rgm-text)] rgm-web3-page">
       <Navbar />
-      <main className="rgm-page-container py-6">
+      <main className="rgm-page-container py-4">
         {!ready ? (
           <div className="rgm-bento-card p-10 text-center text-xs text-[var(--rgm-text-muted)]">
             正在加载同频寻搭子...

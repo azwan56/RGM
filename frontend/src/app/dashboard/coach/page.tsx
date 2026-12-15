@@ -10,6 +10,13 @@ import { supabase } from "@/lib/supabase";
 import apiClient from "@/lib/apiClient";
 import { showToast } from "@/components/ui/UiFeedbackProvider";
 import {
+  TextureCard,
+  TextureCardHeader,
+  TextureCardContent,
+  TextureCardFooter,
+  TextureSeparator,
+} from "@/components/ui/texture-card";
+import {
   Zap,
   Sparkles,
   Target,
@@ -251,7 +258,7 @@ export default function CoachPage() {
       <Navbar />
 
       <div className="rgm-web3-page">
-      <main className="rgm-page-container py-6 space-y-6">
+      <main className="rgm-page-container py-4 space-y-4">
         {/* Title Header — 与小程序「训练」页一致：标题 + 三段切换 */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="flex items-center gap-3 flex-wrap">
@@ -310,8 +317,8 @@ export default function CoachPage() {
                 }
               }
               return (
-                <div className="rgm-bento-card p-5 space-y-4 border-t-[3px] border-t-[#FC4C02]">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                <TextureCard accentTop>
+                  <TextureCardHeader className="p-4 sm:p-5 flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <span className="text-sm font-black text-[var(--rgm-text)]">
                         多赛事战略周期路线图 (Macrocycle Roadmap)
@@ -325,8 +332,10 @@ export default function CoachPage() {
                         已识别赛程冲突
                       </span>
                     )}
-                  </div>
+                  </TextureCardHeader>
+                  <TextureSeparator />
 
+                  <TextureCardContent className="p-4 sm:p-5 space-y-4">
                   {/* 4 Canova Phases Bar */}
                   <div className="grid grid-cols-4 gap-1.5">
                     {[
@@ -341,47 +350,56 @@ export default function CoachPage() {
                       </div>
                     ))}
                   </div>
+                  </TextureCardContent>
 
-                  {sortedUpcoming.length > 0 && (
-                    <div className="flex flex-wrap gap-2">
-                      {sortedUpcoming.slice(0, 4).map((rc) => {
-                        const lv =
-                          rc.priority === 2 || rc.priority === "B"
-                            ? "B"
-                            : rc.priority === 3 || rc.priority === "C"
-                            ? "C"
-                            : "A";
-                        return (
-                          <div
-                            key={rc.id || rc.name}
-                            className="px-3 py-1.5 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] flex items-center gap-2 text-xs"
-                          >
-                            <span
-                              className={`w-5 h-5 rounded-md flex items-center justify-center text-[10px] font-black text-white ${
-                                lv === "A" ? "bg-[#FC4C02]" : lv === "B" ? "bg-blue-600" : "bg-zinc-600"
-                              }`}
-                            >
-                              {lv}
-                            </span>
-                            <span className="font-bold text-[var(--rgm-text)]">{rc.name}</span>
-                            <span className="text-[11px] text-[var(--rgm-text-muted)] font-mono">{rc.race_date}</span>
+                  {(sortedUpcoming.length > 0 || conflictMsg) && (
+                    <>
+                      <TextureSeparator />
+                      <TextureCardFooter className="flex-col items-stretch gap-3 px-4 sm:px-5 py-3.5">
+                        {sortedUpcoming.length > 0 && (
+                          <div className="flex flex-wrap gap-2">
+                            {sortedUpcoming.slice(0, 4).map((rc) => {
+                              const lv =
+                                rc.priority === 2 || rc.priority === "B"
+                                  ? "B"
+                                  : rc.priority === 3 || rc.priority === "C"
+                                  ? "C"
+                                  : "A";
+                              return (
+                                <div
+                                  key={rc.id || rc.name}
+                                  className="px-3 py-1.5 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] flex items-center gap-2 text-xs"
+                                >
+                                  <span
+                                    className={`w-5 h-5 rounded-md flex items-center justify-center text-[10px] font-black text-white ${
+                                      lv === "A" ? "bg-[#FC4C02]" : lv === "B" ? "bg-blue-600" : "bg-zinc-600"
+                                    }`}
+                                  >
+                                    {lv}
+                                  </span>
+                                  <span className="font-bold text-[var(--rgm-text)]">{rc.name}</span>
+                                  <span className="text-[11px] text-[var(--rgm-text-muted)] font-mono">{rc.race_date}</span>
+                                </div>
+                              );
+                            })}
                           </div>
-                        );
-                      })}
-                    </div>
-                  )}
+                        )}
 
-                  {conflictMsg && (
-                    <div className="p-3 rounded-xl bg-[var(--rgm-amber-tint)] border border-amber-500/40 text-xs font-semibold text-amber-500 flex items-start gap-2">
-                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                      <span>{conflictMsg}</span>
-                    </div>
+                        {conflictMsg && (
+                          <div className="p-3 rounded-xl bg-[var(--rgm-amber-tint)] border border-amber-500/40 text-xs font-semibold text-amber-500 flex items-start gap-2">
+                            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                            <span>{conflictMsg}</span>
+                          </div>
+                        )}
+                      </TextureCardFooter>
+                    </>
                   )}
-                </div>
+                </TextureCard>
               );
             })()}
             {/* 紧凑备赛摘要条（原「跑者档案 + 目标赛事」双大卡收纳为一行 + 可展开抽屉） */}
-            <div className="bg-[#121215] border border-white/[0.08] rounded-3xl p-4 sm:p-5 space-y-3">
+            <TextureCard>
+              <TextureCardContent className="p-4 sm:p-5 space-y-3">
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                 <div className="flex items-center gap-2 flex-wrap text-xs">
                   <span className="text-sm font-bold text-white">🎯 {targetRace || "未设定目标赛事"}</span>
@@ -546,7 +564,8 @@ export default function CoachPage() {
             </div>
                 </div>
               )}
-            </div>
+              </TextureCardContent>
+            </TextureCard>
 
         {/* Coach Analysis Result Display */}
         {analysis ? (

@@ -4,6 +4,12 @@ import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import apiClient from "@/lib/apiClient";
 import { useUiFeedback } from "@/components/ui/UiFeedbackProvider";
+import {
+  TextureCard,
+  TextureCardHeader,
+  TextureCardMeta,
+  TextureSeparator,
+} from "@/components/ui/texture-card";
 import { Search, Zap, UserPlus, Check, ArrowLeftRight, Trophy, MapPin, ShieldCheck, X } from "lucide-react";
 
 interface BuddyDiscoveryViewProps {
@@ -112,46 +118,50 @@ export default function BuddyDiscoveryView({ uid }: BuddyDiscoveryViewProps) {
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       {/* Header & Scope Tabs */}
-      <div className="rgm-bento-card p-6 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h1 className="text-xl font-black text-[var(--rgm-text)]">
-              🤝 六维同频寻搭子 & 隐私脱敏互关
-            </h1>
-            <p className="text-xs text-[var(--rgm-text-2)] mt-1">
-              严格遵循年龄组别（青年组/中坚组/壮年组/大师组）与公共常跑地标脱敏规范，跑者在「档案与隐私设定」中可随时自主开关检索权限
-            </p>
-          </div>
-          <Link
-            href="/dashboard/profile?tab=profile"
-            className="px-3.5 py-2 rounded-xl bg-[var(--rgm-green-tint)] border border-emerald-500/30 text-xs font-bold text-emerald-500 flex items-center gap-1.5 shrink-0"
-          >
-            <ShieldCheck className="w-4 h-4" />
-            管理我的可搜索隐私开关 ›
-          </Link>
-        </div>
-
-        {/* 3 Search Scopes */}
-        <div className="inline-flex p-1 rounded-2xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] flex-wrap gap-1">
-          {[
-            { key: "org" as const, label: "🏛️ 同大群跨团校友" },
-            { key: "club" as const, label: "🏃 本跑团队友" },
-            { key: "public" as const, label: "🌏 同城公开寻搭子" },
-          ].map((s) => (
-            <button
-              key={s.key}
-              type="button"
-              onClick={() => setScope(s.key)}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
-                scope === s.key ? "bg-[#FC4C02] text-white" : "text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)]"
-              }`}
+      <TextureCard accentTop>
+        <TextureCardHeader className="p-4 sm:p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h1 className="text-xl font-black text-[var(--rgm-text)]">
+                🤝 六维同频寻搭子 & 隐私脱敏互关
+              </h1>
+              <p className="text-xs text-[var(--rgm-text-2)] mt-1">
+                严格遵循年龄组别（青年组/中坚组/壮年组/大师组）与公共常跑地标脱敏规范，跑者在「档案与隐私设定」中可随时自主开关检索权限
+              </p>
+            </div>
+            <Link
+              href="/dashboard/profile?tab=profile"
+              className="px-3.5 py-2 rounded-xl bg-[var(--rgm-green-tint)] border border-emerald-500/30 text-xs font-bold text-emerald-500 flex items-center gap-1.5 shrink-0"
             >
-              {s.label}
-            </button>
-          ))}
-        </div>
+              <ShieldCheck className="w-4 h-4" />
+              管理我的可搜索隐私开关 ›
+            </Link>
+          </div>
+
+          {/* 3 Search Scopes */}
+          <div className="inline-flex p-1 rounded-2xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] flex-wrap gap-1">
+            {[
+              { key: "org" as const, label: "🏛️ 同大群跨团校友" },
+              { key: "club" as const, label: "🏃 本跑团队友" },
+              { key: "public" as const, label: "🌏 同城公开寻搭子" },
+            ].map((s) => (
+              <button
+                key={s.key}
+                type="button"
+                onClick={() => setScope(s.key)}
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+                  scope === s.key ? "bg-[#FC4C02] text-white" : "text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)]"
+                }`}
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+        </TextureCardHeader>
+        <TextureSeparator />
+        <TextureCardMeta className="p-4 sm:p-5 space-y-4">
 
         {/* City Selector for 同城公开 */}
         {scope === "public" && (
@@ -307,7 +317,8 @@ export default function BuddyDiscoveryView({ uid }: BuddyDiscoveryViewProps) {
             </select>
           </div>
         </div>
-      </div>
+        </TextureCardMeta>
+      </TextureCard>
 
       {/* Results Grid */}
       {loading ? (

@@ -18,6 +18,13 @@ import {
 } from "@/lib/raceGroupOptions";
 import { showToast, askConfirm } from "@/components/ui/UiFeedbackProvider";
 import {
+  TextureCard,
+  TextureCardHeader,
+  TextureCardMeta,
+  TextureCardFooter,
+  TextureSeparator,
+} from "@/components/ui/texture-card";
+import {
   Flag,
   Calendar,
   Globe,
@@ -571,29 +578,32 @@ export default function RacesHubPage() {
     <div className="min-h-screen rgm-web3-page bg-[var(--rgm-bg)] text-[var(--rgm-text)]">
       <Navbar />
 
-      <main className="rgm-page-container py-6 space-y-6">
+      <main className="rgm-page-container py-4 space-y-4">
         {/* Hero Header */}
-        <div className="rgm-bento-card p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-[var(--rgm-brand-tint)] text-[#FC4C02] border border-[#FC4C02]/30">
-                <Flag className="w-3.5 h-3.5" />
-                万跑赛事与约跑中枢
-              </span>
-              <span className="text-[11px] font-semibold text-[var(--rgm-text-muted)]">
-                全球赛历 · 限时赛事参加者团 · 跨团开放约跑
-              </span>
+        <TextureCard accentTop>
+          <TextureCardHeader className="p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-[var(--rgm-brand-tint)] text-[#FC4C02] border border-[#FC4C02]/30">
+                  <Flag className="w-3.5 h-3.5" />
+                  万跑赛事与约跑中枢
+                </span>
+                <span className="text-[11px] font-semibold text-[var(--rgm-text-muted)]">
+                  全球赛历 · 限时赛事参加者团 · 跨团开放约跑
+                </span>
+              </div>
+              <h1 className="text-xl sm:text-2xl font-black text-[var(--rgm-text)]">
+                赛事日历、参赛团与同城开放约跑
+              </h1>
+              <p className="text-xs text-[var(--rgm-text-2)]">
+                加入限时赛事参加者团（不限所在地 · 独立无大群 · 赛后1周关闭），或无门槛参加同城开放约跑。
+              </p>
             </div>
-            <h1 className="text-xl sm:text-2xl font-black text-[var(--rgm-text)]">
-              赛事日历、参赛团与同城开放约跑
-            </h1>
-            <p className="text-xs text-[var(--rgm-text-2)]">
-              加入限时赛事参加者团（不限所在地 · 独立无大群 · 赛后1周关闭），或无门槛参加同城开放约跑。
-            </p>
-          </div>
+          </TextureCardHeader>
+          <TextureSeparator />
 
           {/* 3-Tab Switcher */}
-          <div className="flex items-center gap-2 flex-wrap">
+          <TextureCardFooter className="px-4 sm:px-5 py-3 flex items-center gap-2 flex-wrap justify-start">
             {(
               [
                 { key: "squads" as const, label: "🏁 热门赛事参加者团" },
@@ -614,48 +624,50 @@ export default function RacesHubPage() {
                 {t.label}
               </button>
             ))}
-          </div>
-        </div>
+          </TextureCardFooter>
+        </TextureCard>
 
         {/* ── TAB 1: 热门赛事参加者团 ── */}
         {activeTab === "squads" && (
-          <div className="space-y-5">
+          <div className="space-y-4">
             {/* Highlight Banner + Filters */}
-            <div className="rgm-bento-card p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-black bg-[var(--rgm-brand-tint)] text-[#FC4C02] border border-[#FC4C02]/30">
-                    不限所在地 · 独立无大群 · 赛后1周关闭
-                  </span>
-                  <span className="text-xs text-[var(--rgm-text-2)]">
-                    当前开放 {squads.length} 个赛事参加者团
-                  </span>
+            <TextureCard>
+              <TextureCardMeta className="p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-black bg-[var(--rgm-brand-tint)] text-[#FC4C02] border border-[#FC4C02]/30">
+                      不限所在地 · 独立无大群 · 赛后1周关闭
+                    </span>
+                    <span className="text-xs text-[var(--rgm-text-2)]">
+                      当前开放 {squads.length} 个赛事参加者团
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[var(--rgm-text-muted)]">
+                    同场赛事跑友全国集结备赛、赛日领跑与战报互动；赛后满7天自动归档关闭，个人跑量/PB/积分永久保留。
+                  </p>
                 </div>
-                <p className="text-[11px] text-[var(--rgm-text-muted)]">
-                  同场赛事跑友全国集结备赛、赛日领跑与战报互动；赛后满7天自动归档关闭，个人跑量/PB/积分永久保留。
-                </p>
-              </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-[var(--rgm-text-muted)] absolute left-3 top-2.5" />
-                  <input
-                    type="text"
-                    value={squadSearch}
-                    onChange={(e) => setSquadSearch(e.target.value)}
-                    placeholder="搜索赛事名称或城市..."
-                    className="pl-8 pr-3 py-1.5 w-48 sm:w-56 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] text-xs text-[var(--rgm-text)] focus:outline-none focus:border-[#FC4C02]"
-                  />
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-[var(--rgm-text-muted)] absolute left-3 top-2.5" />
+                    <input
+                      type="text"
+                      value={squadSearch}
+                      onChange={(e) => setSquadSearch(e.target.value)}
+                      placeholder="搜索赛事名称或城市..."
+                      className="pl-8 pr-3 py-1.5 w-48 sm:w-56 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] text-xs text-[var(--rgm-text)] focus:outline-none focus:border-[#FC4C02]"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("calendar")}
+                    className="px-3 py-1.5 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] hover:border-[#FC4C02]/40 text-xs font-bold text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)] transition cursor-pointer"
+                  >
+                    未找到赛事？去提报 ›
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("calendar")}
-                  className="px-3 py-1.5 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] hover:border-[#FC4C02]/40 text-xs font-bold text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)] transition cursor-pointer"
-                >
-                  未找到赛事？去提报 ›
-                </button>
-              </div>
-            </div>
+              </TextureCardMeta>
+            </TextureCard>
 
             {/* Category Pills */}
             <div className="flex items-center gap-2 flex-wrap">

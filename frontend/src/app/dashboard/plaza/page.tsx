@@ -31,7 +31,7 @@ export default function ShowcasePlazaPage() {
   return (
     <div className="min-h-screen bg-[var(--rgm-bg)] text-[var(--rgm-text)] rgm-web3-page">
       <Navbar />
-      <main className="rgm-page-container py-6">
+      <main className="rgm-page-container py-4">
         {mounted ? (
           <ShowcasePlazaView
             viewerUid={viewerUid || undefined}

@@ -10,6 +10,13 @@ import { supabase } from "@/lib/supabase";
 import apiClient from "@/lib/apiClient";
 import { Trophy, Zap, Heart, BatteryCharging, ArrowLeft, Compass, ShieldAlert, Flame } from "lucide-react";
 import {
+  TextureCard,
+  TextureCardHeader,
+  TextureCardContent,
+  TextureCardFooter,
+  TextureSeparator,
+} from "@/components/ui/texture-card";
+import {
   ResponsiveContainer,
   LineChart as RechartsLine,
   Line,
@@ -154,7 +161,7 @@ export default function AnalysisPage() {
       <Navbar />
 
       <div className="rgm-web3-page">
-      <main className="rgm-page-container py-6 space-y-6">
+      <main className="rgm-page-container py-4 space-y-4">
         {/* Coach / Mentor Inspection Banner */}
         {isInspectingOther && (
           <div className="flex flex-wrap items-center justify-between gap-4 bg-gradient-to-r from-emerald-500/15 via-cyan-500/10 to-transparent border border-emerald-500/35 rounded-2xl px-5 py-4">
@@ -218,45 +225,75 @@ export default function AnalysisPage() {
         {/* Web 3.0 W1.4 4-KPI 生理与完赛预测总览条 */}
         {!loading && scienceData && !scienceData.basic_status_only && (
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            <div className="rgm-bento-card p-4">
-              <div className="text-[11px] font-bold text-[var(--rgm-text-muted)]">有效跑力 VDOT</div>
-              <div className="text-2xl font-black text-[#FC4C02] font-mono mt-1">
-                {scienceData?.vdot ?? "—"}
-              </div>
-              <div className="text-[11px] text-[var(--rgm-text-2)] mt-0.5">
-                {scienceData?.canova_matrix?.runner_type_label || "心率配速效率"}
-              </div>
-            </div>
-            <div className="rgm-bento-card p-4">
-              <div className="text-[11px] font-bold text-[var(--rgm-text-muted)]">耐力保持系数</div>
-              <div className="text-2xl font-black text-emerald-500 font-mono mt-1">
-                {scienceData?.canova_matrix?.endurance_retention_ratio ?? "—"}
-              </div>
-              <div className="text-[11px] text-[var(--rgm-text-2)] mt-0.5">专项有氧耐力评估</div>
-            </div>
-            <div className="rgm-bento-card p-4">
-              <div className="text-[11px] font-bold text-[var(--rgm-text-muted)]">全马完赛预测</div>
-              <div className="text-2xl font-black text-sky-500 font-mono mt-1">
-                {scienceData?.race_predictions?.marathon || "—"}
-              </div>
-              <div className="text-[11px] text-[var(--rgm-text-2)] mt-0.5">
-                半马预测 {scienceData?.race_predictions?.half_marathon || "—"}
-              </div>
-            </div>
-            <div className="rgm-bento-card p-4 flex flex-col justify-between">
-              <div>
+            <TextureCard innerClassName="flex flex-col justify-between">
+              <TextureCardHeader className="px-4 pt-3.5 pb-2">
+                <div className="text-[11px] font-bold text-[var(--rgm-text-muted)]">有效跑力 VDOT</div>
+              </TextureCardHeader>
+              <TextureSeparator />
+              <TextureCardContent className="px-4 py-3">
+                <div className="text-2xl font-black text-[#FC4C02] font-mono">
+                  {scienceData?.vdot ?? "—"}
+                </div>
+              </TextureCardContent>
+              <TextureSeparator />
+              <TextureCardFooter className="px-4 py-2">
+                <div className="text-[11px] text-[var(--rgm-text-2)]">
+                  {scienceData?.canova_matrix?.runner_type_label || "心率配速效率"}
+                </div>
+              </TextureCardFooter>
+            </TextureCard>
+            <TextureCard innerClassName="flex flex-col justify-between">
+              <TextureCardHeader className="px-4 pt-3.5 pb-2">
+                <div className="text-[11px] font-bold text-[var(--rgm-text-muted)]">耐力保持系数</div>
+              </TextureCardHeader>
+              <TextureSeparator />
+              <TextureCardContent className="px-4 py-3">
+                <div className="text-2xl font-black text-emerald-500 font-mono">
+                  {scienceData?.canova_matrix?.endurance_retention_ratio ?? "—"}
+                </div>
+              </TextureCardContent>
+              <TextureSeparator />
+              <TextureCardFooter className="px-4 py-2">
+                <div className="text-[11px] text-[var(--rgm-text-2)]">专项有氧耐力评估</div>
+              </TextureCardFooter>
+            </TextureCard>
+            <TextureCard innerClassName="flex flex-col justify-between">
+              <TextureCardHeader className="px-4 pt-3.5 pb-2">
+                <div className="text-[11px] font-bold text-[var(--rgm-text-muted)]">全马完赛预测</div>
+              </TextureCardHeader>
+              <TextureSeparator />
+              <TextureCardContent className="px-4 py-3">
+                <div className="text-2xl font-black text-sky-500 font-mono">
+                  {scienceData?.race_predictions?.marathon || "—"}
+                </div>
+              </TextureCardContent>
+              <TextureSeparator />
+              <TextureCardFooter className="px-4 py-2">
+                <div className="text-[11px] text-[var(--rgm-text-2)]">
+                  半马预测 {scienceData?.race_predictions?.half_marathon || "—"}
+                </div>
+              </TextureCardFooter>
+            </TextureCard>
+            <TextureCard innerClassName="flex flex-col justify-between">
+              <TextureCardHeader className="px-4 pt-3.5 pb-2">
                 <div className="text-[11px] font-bold text-[var(--rgm-text-muted)]">官方兔子潜能评估</div>
-                <div className="text-sm font-black text-[var(--rgm-text)] mt-1">
+              </TextureCardHeader>
+              <TextureSeparator />
+              <TextureCardContent className="px-4 py-3">
+                <div className="text-sm font-black text-[var(--rgm-text)]">
                   {scienceData?.canova_matrix?.recovery_phase_label || "6 维配速稳健度模型"}
                 </div>
-              </div>
-              <a
-                href="#pacer"
-                className="text-[11px] font-bold text-[#FC4C02] hover:underline mt-1 inline-block"
-              >
-                直达官兔评估卡 ↓
-              </a>
-            </div>
+              </TextureCardContent>
+              <TextureSeparator />
+              <TextureCardFooter className="px-4 py-2">
+                <a
+                  href="#pacer"
+                  className="text-[11px] font-bold text-[#FC4C02] hover:underline inline-block"
+                >
+                  直达官兔评估卡 ↓
+                </a>
+              </TextureCardFooter>
+            </TextureCard>
           </div>
         )}
 

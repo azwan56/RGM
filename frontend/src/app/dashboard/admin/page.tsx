@@ -8,6 +8,13 @@ import axios from "axios";
 import { formatBeijingTime } from "@/lib/apiClient";
 import { showToast, askConfirm } from "@/components/ui/UiFeedbackProvider";
 import {
+  TextureCard,
+  TextureCardHeader,
+  TextureCardContent,
+  TextureCardFooter,
+  TextureSeparator,
+} from "@/components/ui/texture-card";
+import {
   Shield,
   Crown,
   Edit2,
@@ -1725,7 +1732,7 @@ export default function AdminPage() {
     <div className="min-h-screen rgm-web3-page bg-[var(--rgm-bg)] text-[var(--rgm-text)] flex flex-col font-sans">
       <Navbar />
 
-      <main className="flex-1 rgm-page-container py-6">
+      <main className="flex-1 rgm-page-container py-4">
         {/* Header Banner */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 bg-gradient-to-r from-red-950/40 via-zinc-900 to-zinc-900 border border-red-500/20 p-6 rounded-3xl backdrop-blur-md shadow-2xl">
           <div className="flex items-center gap-4">
@@ -1861,69 +1868,101 @@ export default function AdminPage() {
           <div className="space-y-6">
             {/* W5.1: 4-Card Platform Governance Overview Strip */}
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-              <button
-                type="button"
-                onClick={() => setActiveTab("orgs")}
-                className="rgm-bento-card p-4 text-left hover:border-[#FC4C02]/50 transition space-y-1.5"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-bold text-zinc-400">🏛️ 商学院大群总数</span>
-                  <School className="w-4 h-4 text-amber-400" />
-                </div>
-                <div className="text-2xl font-black text-white">{orgs.length}</div>
-                <div className="text-[11px] text-amber-300 font-semibold">点击治理大群与 14 天准入 ›</div>
-              </button>
+              <TextureCard className="hover:border-[#FC4C02]/50 transition">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("orgs")}
+                  className="w-full h-full text-left flex flex-col justify-between cursor-pointer"
+                >
+                  <TextureCardHeader className="px-4 pt-3.5 pb-2 flex items-center justify-between w-full">
+                    <span className="text-[11px] font-bold text-zinc-400">🏛️ 商学院大群总数</span>
+                    <School className="w-4 h-4 text-amber-400" />
+                  </TextureCardHeader>
+                  <TextureSeparator />
+                  <TextureCardContent className="px-4 py-3">
+                    <div className="text-2xl font-black text-white">{orgs.length}</div>
+                  </TextureCardContent>
+                  <TextureSeparator />
+                  <TextureCardFooter className="px-4 py-2 w-full">
+                    <div className="text-[11px] text-amber-300 font-semibold">点击治理大群与 14 天准入 ›</div>
+                  </TextureCardFooter>
+                </button>
+              </TextureCard>
 
-              <button
-                type="button"
-                onClick={() => setActiveTab("clubs")}
-                className="rgm-bento-card p-4 text-left hover:border-[#FC4C02]/50 transition space-y-1.5"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-bold text-zinc-400">🏃 分跑团与俱乐部</span>
-                  <Users className="w-4 h-4 text-emerald-400" />
-                </div>
-                <div className="text-2xl font-black text-white">{clubs.length}</div>
-                <div className="text-[11px] text-zinc-400">
-                  正常 {clubs.filter((c) => (c.status || "active") === "active").length} · 暂停/锁定{" "}
-                  {clubs.filter((c) => c.status && c.status !== "active").length}
-                </div>
-              </button>
+              <TextureCard className="hover:border-[#FC4C02]/50 transition">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("clubs")}
+                  className="w-full h-full text-left flex flex-col justify-between cursor-pointer"
+                >
+                  <TextureCardHeader className="px-4 pt-3.5 pb-2 flex items-center justify-between w-full">
+                    <span className="text-[11px] font-bold text-zinc-400">🏃 分跑团与俱乐部</span>
+                    <Users className="w-4 h-4 text-emerald-400" />
+                  </TextureCardHeader>
+                  <TextureSeparator />
+                  <TextureCardContent className="px-4 py-3">
+                    <div className="text-2xl font-black text-white">{clubs.length}</div>
+                  </TextureCardContent>
+                  <TextureSeparator />
+                  <TextureCardFooter className="px-4 py-2 w-full">
+                    <div className="text-[11px] text-zinc-400">
+                      正常 {clubs.filter((c) => (c.status || "active") === "active").length} · 暂停/锁定{" "}
+                      {clubs.filter((c) => c.status && c.status !== "active").length}
+                    </div>
+                  </TextureCardFooter>
+                </button>
+              </TextureCard>
 
-              <button
-                type="button"
-                onClick={() => setActiveTab("unaffiliated")}
-                className="rgm-bento-card p-4 text-left hover:border-[#FC4C02]/50 transition space-y-1.5"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-bold text-zinc-400">🌍 自由跑者转化池</span>
-                  <UserCheck className="w-4 h-4 text-cyan-400" />
-                </div>
-                <div className="text-2xl font-black text-white">
-                  {unaffiliatedData?.summary?.total_members ?? users.length}
-                </div>
-                <div className="text-[11px] text-cyan-300">
-                  已绑表 {unaffiliatedData?.summary?.watch_bound_count ?? 0} · 已设目标{" "}
-                  {unaffiliatedData?.summary?.goal_set_count ?? 0}
-                </div>
-              </button>
+              <TextureCard className="hover:border-[#FC4C02]/50 transition">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("unaffiliated")}
+                  className="w-full h-full text-left flex flex-col justify-between cursor-pointer"
+                >
+                  <TextureCardHeader className="px-4 pt-3.5 pb-2 flex items-center justify-between w-full">
+                    <span className="text-[11px] font-bold text-zinc-400">🌍 自由跑者转化池</span>
+                    <UserCheck className="w-4 h-4 text-cyan-400" />
+                  </TextureCardHeader>
+                  <TextureSeparator />
+                  <TextureCardContent className="px-4 py-3">
+                    <div className="text-2xl font-black text-white">
+                      {unaffiliatedData?.summary?.total_members ?? users.length}
+                    </div>
+                  </TextureCardContent>
+                  <TextureSeparator />
+                  <TextureCardFooter className="px-4 py-2 w-full">
+                    <div className="text-[11px] text-cyan-300">
+                      已绑表 {unaffiliatedData?.summary?.watch_bound_count ?? 0} · 已设目标{" "}
+                      {unaffiliatedData?.summary?.goal_set_count ?? 0}
+                    </div>
+                  </TextureCardFooter>
+                </button>
+              </TextureCard>
 
-              <button
-                type="button"
-                onClick={() => setActiveTab("support")}
-                className="rgm-bento-card p-4 text-left hover:border-[#FC4C02]/50 transition space-y-1.5"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-bold text-zinc-400">💬 待响应支持工单</span>
-                  <FileText className="w-4 h-4 text-[#FC4C02]" />
-                </div>
-                <div className="text-2xl font-black text-white">
-                  {supportTickets.filter((t) => t.status !== "resolved" && !t.admin_reply).length}
-                </div>
-                <div className="text-[11px] text-zinc-400">
-                  累计工单 {supportTickets.length} · 含设备诊断上下文
-                </div>
-              </button>
+              <TextureCard className="hover:border-[#FC4C02]/50 transition">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("support")}
+                  className="w-full h-full text-left flex flex-col justify-between cursor-pointer"
+                >
+                  <TextureCardHeader className="px-4 pt-3.5 pb-2 flex items-center justify-between w-full">
+                    <span className="text-[11px] font-bold text-zinc-400">💬 待响应支持工单</span>
+                    <FileText className="w-4 h-4 text-[#FC4C02]" />
+                  </TextureCardHeader>
+                  <TextureSeparator />
+                  <TextureCardContent className="px-4 py-3">
+                    <div className="text-2xl font-black text-white">
+                      {supportTickets.filter((t) => t.status !== "resolved" && !t.admin_reply).length}
+                    </div>
+                  </TextureCardContent>
+                  <TextureSeparator />
+                  <TextureCardFooter className="px-4 py-2 w-full">
+                    <div className="text-[11px] text-zinc-400">
+                      累计工单 {supportTickets.length} · 含设备诊断上下文
+                    </div>
+                  </TextureCardFooter>
+                </button>
+              </TextureCard>
             </div>
 
             {/* Top Navigation Tabs */}
