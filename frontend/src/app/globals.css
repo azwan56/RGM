@@ -433,9 +433,9 @@ html.theme-light [class*="border-emerald-500/30"] {
   border-color: #e2e8f0 !important;
 }
 
-/* 装饰性半透明品牌橙边框（非选中态）统一为中性浅灰，选中态实心 border-[#FC4C02] 保留 */
-html.theme-light :not([class*="bg-[#FC4C02]/"]):not([class*="bg-[#fc4c02]/"])[class*="border-[#FC4C02]/"],
-html.theme-light :not([class*="bg-[#FC4C02]/"]):not([class*="bg-[#fc4c02]/"])[class*="border-[#fc4c02]/"] {
+/* 装饰性半透明品牌橙边框（非选中态）统一为中性浅灰，选中态实心 border-[#FC4C02] 及 CardSpotlight 卡片保留 */
+html.theme-light :not([data-spotlight-card="true"]):not([class*="bg-[#FC4C02]/"]):not([class*="bg-[#fc4c02]/"])[class*="border-[#FC4C02]/"],
+html.theme-light :not([data-spotlight-card="true"]):not([class*="bg-[#FC4C02]/"]):not([class*="bg-[#fc4c02]/"])[class*="border-[#fc4c02]/"] {
   border-color: #e2e8f0 !important;
 }
 

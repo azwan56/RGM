@@ -1037,9 +1037,10 @@ export default function DashboardPage() {
             onKeyDown={(e) => handleModuleCardKeyDown(e, "prescription")}
             className={`${activeGoalCardClass} rgm-hero-prescription`}
             contentClassName={activeGoalCardContentClass}
-            radius={340}
-            color="rgba(252, 76, 2, 0.14)"
-            borderColor="rgba(252, 76, 2, 0.48)"
+            radius={360}
+            color="rgba(252, 76, 2, 0.22)"
+            lightColor="rgba(252, 76, 2, 0.17)"
+            borderColor="rgba(252, 76, 2, 0.82)"
           >
             <BorderBeam
               size={220}
@@ -1114,9 +1115,10 @@ export default function DashboardPage() {
             onKeyDown={(e) => handleModuleCardKeyDown(e, "goals")}
             className={`${activeGoalCardClass} rgm-bento-card`}
             contentClassName={activeGoalCardContentClass}
-            radius={320}
-            color="rgba(252, 76, 2, 0.13)"
-            borderColor="rgba(252, 76, 2, 0.42)"
+            radius={340}
+            color="rgba(252, 76, 2, 0.20)"
+            lightColor="rgba(252, 76, 2, 0.16)"
+            borderColor="rgba(252, 76, 2, 0.78)"
           >
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-sm sm:text-base font-black text-[var(--rgm-text)] truncate">
@@ -1219,9 +1221,10 @@ export default function DashboardPage() {
             onKeyDown={(e) => handleModuleCardKeyDown(e, "readiness")}
             className={`${activeGoalCardClass} rgm-bento-card`}
             contentClassName={activeGoalCardContentClass}
-            radius={320}
-            color="rgba(56, 189, 248, 0.13)"
-            borderColor="rgba(56, 189, 248, 0.42)"
+            radius={340}
+            color="rgba(56, 189, 248, 0.22)"
+            lightColor="rgba(14, 165, 233, 0.16)"
+            borderColor="rgba(14, 165, 233, 0.78)"
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
@@ -1295,9 +1298,10 @@ export default function DashboardPage() {
             onKeyDown={(e) => handleModuleCardKeyDown(e, "week")}
             className={`${activeGoalCardClass} rgm-bento-card`}
             contentClassName={activeGoalCardContentClass}
-            radius={320}
-            color="rgba(252, 76, 2, 0.12)"
-            borderColor="rgba(252, 76, 2, 0.40)"
+            radius={340}
+            color="rgba(252, 76, 2, 0.20)"
+            lightColor="rgba(252, 76, 2, 0.16)"
+            borderColor="rgba(252, 76, 2, 0.76)"
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
@@ -1399,9 +1403,10 @@ export default function DashboardPage() {
             onKeyDown={(e) => handleModuleCardKeyDown(e, "club")}
             className={`${activeGoalCardClass} rgm-bento-card`}
             contentClassName={activeGoalCardContentClass}
-            radius={320}
-            color="rgba(245, 158, 11, 0.12)"
-            borderColor="rgba(245, 158, 11, 0.40)"
+            radius={340}
+            color="rgba(245, 158, 11, 0.22)"
+            lightColor="rgba(245, 158, 11, 0.17)"
+            borderColor="rgba(245, 158, 11, 0.78)"
           >
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-sm sm:text-base font-black text-[var(--rgm-text)] truncate">
@@ -1477,9 +1482,10 @@ export default function DashboardPage() {
             onKeyDown={(e) => handleModuleCardKeyDown(e, "activities")}
             className={`${activeGoalCardClass} rgm-bento-card`}
             contentClassName={activeGoalCardContentClass}
-            radius={320}
-            color="rgba(16, 185, 129, 0.13)"
-            borderColor="rgba(16, 185, 129, 0.42)"
+            radius={340}
+            color="rgba(16, 185, 129, 0.22)"
+            lightColor="rgba(16, 185, 129, 0.16)"
+            borderColor="rgba(16, 185, 129, 0.78)"
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">

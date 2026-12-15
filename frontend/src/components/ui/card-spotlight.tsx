@@ -8,6 +8,7 @@ export interface CardSpotlightProps
   extends React.HTMLAttributes<HTMLDivElement> {
   radius?: number;
   color?: string;
+  lightColor?: string;
   borderColor?: string;
   contentClassName?: string;
   children: React.ReactNode;
@@ -15,15 +16,17 @@ export interface CardSpotlightProps
 
 /**
  * Aceternity CardSpotlight adapted for Tailwind v3 + RGM dual themes.
- * Enables cursor-following surface & perimeter spotlight strictly on
- * fine-pointer hover-capable desktop devices, and disables itself on
- * touch devices or when `prefers-reduced-motion: reduce` is active.
+ * Renders a subtle base glow, a continuous top specular sheen (so inner
+ * opaque sub-cards don't block the spotlight), and a crisp 1.5px masked rim.
+ * Strictly enabled only on fine-pointer hover-capable desktop devices and
+ * disabled on touch devices or when `prefers-reduced-motion: reduce` is active.
  */
 export function CardSpotlight({
   children,
-  radius = 320,
-  color = "rgba(252, 76, 2, 0.13)",
-  borderColor = "rgba(252, 76, 2, 0.42)",
+  radius = 340,
+  color = "rgba(252, 76, 2, 0.22)",
+  lightColor = "rgba(252, 76, 2, 0.16)",
+  borderColor = "rgba(252, 76, 2, 0.78)",
   className,
   contentClassName,
   onPointerEnter,
@@ -39,9 +42,15 @@ export function CardSpotlight({
   const mouseY = useMotionValue(-radius);
 
   const surfaceBackground = useMotionTemplate`radial-gradient(${radius}px circle at ${mouseX}px ${mouseY}px, ${color}, transparent 75%)`;
+  const darkSheenBackground = useMotionTemplate`radial-gradient(${Math.round(
+    radius * 0.8,
+  )}px circle at ${mouseX}px ${mouseY}px, ${color}, transparent 68%)`;
+  const lightSheenBackground = useMotionTemplate`radial-gradient(${Math.round(
+    radius * 0.85,
+  )}px circle at ${mouseX}px ${mouseY}px, ${lightColor}, transparent 70%)`;
   const borderBackground = useMotionTemplate`radial-gradient(${Math.round(
     radius * 0.85,
-  )}px circle at ${mouseX}px ${mouseY}px, ${borderColor}, transparent 70%)`;
+  )}px circle at ${mouseX}px ${mouseY}px, ${borderColor}, transparent 68%)`;
 
   useEffect(() => {
     if (typeof window === "undefined" || !window.matchMedia) return;
@@ -118,10 +127,11 @@ export function CardSpotlight({
       {isDesktopSpotlightEnabled && (
         <motion.div
           aria-hidden="true"
+          data-spotlight-layer="base"
           className={cn(
             "pointer-events-none absolute inset-0 z-0 rounded-[inherit] transition-opacity duration-300 motion-reduce:hidden",
             isHovering
-              ? "opacity-100 [.theme-light_&]:opacity-80"
+              ? "opacity-60 [.theme-light_&]:opacity-30"
               : "opacity-0",
           )}
           style={{ background: surfaceBackground }}
@@ -133,23 +143,46 @@ export function CardSpotlight({
       </div>
 
       {isDesktopSpotlightEnabled && (
-        <motion.div
-          aria-hidden="true"
-          className={cn(
-            "pointer-events-none absolute inset-0 z-20 rounded-[inherit] transition-opacity duration-300 motion-reduce:hidden",
-            isHovering
-              ? "opacity-100 [.theme-light_&]:opacity-85"
-              : "opacity-0",
-          )}
-          style={{
-            padding: "1px",
-            background: borderBackground,
-            WebkitMask:
-              "linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)",
-            WebkitMaskComposite: "xor",
-            maskComposite: "exclude",
-          }}
-        />
+        <>
+          <motion.div
+            aria-hidden="true"
+            data-spotlight-layer="sheen-dark"
+            className={cn(
+              "pointer-events-none absolute inset-0 z-20 rounded-[inherit] transition-opacity duration-300 motion-reduce:hidden",
+              isHovering
+                ? "opacity-75 [.theme-light_&]:opacity-0"
+                : "opacity-0",
+            )}
+            style={{ background: darkSheenBackground }}
+          />
+          <motion.div
+            aria-hidden="true"
+            data-spotlight-layer="sheen-light"
+            className={cn(
+              "pointer-events-none absolute inset-0 z-20 rounded-[inherit] transition-opacity duration-300 motion-reduce:hidden",
+              isHovering
+                ? "opacity-0 [.theme-light_&]:opacity-100"
+                : "opacity-0",
+            )}
+            style={{ background: lightSheenBackground }}
+          />
+          <motion.div
+            aria-hidden="true"
+            data-spotlight-layer="border"
+            className={cn(
+              "pointer-events-none absolute inset-0 z-30 rounded-[inherit] transition-opacity duration-300 motion-reduce:hidden",
+              isHovering ? "opacity-100" : "opacity-0",
+            )}
+            style={{
+              padding: "1.5px",
+              background: borderBackground,
+              WebkitMask:
+                "linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)",
+              WebkitMaskComposite: "xor",
+              maskComposite: "exclude",
+            }}
+          />
+        </>
       )}
     </div>
   );

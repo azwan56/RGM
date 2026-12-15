@@ -82,9 +82,10 @@ export default function Home() {
               <BlurFade direction="up" delay={0.18} duration={0.6} offset={20} blur="8px" className="h-full">
                 <CardSpotlight
                   className="h-full rounded-2xl shadow-sm"
-                  radius={300}
-                  color="rgba(252, 76, 2, 0.14)"
-                  borderColor="rgba(252, 76, 2, 0.45)"
+                  radius={320}
+                  color="rgba(252, 76, 2, 0.22)"
+                  lightColor="rgba(252, 76, 2, 0.16)"
+                  borderColor="rgba(252, 76, 2, 0.78)"
                 >
                   <div id="ecosystem" className="h-full p-5 space-y-3">
                     <div className="w-10 h-10 rounded-xl bg-[var(--rgm-brand-tint)] border border-[#FC4C02]/30 flex items-center justify-center text-[#FC4C02]">
@@ -107,9 +108,10 @@ export default function Home() {
               <BlurFade direction="up" delay={0.28} duration={0.6} offset={20} blur="8px" className="h-full">
                 <CardSpotlight
                   className="h-full rounded-2xl shadow-sm"
-                  radius={300}
-                  color="rgba(56, 189, 248, 0.14)"
-                  borderColor="rgba(56, 189, 248, 0.45)"
+                  radius={320}
+                  color="rgba(56, 189, 248, 0.22)"
+                  lightColor="rgba(14, 165, 233, 0.16)"
+                  borderColor="rgba(14, 165, 233, 0.78)"
                 >
                   <div id="canova" className="h-full p-5 space-y-3">
                     <div className="w-10 h-10 rounded-xl bg-[var(--rgm-blue-tint)] border border-sky-500/30 flex items-center justify-center text-sky-500">
@@ -132,9 +134,10 @@ export default function Home() {
               <BlurFade direction="up" delay={0.38} duration={0.6} offset={20} blur="8px" className="h-full">
                 <CardSpotlight
                   className="h-full rounded-2xl shadow-sm"
-                  radius={300}
-                  color="rgba(16, 185, 129, 0.14)"
-                  borderColor="rgba(16, 185, 129, 0.45)"
+                  radius={320}
+                  color="rgba(16, 185, 129, 0.22)"
+                  lightColor="rgba(16, 185, 129, 0.16)"
+                  borderColor="rgba(16, 185, 129, 0.78)"
                 >
                   <div id="clubs" className="h-full p-5 space-y-3">
                     <div className="w-10 h-10 rounded-xl bg-[var(--rgm-green-tint)] border border-emerald-500/30 flex items-center justify-center text-emerald-500">
