@@ -241,10 +241,10 @@ def sync_single_user(uid: str, start_date: Optional[str] = None) -> Dict[str, An
                     "last_sync_at": sync_time_iso,
                     "error": (
                         f"尚未导入 {brand_label} 跑步记录。\n\n"
-                        f"因微信小程序无法在后台自动拉取 iPhone 本地「苹果健康 / 健身」数据，"
+                        f"因微信小程序无法在后台自动拉取「苹果健康 / 华为运动健康 / Suunto App」本地数据，"
                         f"请前往底部【我的 → 手表连接与同步 → {brand_label}】，点击：\n"
-                        f"•「📸 选运动截图一键导入」（支持苹果健康多日列表一次批量导入）\n"
-                        f"• 或「📂 微信导入 GPX/TCX 轨迹」"
+                        f"•「📸 选运动截图一键导入」（支持多日记录或单次运动详情识别）\n"
+                        f"• 或「📂 微信导入 FIT/GPX/TCX 轨迹」"
                     ),
                 }
             return {

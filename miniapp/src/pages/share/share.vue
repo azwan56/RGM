@@ -150,21 +150,21 @@
         <text class="section-title">核心功能亮点</text>
       </view>
 
-      <!-- 1. 四大主流手表生态全支持 -->
+      <!-- 1. 五大主流手表生态全支持 -->
       <view class="feature-card" @click="goToProfile">
         <view class="feature-icon-wrap bg-blue">
           <text class="feature-icon">⌚</text>
         </view>
         <view class="feature-info">
           <view class="f-title-row">
-            <text class="feature-title">四大跑表全支持</text>
+            <text class="feature-title">五大跑表全支持</text>
             <text class="f-arrow">›</text>
           </view>
           <view class="f-mini-tags">
             <text class="f-mini-tag">Garmin 自动直连</text>
             <text class="f-mini-tag">COROS 自动直连</text>
-            <text class="f-mini-tag">Apple Watch 导入/直连</text>
-            <text class="f-mini-tag">华为运动健康导入</text>
+            <text class="f-mini-tag">Apple Watch 截图/轨迹导入</text>
+            <text class="f-mini-tag">华为 / 颂拓 轨迹与截图导入</text>
           </view>
         </view>
       </view>

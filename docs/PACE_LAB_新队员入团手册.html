@@ -475,7 +475,6 @@
 </head>
 <body>
   <div class="toolbar">
-    <button class="btn-action" type="button" onclick="copyInviteCode()">复制邀请码 DTEMFN</button>
     <button class="btn-action" type="button" onclick="copyWelcomeText()">复制微信迎新话术</button>
     <button class="btn-action primary" type="button" onclick="window.print()">打印 / 导出 PDF</button>
   </div>
@@ -499,9 +498,9 @@
         </div>
 
         <div class="invite-card">
-          <div class="invite-label">专属入团邀请码</div>
-          <div class="invite-code">DTEMFN</div>
-          <div class="invite-sub">微信小程序「万跑团」使用</div>
+          <div class="invite-label">受邀直通 · 一键加入</div>
+          <div class="invite-code" style="font-size: 20px; letter-spacing: 0.04em;">扫码 / 点卡直入</div>
+          <div class="invite-sub">点击团长/队友邀请卡或扫码加入</div>
         </div>
       </div>
 
@@ -532,8 +531,8 @@
           </div>
           <div class="step-card">
             <span class="step-badge">STEP 03 · 激活成员</span>
-            <h3>输入邀请码并设为「主跑团」</h3>
-            <p>在底部「<strong>跑团</strong>」页输入邀请码 <span class="code-inline">DTEMFN</span> 加入（扫码进入会自动带入），随后点击顶部「<strong>☆ 设为主跑团</strong>」。</p>
+            <h3>确认加入并设为「主跑团」</h3>
+            <p>点击团长或队友分享的微信邀请卡 / 扫描入团小程序码一键加入 PACE LAB，随后点击顶部「<strong>☆ 设为主跑团</strong>」。</p>
           </div>
           <div class="step-card">
             <span class="step-badge">STEP 04 · 校准档案</span>
@@ -569,8 +568,8 @@
             </tr>
             <tr>
               <td class="brand-cell">Suunto 颂拓</td>
-              <td><span class="mode-pill">官方授权直连</span></td>
-              <td>在手表绑定页点击 <strong>Suunto</strong> 完成官方授权连接即可自动拉取记录。</td>
+              <td><span class="mode-pill alt">轨迹 / 截图一键导入</span></td>
+              <td>暂不支持云端账号自动直连。在手表绑定页选择 <strong>Suunto</strong> 后，可导入 Suunto App 导出的 <code>.fit</code> / <code>.gpx</code> / <code>.tcx</code> 轨迹文件，或使用小程序 <strong>「选图导入」</strong> 上传运动截图自动识别入库。</td>
             </tr>
             <tr>
               <td class="brand-cell">Apple Watch<br />华为手表</td>
@@ -655,25 +654,22 @@
 「不以跑步为职业，但以专业的方式奔跑」
 
 👉 3步快速入伙：
-1️⃣ 微信搜小程序【万跑团】（或直接点邀请卡/扫码进入）
-2️⃣ 点击底部「跑团」→ 输入 PACE LAB 专属邀请码：DTEMFN
+1️⃣ 点击团长/队友分享的【PACE LAB 微信邀请卡】或入团链接（也可微信扫码）
+2️⃣ 打开「万跑团」小程序一键确认加入 PACE LAB
    （入团后记得在顶部把 PACE LAB 设为「⭐ 主跑团」）
-3️⃣ 在「我的 → 手表绑定」连上佳明 / 高驰 / 颂拓（Apple Watch / 华为可直接「选图导入」），系统会自动同步跑量、计算 VDOT 并匹配周期课表！
+3️⃣ 在「我的 → 手表绑定」直连佳明 / 高驰账号自动同步（Apple Watch / 华为 / 颂拓支持「选图导入」或导入 FIT/GPX 轨迹），系统会自动同步跑量、计算 VDOT 并匹配周期课表！
 
 周末团练与约跑记得留意群公告 &amp; 小程序「约跑活动」，先去绑定手表点亮第一条打卡动态吧！</div>
       </section>
     </div>
 
     <footer class="footer">
-      <span>PACE LAB · 上海 ｜ 团长：跑跑快跑 ｜ 邀请码：DTEMFN</span>
+      <span>PACE LAB · 上海 ｜ 团长：跑跑快跑</span>
       <span>Powered by 万跑团 (https://rgm.vanpower.net)</span>
     </footer>
   </main>
 
   <script>
-    function copyInviteCode() {
-      navigator.clipboard?.writeText("DTEMFN").then(() => alert("已复制邀请码：DTEMFN"));
-    }
     function copyWelcomeText() {
       const txt = document.getElementById("welcomeTemplate")?.innerText || "";
       navigator.clipboard?.writeText(txt).then(() => alert("已复制微信群迎新话术！"));

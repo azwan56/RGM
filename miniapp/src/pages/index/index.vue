@@ -1557,7 +1557,7 @@ const starterTasks = computed(() => {
           },
         ]
       : []),
-    { key: "device", title: "绑定运动手表", desc: "支持佳明 / 高驰 / 苹果 / 华为 / 颂拓手表直连与导入", cta: "去绑定", done: deviceBound },
+    { key: "device", title: "绑定运动手表", desc: "佳明 / 高驰自动直连，苹果 / 华为 / 颂拓支持截图与轨迹导入", cta: "去绑定", done: deviceBound },
     { key: "sync", title: "完成首次同步", desc: syncDesc, cta: deviceBound ? (isTrackWatchOnly ? "去导入" : "去同步") : "先绑定", done: syncDone },
     { key: "goal", title: "设定周跑量目标", desc: "首页会按目标显示每周进度", cta: "去设定", done: !!steps.goals },
     { key: "club", title: "加入一个跑团", desc: "和跑友一起打卡、看排行榜", cta: "去看看", done: !!steps.club },

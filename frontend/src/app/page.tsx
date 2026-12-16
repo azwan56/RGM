@@ -61,7 +61,7 @@ export default function Home() {
               <div className="space-y-4">
                 <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[var(--rgm-green-tint)] border border-emerald-500/35 text-xs font-bold text-emerald-500">
                   <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                  佳明双区 · 高驰 · 苹果 · 华为 · 颂拓全生态直连
+                  佳明双区 · 高驰自动直连 ｜ 苹果 · 华为 · 颂拓多方式导入
                 </div>
 
                 <h1 className="text-4xl sm:text-5xl xl:text-6xl font-black tracking-tight leading-tight text-[var(--rgm-text)]">

@@ -3294,7 +3294,7 @@
             </view>
             <view class="purge-detail-item red-item">
               <text class="purge-dot red-dot">✕</text>
-              <text class="purge-item-text">已绑定的 Garmin / 高驰 / 华为 / 颂拓等第三方手表授权凭证</text>
+              <text class="purge-item-text">已绑定的 Garmin / 高驰授权凭证及苹果 / 华为 / 颂拓设备绑定记录</text>
             </view>
             <view class="purge-detail-item red-item">
               <text class="purge-dot red-dot">✕</text>

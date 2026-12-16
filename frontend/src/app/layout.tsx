@@ -13,7 +13,7 @@ export const viewport: Viewport = {
 
 export const metadata: Metadata = {
   title: "万跑团｜跑团管理与 Canova 科学耐力训练平台",
-  description: "专为跑者与跑团打造的一站式管理与训练平台，支持佳明、高驰、苹果、华为、颂拓手表同步，配备 Renato Canova 马拉松专项教练与微信小程序实时互通。",
+  description: "专为跑者与跑团打造的一站式管理与训练平台，支持佳明双区与高驰自动直连，兼容苹果、华为、颂拓轨迹与截图导入，配备 Renato Canova 马拉松专项教练与微信小程序实时互通。",
   referrer: "no-referrer",
   icons: {
     icon: "/logo.png?v=2",
