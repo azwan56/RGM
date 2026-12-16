@@ -236,7 +236,7 @@ export default function TargetedInviteJoinPage({
                       </div>
                     )}
                     <h1 className="text-xl sm:text-2xl font-black text-[var(--rgm-text)] group-hover:text-[#FC4C02] transition">
-                      【{inv.club_name}】{inv.inviter_name} 诚邀您加入
+                      【{inv.club_name}】{inv.inviter_is_owner ? (inv.inviter_name ? `团长【${inv.inviter_name}】` : "团长") : inv.inviter_name} 诚邀您加入
                       {inv.preassigned_group ? `（预编入 ${inv.preassigned_group}）` : ""}
                     </h1>
                     <p className="text-xs sm:text-sm text-[var(--rgm-text-2)]">

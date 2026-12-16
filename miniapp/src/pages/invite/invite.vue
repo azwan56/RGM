@@ -48,7 +48,7 @@
             />
             <view class="club-head-info">
               <text class="hero-title">
-                【{{ preview.invite.club_name }}】{{ preview.invite.inviter_name }} 诚邀加入
+                【{{ preview.invite.club_name }}】{{ preview.invite.inviter_is_owner ? (preview.invite.inviter_name ? `团长【${preview.invite.inviter_name}】` : '团长') : preview.invite.inviter_name }} 诚邀加入
               </text>
               <text class="club-slogan">
                 {{ showcaseData?.slogan || preview.invite.reason_tag || preview.non_exclusive_notice }}
@@ -117,7 +117,7 @@
           <view class="non-excl-box">
             <text class="non-excl-txt">🛡️ {{ preview.non_exclusive_notice }}</text>
             <text class="click-hint-txt">
-              {{ needsWechatNickname && !preview.viewer_already_member ? '👆 在上方选用微信昵称后，点下方按钮即可免码进团 ›' : '👆 点击本邀请卡任意区域即可免码直接进跑团 ›' }}
+              {{ needsWechatNickname && !preview.viewer_already_member ? '👆 在上方选用微信昵称后，点下方按钮即可直接进团 ›' : '👆 点击本邀请卡任意区域即可直接进跑团 ›' }}
             </text>
           </view>
         </view>
@@ -127,7 +127,7 @@
       <view class="action-bar">
         <button class="decline-btn" :disabled="submitting" @click="respond('decline')">暂不加入</button>
         <button class="accept-btn" form-type="submit" :disabled="submitting">
-          {{ preview.viewer_already_member ? '已在该团 · 直接进入跑团 ›' : `一键免码进跑团${preview.invite.preassigned_group ? ` (${preview.invite.preassigned_group})` : ''}` }}
+          {{ preview.viewer_already_member ? '已在该团 · 直接进入跑团 ›' : `一键加入跑团${preview.invite.preassigned_group ? ` (${preview.invite.preassigned_group})` : ''}` }}
         </button>
       </view>
       </form>

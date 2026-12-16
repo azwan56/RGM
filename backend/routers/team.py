@@ -826,6 +826,13 @@ def get_club_invite_info(
         if inviter_name in ("跑者", "微信用户", "微信跑者"):
             inviter_name = ""
 
+    inviter_is_owner = LocalStore.is_club_owner(club_id, inviter_uid) if inviter_uid else False
+    inviter_role = (
+        "owner"
+        if inviter_is_owner
+        else ("coach" if (inviter_uid and LocalStore.is_club_coach(club_id, inviter_uid)) else ("member" if inviter_uid else ""))
+    )
+
     qr_info = _generate_club_invite_wxacode(
         club_id=club["id"],
         invite_code=clean_code or (club_code if is_code_valid else ""),
@@ -851,6 +858,8 @@ def get_club_invite_info(
         "showcase_summary": card_summary,
         "inviter_uid": inviter_uid or "",
         "inviter_name": inviter_name,
+        "inviter_is_owner": inviter_is_owner,
+        "inviter_role": inviter_role,
         "is_club_member": is_club_member,
         "is_org_member": is_org_member,
         "org_status": org_status,
@@ -878,7 +887,9 @@ def get_club_share_info(
 
     members = LocalStore.get_club_members(club_id)
     is_member = any(m["user_id"] == user_id for m in members) if user_id else False
-    is_owner = club.get("owner_id") == user_id
+    is_owner = LocalStore.is_club_owner(club_id, user_id) if user_id else False
+    is_coach = (not is_owner) and bool(user_id and LocalStore.is_club_coach(club_id, user_id))
+    inviter_role = "owner" if is_owner else ("coach" if is_coach else ("member" if is_member else ""))
     org_id = club.get("org_id")
     is_org_admin = LocalStore.is_org_organizer(org_id, user_id) if (org_id and user_id) else False
 
@@ -888,7 +899,7 @@ def get_club_share_info(
         if org:
             org_name = org.get("name")
 
-    # If free join mode, or user is member/owner/coach/org_admin, include invite_code so invited friends can join seamlessly
+    # Internal code for wxacode binary QR fallback & API compatibility (not displayed in invitation copy/links)
     invite_code = (
         club.get("invite_code", "")
         if (is_member or is_owner or is_org_admin or club.get("join_mode") == "free")
@@ -915,30 +926,23 @@ def get_club_share_info(
     v_stats = card_summary.get("verified_stats") or {}
 
     query_parts = [f"invite_club_id={club['id']}"]
-    if invite_code:
-        query_parts.append(f"invite_code={invite_code}")
     if user_id:
         query_parts.append(f"inviter_uid={user_id}")
     web_invite_url = f"https://rgm.vanpower.net/dashboard/team?{'&'.join(query_parts)}"
 
-    inviter_prefix = f"【{inviter_name}】" if inviter_name else "跑友"
+    if is_owner:
+        inviter_prefix = f"团长【{inviter_name}】" if inviter_name else "跑团团长"
+    else:
+        inviter_prefix = f"【{inviter_name}】" if inviter_name else "跑友"
     org_line = f"\n🏛️ 所属大群：{org_name}" if org_name else ""
     landmark_line = f" · 常跑 {'/'.join(landmarks[:2])}" if landmarks else ""
     schedule_line = f"\n🗓️ 合练排期：{schedule_summary}" if schedule_summary else ""
-    code_line = (
-        f"\n🔑 专属入团邀请码：{invite_code}"
-        if invite_code
-        else "\n🟢 入团方式：免邀请码 · 一键加入"
-    )
     share_text = (
         f"🏃‍♂️ {inviter_prefix}诚邀你加入【{club['name']}】跑团！"
         f"{org_line}\n"
         f"📍 所在城市：{club.get('city') or '上海'}{landmark_line}（已有 {len(members)} 位跑友同行）"
-        f"{schedule_line}"
-        f"{code_line}\n"
-        f"👉 加入方式：\n"
-        f"1️⃣ 微信打开「万跑团」小程序，在跑团页输入邀请码{f'【{invite_code}】' if invite_code else '一键入团'}；\n"
-        f"2️⃣ 或直接点击下方链接一键加入：\n{web_invite_url}"
+        f"{schedule_line}\n"
+        f"👉 点击下方链接，或长按识别邀请海报小程序码，一键加入跑团：\n{web_invite_url}"
     )
 
     return {
@@ -954,6 +958,8 @@ def get_club_share_info(
         "org_name": org_name,
         "inviter_uid": user_id or "",
         "inviter_name": inviter_name,
+        "inviter_is_owner": is_owner,
+        "inviter_role": inviter_role,
         "qrcode_url": qr_info["qrcode_url"],
         "qrcode_base64": qr_info["qrcode_base64"],
         "web_invite_url": web_invite_url,
@@ -973,10 +979,10 @@ def update_club_join_mode(club_id: str, req: UpdateJoinModeRequest):
     if req.join_mode and req.join_mode not in ("free", "invite"):
         raise HTTPException(status_code=400, detail="入团规则仅支持 'free' (自由入团) 或 'invite' (凭专属邀请码入团)")
 
-    # Permission check: must be owner or coach
-    members = LocalStore.get_club_members(club_id)
-    is_authorized = (club.get("owner_id") == req.operator_uid) or any(
-        m["user_id"] == req.operator_uid and m["role"] in ("owner", "coach") for m in members
+    is_authorized = (
+        LocalStore.is_club_owner(club_id, req.operator_uid)
+        or LocalStore.is_club_coach(club_id, req.operator_uid)
+        or LocalStore.is_super_admin(req.operator_uid)
     )
 
     if not is_authorized:
@@ -2393,7 +2399,8 @@ def update_club_info_by_owner(club_id: str, req: UpdateClubInfoOwnerRequest):
 
     is_owner = LocalStore.is_club_owner(club_id, req.operator_uid)
     is_coach = LocalStore.is_club_coach(club_id, req.operator_uid)
-    if not (is_owner or is_coach):
+    is_sa = LocalStore.is_super_admin(req.operator_uid)
+    if not (is_owner or is_coach or is_sa):
         raise HTTPException(status_code=403, detail="只有跑团团长和教练有权修改跑团基本资料！")
 
     update_data: Dict[str, Any] = {}
@@ -2409,7 +2416,10 @@ def update_club_info_by_owner(club_id: str, req: UpdateClubInfoOwnerRequest):
     if req.description is not None:
         update_data["description"] = req.description.strip()
     if req.logo_url is not None and req.logo_url.strip():
-        update_data["logo_url"] = req.logo_url.strip()
+        clean_logo = req.logo_url.strip()
+        if not clean_logo.startswith(("https://", "http://", "/api/")):
+            raise HTTPException(status_code=400, detail="无效的跑团 Logo 地址")
+        update_data["logo_url"] = clean_logo
     if req.org_id is not None:
         clean_org_id = req.org_id.strip()
         if clean_org_id in ("", "none", "independent"):

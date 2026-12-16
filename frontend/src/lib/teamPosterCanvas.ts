@@ -121,7 +121,13 @@ export async function renderClubInvitePosterCanvas(d: any): Promise<HTMLCanvasEl
 
   ctx.font = "900 30px sans-serif";
   ctx.fillStyle = "#ffffff";
-  const inviterLabel = d.inviter_name ? `👋 跑友【${d.inviter_name}】诚邀您入团` : "👋 诚邀您加入我们的跑团";
+  const inviterLabel = d.inviter_is_owner
+    ? d.inviter_name
+      ? `👋 团长【${d.inviter_name}】诚邀您入团`
+      : "👋 跑团团长诚邀您入团"
+    : d.inviter_name
+    ? `👋 跑友【${d.inviter_name}】诚邀您入团`
+    : "👋 诚邀您加入我们的跑团";
   ctx.fillText(inviterLabel, 44, 122);
 
   ctx.font = "17px sans-serif";
@@ -221,7 +227,7 @@ export async function renderClubInvitePosterCanvas(d: any): Promise<HTMLCanvasEl
     ctx.fillText(t.val, tx + 16, statY + 56);
   });
 
-  // Invite Code / Direct Join Box
+  // Direct Join Banner Box (without displaying invite code)
   const codeBoxY = 678;
   drawRoundedRectWeb(
     ctx,
@@ -235,22 +241,22 @@ export async function renderClubInvitePosterCanvas(d: any): Promise<HTMLCanvasEl
   );
   ctx.font = "bold 17px sans-serif";
   ctx.fillStyle = "#fdba74";
-  ctx.fillText(
-    d.invite_code ? "🔑 跑团专属入团邀请码（扫码直接免输码进跑团）" : "🟢 本跑团已开启免码自由入团",
-    102,
-    codeBoxY + 38
-  );
+  ctx.fillText("✨ 官方受邀直通 · 扫码一键加入跑团", 102, codeBoxY + 38);
 
-  ctx.font = "900 44px monospace";
+  ctx.font = "900 32px sans-serif";
   ctx.fillStyle = "#ffffff";
-  ctx.fillText(d.invite_code || "免码直入", 102, codeBoxY + 94);
+  ctx.fillText(
+    d.inviter_is_owner ? "团长诚邀 · 扫码直接进跑团" : "受邀直通 · 扫码直接进跑团",
+    102,
+    codeBoxY + 92
+  );
 
   ctx.font = "16px sans-serif";
   ctx.fillStyle = "#9ca3af";
   ctx.fillText(
     d.schedule_summary
       ? `🗓️ 合练排期：${d.schedule_summary.slice(0, 32)}`
-      : "微信扫码直接免输码入团，并同步手表里程与团队排行榜",
+      : "微信扫码直接入团，同步手表里程与团队排行榜",
     102,
     codeBoxY + 130
   );

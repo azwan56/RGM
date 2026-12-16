@@ -85,7 +85,7 @@
         />
         <view style="flex: 1; min-width: 0;">
           <text class="h3-bcast-txt" style="display: block;">
-            ✨ 【{{ homeSocialPulse.pending_targeted_invites[0].club_name }}】{{ homeSocialPulse.pending_targeted_invites[0].inviter_name }} 诚邀入团
+            ✨ 【{{ homeSocialPulse.pending_targeted_invites[0].club_name }}】{{ homeSocialPulse.pending_targeted_invites[0].inviter_is_owner ? (homeSocialPulse.pending_targeted_invites[0].inviter_name ? `团长【${homeSocialPulse.pending_targeted_invites[0].inviter_name}】` : '团长') : homeSocialPulse.pending_targeted_invites[0].inviter_name }} 诚邀入团
             {{ homeSocialPulse.pending_targeted_invites[0].preassigned_group ? `(${homeSocialPulse.pending_targeted_invites[0].preassigned_group})` : '' }}
           </text>
           <text class="h3-bcast-body" style="margin-top: 4rpx;">

@@ -144,12 +144,12 @@ def test_org_join_mode_and_organizer_permission_workflow():
 
 
 def test_web_club_share_and_invite_landing_workflow():
-    """Verify Web club share-info returns WeChat share_text, web_invite_url, invite_code, and invite-info + join-club works for WeChat contacts."""
+    """Verify club share-info hides invite codes from share_text/web_invite_url, identifies owner as 团长, and one-click join works via inviter_uid."""
     ts = int(time.time() * 1000)
     owner_uid = f"u_club_inv_owner_{ts}"
     friend_uid = f"u_wechat_friend_{ts}"
 
-    LocalStore.upsert_profile(owner_uid, {"display_name": "王团长", "real_name": "王团长", "email": f"owner_{ts}@test.com"})
+    LocalStore.upsert_profile(owner_uid, {"display_name": "王小明", "real_name": "王小明", "email": f"owner_{ts}@test.com"})
     LocalStore.upsert_profile(friend_uid, {"display_name": "微信好友小张", "email": f"friend_{ts}@test.com"})
 
     club = LocalStore.create_club(
@@ -167,34 +167,50 @@ def test_web_club_share_and_invite_landing_workflow():
     assert share_res.status_code == 200
     s_data = share_res.json()
     assert s_data["club_id"] == club_id
-    assert s_data["invite_code"] == club_code
-    assert s_data["inviter_name"] == "王团长"
+    assert s_data["inviter_name"] == "王小明"
+    assert s_data["inviter_is_owner"] is True
+    assert s_data["inviter_role"] == "owner"
     assert f"invite_club_id={club_id}" in s_data["web_invite_url"]
-    assert club_code in s_data["share_text"]
-    assert "王团长" in s_data["share_text"]
+    assert club_code not in s_data["web_invite_url"]
+    assert "invite_code=" not in s_data["web_invite_url"]
+    assert "团长" in s_data["share_text"]
+    assert "王小明" in s_data["share_text"]
+    assert club_code not in s_data["share_text"]
+    assert "邀请码" not in s_data["share_text"]
 
-    # 2. WeChat friend opens the Web invite link and fetches invite-info
+    # 2. WeChat friend opens the invite link (without invite_code) and fetches invite-info
     inv_res = client.get(
-        f"/api/team/{club_id}/invite-info?invite_code={club_code}&inviter_uid={owner_uid}&user_id={friend_uid}"
+        f"/api/team/{club_id}/invite-info?inviter_uid={owner_uid}&user_id={friend_uid}"
     )
     assert inv_res.status_code == 200
     i_data = inv_res.json()
     assert i_data["club"]["id"] == club_id
-    assert i_data["inviter_name"] == "王团长"
+    assert i_data["inviter_name"] == "王小明"
+    assert i_data["inviter_is_owner"] is True
+    assert i_data["inviter_role"] == "owner"
     assert i_data["one_click_join"] is True
     assert i_data["is_club_member"] is False
 
-    # 3. WeChat friend clicks 1-click join on Web
+    # 3. WeChat friend clicks 1-click join WITHOUT invite_code (via inviter_uid + via_invite)
     join_res = client.post("/api/team/join-club", json={
         "user_id": friend_uid,
         "club_id": club_id,
-        "invite_code": club_code,
         "inviter_uid": owner_uid,
         "via_invite": True,
         "privacy_consent": True,
     })
     assert join_res.status_code == 200
     assert "成功加入" in join_res.json()["message"]
+
+    # 4. Regular member fetches share-info -> must NOT show "团长" and must NOT contain invite_code
+    member_share_res = client.get(f"/api/team/{club_id}/share-info?user_id={friend_uid}")
+    assert member_share_res.status_code == 200
+    ms_data = member_share_res.json()
+    assert ms_data["inviter_is_owner"] is False
+    assert ms_data["inviter_role"] == "member"
+    assert "团长" not in ms_data["share_text"]
+    assert club_code not in ms_data["share_text"]
+    assert "邀请码" not in ms_data["share_text"]
 
 
 def test_org_periodic_report_and_cross_club_events_workflow():

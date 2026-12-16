@@ -90,7 +90,6 @@
           data-share-type="club"
           :data-club-id="currentClub?.id"
           :data-club-name="currentClub?.name"
-          :data-invite-code="currentClub?.invite_code || ''"
         >
           <text class="t3-qa-ico">📤</text>
           <text class="t3-qa-txt">邀请入团</text>
@@ -466,6 +465,23 @@
       </view>
 
       <view class="owner-actions-grid">
+        <view
+          v-if="(currentRole === 'owner' || currentRole === 'coach' || isOwnerOrDev) && currentClub && !currentClub?.is_virtual_unaffiliated && currentClub?.club_type !== 'race_squad'"
+          class="owner-tool-item"
+          @click="openEditClubInfoModal"
+        >
+          <view class="tool-icon-box bg-orange">
+            <text class="tool-icon">⚙️</text>
+          </view>
+          <view class="tool-content">
+            <view class="tool-title-row">
+              <text class="tool-main-title">跑团资料、Logo 与入团设定</text>
+              <text class="mode-badge-pill mode-free">换团标 / 改资料 / 入团规则</text>
+            </view>
+          </view>
+          <text class="arrow-right">›</text>
+        </view>
+
         <view v-if="currentRole === 'owner' || currentRole === 'coach' || isOwnerOrDev || isSuperAdmin" class="owner-tool-item" @click="openNewMembersScope('club')">
           <view class="tool-icon-box bg-green">
             <text class="tool-icon">🌱</text>
@@ -539,7 +555,7 @@
           <text class="arrow-right">›</text>
         </view>
 
-        <view v-if="currentRole === 'owner' && currentClub && !currentClub.is_virtual_unaffiliated" class="owner-tool-item" @click="showMileageRuleModal = true">
+        <view v-if="isStrictClubOwner && currentClub && !currentClub.is_virtual_unaffiliated" class="owner-tool-item" @click="showMileageRuleModal = true">
           <view class="tool-icon-box bg-orange">
             <text class="tool-icon">🎯</text>
           </view>
@@ -2412,6 +2428,9 @@
               <view class="invite-club-head-row">
                 <image class="invite-club-logo" :src="resolveAssetUrl(invitedClubInfo?.logo_url) || '/static/logo-square.png'" mode="aspectFill" />
                 <view class="invite-club-info">
+                  <text v-if="invitedByIsOwner || invitedByName" class="invite-sched-txt" style="margin-bottom: 6rpx; display: block;">
+                    {{ invitedByIsOwner ? (invitedByName ? `👋 团长【${invitedByName}】诚邀您加入` : '👋 跑团团长诚邀您加入') : `👋 跑友【${invitedByName}】诚邀您加入` }}
+                  </text>
                   <text class="invite-club-name">{{ invitedClubInfo?.name }}</text>
                   <view class="invite-meta-row">
                     <text v-if="invitedClubInfo?.city" class="invite-pill">📍 {{ invitedClubInfo.city }}</text>
@@ -2462,11 +2481,11 @@
               </scroll-view>
             </view>
 
-            <!-- 邀请码绑定核验状态 -->
+            <!-- 受邀直通状态 -->
             <view class="invite-status-strip">
               <text class="iss-icon">✓</text>
               <view class="iss-text-col">
-                <text class="iss-title">{{ invitedClubOneClick ? '受邀直达 · 免码免审批' : (invitedClubInfo?.join_mode === 'invite' ? '邀请码已核验' : '自由入团') }}</text>
+                <text class="iss-title">{{ invitedClubOneClick ? '受邀直达 · 一键入团' : (invitedClubInfo?.join_mode === 'invite' ? '受邀核验通过' : '自由入团') }}</text>
               </view>
             </view>
 
@@ -3398,7 +3417,7 @@
                 📋 复制邀请码
               </button>
               <!-- #ifdef MP-WEIXIN -->
-              <button class="jm-action-btn jm-share-btn" open-type="share" data-share-type="club" :data-club-id="currentClub?.id" :data-club-name="currentClub?.name" :data-invite-code="currentClub?.invite_code || ''">
+              <button class="jm-action-btn jm-share-btn" open-type="share" data-share-type="club" :data-club-id="currentClub?.id" :data-club-name="currentClub?.name">
                 📤 转发跑团卡片
               </button>
               <!-- #endif -->
@@ -4723,6 +4742,27 @@
         </view>
 
         <scroll-view scroll-y class="modal-body modal-scroll" style="max-height: 75vh;">
+          <text class="input-label">跑团 Logo（团徽）</text>
+          <view style="display: flex; align-items: center; gap: 20rpx; margin-bottom: 24rpx; padding: 18rpx 20rpx; border-radius: 16rpx; background: var(--rgm-card-2, #18181c); border: 1rpx solid var(--rgm-line, rgba(255,255,255,0.1));">
+            <image
+              style="width: 96rpx; height: 96rpx; border-radius: 20rpx; flex-shrink: 0; background: #111;"
+              :src="resolveAssetUrl(editClubInfoForm.logo_url || currentClub?.logo_url) || '/static/logo-square.png'"
+              mode="aspectFill"
+            />
+            <view style="flex: 1; min-width: 0;">
+              <text style="font-size: 22rpx; color: var(--rgm-text-3, #8e8e93); display: block; margin-bottom: 10rpx;">
+                支持 JPG/PNG/WebP，保存后全站跑团卡片同步更新
+              </text>
+              <button
+                style="margin: 0; padding: 0 22rpx; height: 60rpx; line-height: 60rpx; font-size: 23rpx; font-weight: 700; border-radius: 14rpx; background: rgba(252,76,2,0.16); color: #fc4c02; border: 1rpx solid rgba(252,76,2,0.45); display: inline-flex; align-items: center; justify-content: center;"
+                :loading="uploadingClubLogo"
+                @click="handleUploadClubLogo"
+              >
+                {{ uploadingClubLogo ? '上传中...' : '📷 更换跑团 Logo' }}
+              </button>
+            </view>
+          </view>
+
           <text class="input-label">跑团名称 *</text>
           <input
             class="text-input"
@@ -4772,6 +4812,40 @@
             placeholder="请输入跑团简介..."
             v-model="editClubInfoForm.description"
           />
+
+          <template v-if="currentClub?.club_type !== 'race_squad'">
+            <text class="input-label">入团方式与邀请码</text>
+            <view style="display: flex; gap: 14rpx; margin-bottom: 18rpx;">
+              <view
+                style="flex: 1; padding: 18rpx 16rpx; border-radius: 16rpx; text-align: center;"
+                :style="editClubInfoForm.join_mode !== 'invite'
+                  ? 'background: rgba(16, 185, 129, 0.16); color: #34d399; border: 1rpx solid rgba(16, 185, 129, 0.45);'
+                  : 'background: var(--rgm-card-2, #18181c); color: var(--rgm-text-2, #a1a1aa); border: 1rpx solid var(--rgm-line, rgba(255,255,255,0.1));'"
+                @click="editClubInfoForm.join_mode = 'free'"
+              >
+                <text style="font-size: 24rpx; font-weight: 700;">🟢 自由入团</text>
+              </view>
+              <view
+                style="flex: 1; padding: 18rpx 16rpx; border-radius: 16rpx; text-align: center;"
+                :style="editClubInfoForm.join_mode === 'invite'
+                  ? 'background: rgba(245, 158, 11, 0.16); color: #fbbf24; border: 1rpx solid rgba(245, 158, 11, 0.45);'
+                  : 'background: var(--rgm-card-2, #18181c); color: var(--rgm-text-2, #a1a1aa); border: 1rpx solid var(--rgm-line, rgba(255,255,255,0.1));'"
+                @click="editClubInfoForm.join_mode = 'invite'"
+              >
+                <text style="font-size: 24rpx; font-weight: 700;">🔒 凭邀请码</text>
+              </view>
+            </view>
+            <view v-if="editClubInfoForm.join_mode === 'invite'" style="margin-bottom: 16rpx;">
+              <text class="input-label">专属邀请码（3~12位英文/数字）</text>
+              <input
+                class="text-input"
+                type="text"
+                maxlength="12"
+                placeholder="留空则保留现有邀请码"
+                v-model="editClubInfoForm.invite_code"
+              />
+            </view>
+          </template>
 
           <button class="submit-btn" :loading="savingClubInfo" @click="handleSaveClubInfo">
             💾 保存资料
@@ -5352,6 +5426,8 @@ const invitedOrgName = ref("");
 const pendingSubClubToJoin = ref<{ club_id: string; invite_code: string; club_name?: string } | null>(null);
 // 一键入团：邀请人 uid（来自邀请卡片 / 小程序码），用于后端免邀请码、免审批校验
 const invitedByUid = ref("");
+const invitedByName = ref("");
+const invitedByIsOwner = ref(false);
 const invitedClubOneClick = ref(false);
 const invitedClubIsOrgMember = ref(false);
 const invitedClubDeadlineDays = ref(14);
@@ -6372,11 +6448,15 @@ async function handleSubmitCreateClub() {
 
 // ── ⚙️ Club Owner Edit Info & Status State ──
 const savingClubInfo = ref(false);
+const uploadingClubLogo = ref(false);
 const editClubInfoForm = ref({
   name: "",
   city: "上海",
   description: "",
   org_id: "",
+  logo_url: "",
+  join_mode: "free" as "free" | "invite",
+  invite_code: "",
 });
 
 function openEditClubInfoModal() {
@@ -6386,8 +6466,57 @@ function openEditClubInfoModal() {
     city: currentClub.value.city || "上海",
     description: currentClub.value.description || "",
     org_id: currentClub.value.org_id || "",
+    logo_url: currentClub.value.logo_url || "",
+    join_mode: currentClub.value.join_mode === "invite" ? "invite" : "free",
+    invite_code: currentClub.value.invite_code || "",
   };
   showEditClubInfoModal.value = true;
+}
+
+function handleUploadClubLogo() {
+  if (uploadingClubLogo.value) return;
+  uni.chooseImage({
+    count: 1,
+    sizeType: ["compressed"],
+    sourceType: ["album", "camera"],
+    success: (res) => {
+      const tempPath = res.tempFilePaths?.[0];
+      if (!tempPath) return;
+      uploadingClubLogo.value = true;
+      uni.showLoading({ title: "上传 Logo 中..." });
+      const tk = getToken();
+      uni.uploadFile({
+        url: `${API_BASE_URL}/api/team/upload-logo`,
+        filePath: tempPath,
+        name: "file",
+        header: {
+          ...(tk ? { Authorization: `Bearer ${tk}` } : {}),
+        },
+        success: (uploadRes) => {
+          uni.hideLoading();
+          try {
+            const parsed = JSON.parse(uploadRes.data || "{}");
+            const newUrl = parsed.logo_url || parsed.url;
+            if (newUrl) {
+              editClubInfoForm.value.logo_url = newUrl;
+              uni.showToast({ title: "Logo 已上传，记得点击保存 ✓", icon: "none" });
+            } else {
+              uni.showToast({ title: parsed.detail || "上传未返回图片地址", icon: "none" });
+            }
+          } catch {
+            uni.showToast({ title: "解析上传结果失败", icon: "none" });
+          }
+        },
+        fail: () => {
+          uni.hideLoading();
+          uni.showToast({ title: "上传失败，请重试", icon: "none" });
+        },
+        complete: () => {
+          uploadingClubLogo.value = false;
+        },
+      });
+    },
+  });
 }
 
 async function handleSaveClubInfo() {
@@ -6399,6 +6528,12 @@ async function handleSaveClubInfo() {
     uni.showToast({ title: "跑团名称不能为空", icon: "none" });
     return;
   }
+  const desiredMode = editClubInfoForm.value.join_mode === "invite" ? "invite" : "free";
+  const desiredCode = editClubInfoForm.value.invite_code.trim().toUpperCase();
+  if (desiredMode === "invite" && desiredCode && (desiredCode.length < 3 || desiredCode.length > 12)) {
+    uni.showToast({ title: "邀请码长度需为 3~12 位", icon: "none" });
+    return;
+  }
   savingClubInfo.value = true;
   try {
     const res = await request(`/api/team/${clubId}/info`, "PUT", {
@@ -6407,7 +6542,20 @@ async function handleSaveClubInfo() {
       city: editClubInfoForm.value.city.trim() || "上海",
       description: editClubInfoForm.value.description.trim(),
       org_id: editClubInfoForm.value.org_id || "",
+      logo_url: editClubInfoForm.value.logo_url.trim() || undefined,
     });
+    const prevMode = currentClub.value?.join_mode === "invite" ? "invite" : "free";
+    const prevCode = String(currentClub.value?.invite_code || "").trim().toUpperCase();
+    const joinChanged =
+      currentClub.value?.club_type !== "race_squad" &&
+      (desiredMode !== prevMode || (desiredMode === "invite" && desiredCode && desiredCode !== prevCode));
+    if (joinChanged) {
+      await request(`/api/team/${clubId}/join-mode`, "POST", {
+        operator_uid: uid,
+        join_mode: desiredMode,
+        invite_code: desiredMode === "invite" && desiredCode ? desiredCode : undefined,
+      });
+    }
     showEditClubInfoModal.value = false;
     uni.showToast({ title: res?.message || "跑团资料已保存", icon: "success" });
     await loadClubData(clubId);
@@ -9611,6 +9759,8 @@ function closeClubInviteModal() {
   showClubInviteModal.value = false;
   invitedClubInfo.value = null;
   invitedClubCode.value = "";
+  invitedByName.value = "";
+  invitedByIsOwner.value = false;
   joinNickError.value = "";
   joinNickFocus.value = false;
 }
@@ -10891,6 +11041,8 @@ async function handleInviteFromWeChat(options: any) {
         const canDirectJoin = Boolean(res.one_click_join ?? res.is_code_valid);
         invitedClubInfo.value = res.club;
         invitedClubCode.value = code;
+        invitedByName.value = res.inviter_name || "";
+        invitedByIsOwner.value = Boolean(res.inviter_is_owner);
         invitedClubOneClick.value = canDirectJoin;
         invitedClubIsOrgMember.value = Boolean(res.is_org_member && res.org_status !== "expired");
         invitedClubDeadlineDays.value = res.profile_deadline_days || 14;
@@ -10988,6 +11140,8 @@ async function handleInviteFromWeChat(options: any) {
         const canDirectJoin = Boolean(res.one_click_join ?? res.is_code_valid);
         invitedClubInfo.value = res.club;
         invitedClubCode.value = code;
+        invitedByName.value = res.inviter_name || "";
+        invitedByIsOwner.value = Boolean(res.inviter_is_owner);
         invitedClubOneClick.value = canDirectJoin;
         invitedClubIsOrgMember.value = Boolean(res.is_org_member && res.org_status !== "expired");
         invitedClubDeadlineDays.value = res.profile_deadline_days || 14;
@@ -11127,13 +11281,17 @@ onShareAppMessage((res: any) => {
       id: dataset.clubId || dataset["club-id"] || currentClub.value?.id,
       name: dataset.clubName || dataset["club-name"] || currentClub.value?.name,
       logo_url: currentClub.value?.logo_url,
-      invite_code: dataset.inviteCode || dataset["invite-code"] || currentClub.value?.invite_code || "",
     };
     const inviter = user.value?.real_name || (user.value?.display_name !== "跑者" && user.value?.display_name !== "微信跑者" ? user.value?.display_name : "");
+    const isOwner = Boolean(
+      isStrictClubOwner.value ||
+        currentRole.value === "owner" ||
+        (user.value?.id && currentClub.value?.owner_id === user.value.id)
+    );
     if (club.club_type === "race_squad") {
-      return getRaceSquadShareAppMessage(club, inviter, user.value?.id);
+      return getRaceSquadShareAppMessage(club, inviter, user.value?.id, isOwner);
     }
-    return getClubShareAppMessage(club, inviter, user.value?.id);
+    return getClubShareAppMessage(club, inviter, user.value?.id, isOwner);
   }
 
   if (shareType === "org") {

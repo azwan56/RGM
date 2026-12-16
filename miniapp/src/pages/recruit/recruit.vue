@@ -176,6 +176,15 @@ async function ensureShareToken() {
 onShareAppMessage(() => {
   const cName = clubShareInfo.value?.name || "跑团";
   const mCnt = clubShareInfo.value?.verified_stats?.member_count ?? clubShareInfo.value?.member_count ?? 0;
+  const invName = clubShareInfo.value?.inviter_name || "";
+  const isOwner = Boolean(clubShareInfo.value?.inviter_is_owner);
+  const invPrefix = isOwner
+    ? invName
+      ? `团长【${invName}】诚邀入团`
+      : "团长诚邀入团"
+    : invName
+    ? `【${invName}】诚邀入团`
+    : "诚邀入团";
   const bestImg =
     clubShareInfo.value?.share_card_image_url ||
     clubShareInfo.value?.hero_cover_url ||
@@ -183,7 +192,7 @@ onShareAppMessage(() => {
     clubShareInfo.value?.logo_url ||
     "";
   return {
-    title: `✨【${cName}】诚邀免码入团（预编入 ${groupLabels[grpIdx.value]}）${mCnt ? ` · ${mCnt}人同跑` : ""} · 点击直接进跑团`,
+    title: `✨【${cName}】${invPrefix}（预编入 ${groupLabels[grpIdx.value]}）${mCnt ? ` · ${mCnt}人同跑` : ""} · 点击直接进跑团`,
     path: shareToken.value
       ? `/pages/invite/invite?token=${encodeURIComponent(shareToken.value)}&auto_join=1`
       : `/pages/team/team?club_id=${encodeURIComponent(clubId.value)}&action=join_club&auto_join=1`,

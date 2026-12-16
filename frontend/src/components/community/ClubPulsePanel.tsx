@@ -337,7 +337,7 @@ export default function ClubPulsePanel({
                   </div>
 
                   <div className="text-sm sm:text-base font-black text-[var(--rgm-text)] group-hover:text-[#FC4C02] transition">
-                    【{inv.club_name}】{inv.inviter_name} 诚邀您加入
+                    【{inv.club_name}】{inv.inviter_is_owner ? (inv.inviter_name ? `团长【${inv.inviter_name}】` : "团长") : inv.inviter_name} 诚邀您加入
                   </div>
 
                   <div className="text-xs text-[var(--rgm-text-2)] line-clamp-1">

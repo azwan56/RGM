@@ -173,3 +173,64 @@ def test_self_service_club_creation_requires_three_watch_bound_referrals():
     assert updated_club["name"] == f"浦东破三精英团_{ts % 1000}"
     assert updated_club["city"] == "杭州"
     assert updated_club["description"] == "全新升级的跑团简介"
+
+    # 7. Owner can replace logo_url (and invalid logo_url is rejected with 400)
+    bad_logo_res = client.put(f"/api/team/{club['id']}/info", json={
+        "operator_uid": inviter_uid,
+        "logo_url": "javascript:alert(1)",
+    })
+    assert bad_logo_res.status_code == 400
+
+    logo_res = client.put(f"/api/team/{club['id']}/info", json={
+        "operator_uid": inviter_uid,
+        "logo_url": "https://rgm.vanpower.net/api/avatars/club_logo_test_123.png",
+    })
+    assert logo_res.status_code == 200
+    assert logo_res.json()["club"]["logo_url"] == "https://rgm.vanpower.net/api/avatars/club_logo_test_123.png"
+
+    # 8. Owner can switch join_mode & update invite_code, and toggle paused/active status
+    jm_free = client.post(f"/api/team/{club['id']}/join-mode", json={
+        "operator_uid": inviter_uid,
+        "join_mode": "free",
+    })
+    assert jm_free.status_code == 200
+    assert jm_free.json()["club"]["join_mode"] == "free"
+
+    new_code = f"VIP{ts % 10000:04d}"
+    jm_inv = client.post(f"/api/team/{club['id']}/join-mode", json={
+        "operator_uid": inviter_uid,
+        "join_mode": "invite",
+        "invite_code": new_code,
+    })
+    assert jm_inv.status_code == 200
+    assert jm_inv.json()["club"]["join_mode"] == "invite"
+    assert jm_inv.json()["club"]["invite_code"] == new_code
+
+    st_pause = client.post(f"/api/team/{club['id']}/status", json={
+        "operator_uid": inviter_uid,
+        "status": "paused",
+    })
+    assert st_pause.status_code == 200
+    assert st_pause.json()["club"]["status"] == "paused"
+
+    st_resume = client.post(f"/api/team/{club['id']}/status", json={
+        "operator_uid": inviter_uid,
+        "status": "active",
+    })
+    assert st_resume.status_code == 200
+    assert st_resume.json()["club"]["status"] == "active"
+
+    # 9. Non-owner regular member is denied info/join-mode edits with 403
+    regular_uid = invited_uids[0]
+    forb_info = client.put(f"/api/team/{club['id']}/info", json={
+        "operator_uid": regular_uid,
+        "name": "越权改名",
+    })
+    assert forb_info.status_code == 403
+
+    forb_jm = client.post(f"/api/team/{club['id']}/join-mode", json={
+        "operator_uid": regular_uid,
+        "join_mode": "free",
+    })
+    assert forb_jm.status_code == 403
+

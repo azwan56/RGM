@@ -1,0 +1,683 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PACE LAB 新队员入团手册</title>
+  <style>
+    :root {
+      --bg: #f6f7f9;
+      --paper: #ffffff;
+      --hero: #0f1115;
+      --hero-2: #171a21;
+      --ink: #16181d;
+      --ink-2: #4b5262;
+      --ink-3: #788195;
+      --line: #e6e9ef;
+      --brand: #fc4c02;
+      --brand-soft: #fff2ec;
+      --brand-line: #ffd1bd;
+      --emerald: #0d9488;
+      --emerald-soft: #ecfdf5;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
+        "Microsoft YaHei", "Noto Sans CJK SC", "Helvetica Neue", Arial, sans-serif;
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .toolbar {
+      max-width: 920px;
+      margin: 18px auto 0;
+      padding: 0 20px;
+      display: flex;
+      justify-content: flex-end;
+      gap: 10px;
+    }
+
+    .btn-action {
+      appearance: none;
+      border: 1px solid var(--line);
+      background: var(--paper);
+      color: var(--ink);
+      padding: 9px 16px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: transform 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .btn-action:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 4px 12px rgba(15, 17, 21, 0.08);
+    }
+
+    .btn-action.primary {
+      background: var(--brand);
+      border-color: var(--brand);
+      color: #ffffff;
+    }
+
+    .page {
+      max-width: 920px;
+      margin: 14px auto 40px;
+      background: var(--paper);
+      border-radius: 20px;
+      overflow: hidden;
+      box-shadow: 0 14px 40px rgba(15, 17, 21, 0.08);
+      border: 1px solid var(--line);
+    }
+
+    .hero {
+      background: linear-gradient(135deg, var(--hero) 0%, var(--hero-2) 100%);
+      color: #ffffff;
+      padding: 36px 36px 32px;
+      position: relative;
+      border-bottom: 4px solid var(--brand);
+    }
+
+    .hero-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+      flex-wrap: wrap;
+    }
+
+    .brand-lockup {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .logo-wrap {
+      width: 78px;
+      height: 78px;
+      border-radius: 18px;
+      overflow: hidden;
+      background: #1d212b;
+      border: 2px solid rgba(255, 255, 255, 0.18);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      font-weight: 900;
+      font-size: 24px;
+      letter-spacing: 1px;
+      color: #ffffff;
+    }
+
+    .logo-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #ffb190;
+      margin-bottom: 6px;
+    }
+
+    .hero h1 {
+      margin: 0;
+      font-size: 28px;
+      font-weight: 900;
+      letter-spacing: -0.02em;
+      line-height: 1.25;
+    }
+
+    .slogan {
+      margin: 8px 0 0;
+      font-size: 15px;
+      color: #d0d6e2;
+      font-weight: 500;
+    }
+
+    .invite-card {
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(252, 76, 2, 0.5);
+      border-radius: 16px;
+      padding: 14px 20px;
+      text-align: center;
+      min-width: 196px;
+      flex-shrink: 0;
+    }
+
+    .invite-label {
+      font-size: 11px;
+      color: #b7bfce;
+      letter-spacing: 0.06em;
+      font-weight: 700;
+    }
+
+    .invite-code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 26px;
+      font-weight: 900;
+      letter-spacing: 0.16em;
+      color: #ffffff;
+      margin: 4px 0;
+    }
+
+    .invite-sub {
+      font-size: 11px;
+      color: #ffb190;
+    }
+
+    .meta-strip {
+      margin-top: 22px;
+      padding-top: 16px;
+      border-top: 1px solid rgba(255, 255, 255, 0.1);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 22px;
+      font-size: 13px;
+      color: #cfd5e2;
+    }
+
+    .meta-item strong {
+      color: #ffffff;
+      font-weight: 700;
+    }
+
+    .content {
+      padding: 32px 36px 38px;
+    }
+
+    section {
+      margin-bottom: 32px;
+    }
+
+    section:last-child {
+      margin-bottom: 0;
+    }
+
+    .sec-head {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+
+    .sec-num {
+      width: 26px;
+      height: 26px;
+      border-radius: 8px;
+      background: var(--brand);
+      color: #ffffff;
+      font-size: 13px;
+      font-weight: 900;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .sec-head h2 {
+      margin: 0;
+      font-size: 19px;
+      font-weight: 800;
+      color: var(--ink);
+    }
+
+    .steps-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .step-card {
+      background: #fafbfc;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 16px 18px;
+    }
+
+    .step-badge {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 800;
+      color: var(--brand);
+      background: var(--brand-soft);
+      border: 1px solid var(--brand-line);
+      padding: 2px 9px;
+      border-radius: 999px;
+      margin-bottom: 8px;
+    }
+
+    .step-card h3 {
+      margin: 0 0 6px;
+      font-size: 15px;
+      font-weight: 800;
+    }
+
+    .step-card p {
+      margin: 0;
+      font-size: 13.5px;
+      color: var(--ink-2);
+    }
+
+    .code-inline {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      background: var(--brand-soft);
+      color: var(--brand);
+      padding: 1px 6px;
+      border-radius: 6px;
+      font-weight: 800;
+      font-size: 13px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      overflow: hidden;
+      font-size: 13.5px;
+    }
+
+    thead th {
+      background: #f2f4f8;
+      color: var(--ink);
+      font-weight: 800;
+      text-align: left;
+      padding: 11px 14px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    tbody td {
+      padding: 11px 14px;
+      border-bottom: 1px solid var(--line);
+      vertical-align: top;
+      color: var(--ink-2);
+    }
+
+    tbody tr:last-child td {
+      border-bottom: none;
+    }
+
+    .brand-cell {
+      font-weight: 800;
+      color: var(--ink);
+      white-space: nowrap;
+    }
+
+    .mode-pill {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 700;
+      background: #eef2ff;
+      color: #3730a3;
+      white-space: nowrap;
+    }
+
+    .mode-pill.alt {
+      background: var(--emerald-soft);
+      color: var(--emerald);
+    }
+
+    .features-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .feat-card {
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 16px 18px;
+      background: var(--paper);
+    }
+
+    .feat-card h3 {
+      margin: 0 0 6px;
+      font-size: 15px;
+      font-weight: 800;
+      color: var(--ink);
+    }
+
+    .feat-card p {
+      margin: 0;
+      font-size: 13.5px;
+      color: var(--ink-2);
+    }
+
+    .privacy-box {
+      background: #f1fbf9;
+      border: 1px solid #b8eae2;
+      border-left: 4px solid var(--emerald);
+      border-radius: 12px;
+      padding: 16px 18px;
+      font-size: 13.5px;
+      color: #164e48;
+    }
+
+    .privacy-box ul {
+      margin: 8px 0 0;
+      padding-left: 18px;
+    }
+
+    .privacy-box li + li {
+      margin-top: 4px;
+    }
+
+    .faq-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .faq-item {
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 13px 16px;
+      background: #fafbfc;
+    }
+
+    .faq-q {
+      font-size: 14px;
+      font-weight: 800;
+      color: var(--ink);
+      margin-bottom: 4px;
+    }
+
+    .faq-a {
+      font-size: 13.5px;
+      color: var(--ink-2);
+    }
+
+    .welcome-copy {
+      background: #14171f;
+      color: #e7ebf3;
+      border-radius: 14px;
+      padding: 16px 18px;
+      font-size: 13px;
+      white-space: pre-wrap;
+      line-height: 1.7;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+    }
+
+    .footer {
+      background: #f9fafc;
+      border-top: 1px solid var(--line);
+      padding: 16px 36px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--ink-3);
+    }
+
+    @media (max-width: 700px) {
+      .hero, .content, .footer {
+        padding-left: 20px;
+        padding-right: 20px;
+      }
+      .steps-grid, .features-grid {
+        grid-template-columns: 1fr;
+      }
+      .invite-card {
+        width: 100%;
+      }
+    }
+
+    @media print {
+      * {
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
+      body {
+        background: #ffffff;
+      }
+      .toolbar {
+        display: none !important;
+      }
+      .page {
+        margin: 0;
+        border: none;
+        box-shadow: none;
+        border-radius: 0;
+        max-width: 100%;
+      }
+      .step-card, .feat-card, .faq-item, .privacy-box, tr {
+        break-inside: avoid;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <button class="btn-action" type="button" onclick="copyInviteCode()">复制邀请码 DTEMFN</button>
+    <button class="btn-action" type="button" onclick="copyWelcomeText()">复制微信迎新话术</button>
+    <button class="btn-action primary" type="button" onclick="window.print()">打印 / 导出 PDF</button>
+  </div>
+
+  <main class="page">
+    <header class="hero">
+      <div class="hero-top">
+        <div class="brand-lockup">
+          <div class="logo-wrap" id="logoWrap">
+            <img
+              src="https://rgm.vanpower.net/api/avatars/club_logo_1797405639_8e711486.jpg"
+              alt="PACE LAB Logo"
+              onerror="this.parentElement.textContent='PL'"
+            />
+          </div>
+          <div>
+            <div class="eyebrow">NEW MEMBER ONBOARDING HANDBOOK</div>
+            <h1>PACE LAB 新队员入团手册</h1>
+            <p class="slogan">不以跑步为职业，但以专业的方式奔跑</p>
+          </div>
+        </div>
+
+        <div class="invite-card">
+          <div class="invite-label">专属入团邀请码</div>
+          <div class="invite-code">DTEMFN</div>
+          <div class="invite-sub">微信小程序「万跑团」使用</div>
+        </div>
+      </div>
+
+      <div class="meta-strip">
+        <div class="meta-item">📍 常驻城市：<strong>上海</strong></div>
+        <div class="meta-item">👑 跑团团长：<strong>跑跑快跑</strong></div>
+        <div class="meta-item">📱 手机端：<strong>微信小程序「万跑团」</strong></div>
+        <div class="meta-item">💻 电脑网页端：<strong>https://rgm.vanpower.net</strong></div>
+      </div>
+    </header>
+
+    <div class="content">
+      <section>
+        <div class="sec-head">
+          <span class="sec-num">1</span>
+          <h2>3 分钟极速入团（4 步清单）</h2>
+        </div>
+        <div class="steps-grid">
+          <div class="step-card">
+            <span class="step-badge">STEP 01 · 登录平台</span>
+            <h3>打开「万跑团」小程序</h3>
+            <p>微信搜小程序 <strong>「万跑团」</strong>，或直接扫团长/队友分享的 PACE LAB 入团码、点击微信邀请卡片，一键微信授权登录。</p>
+          </div>
+          <div class="step-card">
+            <span class="step-badge">STEP 02 · 身份设置</span>
+            <h3>完善跑者昵称与头像</h3>
+            <p>选用常用的微信昵称与清晰头像（避免默认匿名代号），方便周末线下约跑集结与榜单互动认人。</p>
+          </div>
+          <div class="step-card">
+            <span class="step-badge">STEP 03 · 激活成员</span>
+            <h3>输入邀请码并设为「主跑团」</h3>
+            <p>在底部「<strong>跑团</strong>」页输入邀请码 <span class="code-inline">DTEMFN</span> 加入（扫码进入会自动带入），随后点击顶部「<strong>☆ 设为主跑团</strong>」。</p>
+          </div>
+          <div class="step-card">
+            <span class="step-badge">STEP 04 · 校准档案</span>
+            <h3>补充个人生理档案与周跑量</h3>
+            <p>在「<strong>我的 → 生理档案</strong>」核对静息心率、最大心率、过往 PB 及周/月跑量目标，便于 AI 匹配精准训练强度。</p>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <div class="sec-head">
+          <span class="sec-num">2</span>
+          <h2>运动手表绑定指南（全品牌覆盖）</h2>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th style="width: 18%;">手表生态</th>
+              <th style="width: 22%;">推荐接入方式</th>
+              <th>操作路径与注意事项</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="brand-cell">Garmin 佳明</td>
+              <td><span class="mode-pill">官方账号直连</span></td>
+              <td>在「首页 / 我的 → 手表绑定」区分 <strong>中国区 (garmin.cn)</strong> 或 <strong>国际区 (garmin.com)</strong> 登录；开启两步验证需及时填验证码，<strong>短时间内切勿连续多次重复点击登录</strong>，避免触发官方限流。</td>
+            </tr>
+            <tr>
+              <td class="brand-cell">COROS 高驰</td>
+              <td><span class="mode-pill">官方账号直连</span></td>
+              <td>选择 <strong>高驰 COROS</strong> 对应区服账号直接绑定，完赛数据自动增量同步。</td>
+            </tr>
+            <tr>
+              <td class="brand-cell">Suunto 颂拓</td>
+              <td><span class="mode-pill">官方授权直连</span></td>
+              <td>在手表绑定页点击 <strong>Suunto</strong> 完成官方授权连接即可自动拉取记录。</td>
+            </tr>
+            <tr>
+              <td class="brand-cell">Apple Watch<br />华为手表</td>
+              <td><span class="mode-pill alt">截图标注一键导入</span></td>
+              <td>小程序首页/同步页点击 <strong>「选图导入」</strong>，上传「苹果健康 / 华为运动健康」跑步记录截图即可 AI 自动识别批量入库；亦可在网页端导入 <code>.gpx</code> / <code>.fit</code> 文件或手动打卡。</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section>
+        <div class="sec-head">
+          <span class="sec-num">3</span>
+          <h2>入团后怎么玩转「专业化训练」</h2>
+        </div>
+        <div class="features-grid">
+          <div class="feat-card">
+            <h3>🏆 跑团榜单与周月战报</h3>
+            <p>在「<strong>跑团</strong>」查看周/月跑量榜与全团打卡动态，点赞互动，支持一键生成跑团周报/月报与成员统计（具体活动安排以团内最新通知为准）。</p>
+          </div>
+          <div class="feat-card">
+            <h3>🏃 周末团练与日历提醒</h3>
+            <p>在「<strong>跑团 → 约跑活动</strong>」查看集合时间、地点与配速分组，一键报名并可同步到手机系统日历设闹钟提醒，完跑自动匹配轨迹出战报。</p>
+          </div>
+          <div class="feat-card">
+            <h3>⚡ VDOT 跑力与 Canova 课表</h3>
+            <p>在「<strong>训练</strong>」查看有效 VDOT、CTL/ATL/TSB 负荷与 HRV 恢复评估，支持围绕目标赛事定制 Canova 周期课表或日常进阶训练。</p>
+          </div>
+          <div class="feat-card">
+            <h3>🗺️ 赛事日历与朋友圈分享卡</h3>
+            <p>浏览经赛事官网核验同步的国内外赛历，一键设定备赛目标；每次完赛可生成含分段配速、爬升及越野净奔跑/休息打卡时长的专业分享海报。</p>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <div class="sec-head">
+          <span class="sec-num">4</span>
+          <h2>隐私保护与个人数据主权</h2>
+        </div>
+        <div class="privacy-box">
+          <strong>在「我的 → 隐私设置」中，你拥有完全的数据控制权：</strong>
+          <ul>
+            <li>可随时开启 <strong>隐藏 GPS 轨迹</strong>（仅展示距离、配速与心率，保护常跑路段与住址安全）；</li>
+            <li>可设定 <strong>HRV / 静息心率 / 生理恢复数据保密</strong> 与训练点评可见范围；</li>
+            <li><strong>个人历史运动记录、PB 与档案 100% 归属跑者本人</strong>，切换主团或退出跑团均完整保留。</li>
+          </ul>
+        </div>
+      </section>
+
+      <section>
+        <div class="sec-head">
+          <span class="sec-num">5</span>
+          <h2>新队员高频 FAQ</h2>
+        </div>
+        <div class="faq-list">
+          <div class="faq-item">
+            <div class="faq-q">Q1：刚绑定好手表，为什么排行榜还没有我的跑量？</div>
+            <div class="faq-a">首次绑定会自动后台拉取近期历史运动记录（约 10–60 秒），如未显示可在「首页 → 同步手表」手动刷新，并检查顶部是否已将 PACE LAB 设为「⭐ 主跑团」。</div>
+          </div>
+          <div class="faq-item">
+            <div class="faq-q">Q2：佳明账号登录如果提示「短时间内多次登录」怎么办？</div>
+            <div class="faq-a">这是佳明官方服务器对连续认证的冷却风控。请暂停操作等待 15–30 分钟后再试，并确认选择的区服（中国区 <code>garmin.cn</code> / 国际区 <code>garmin.com</code>）无误。</div>
+          </div>
+          <div class="faq-item">
+            <div class="faq-q">Q3：Apple Watch / 华为手表一定要导出 GPX 才能算跑量吗？</div>
+            <div class="faq-a">不用。直接在微信小程序「选图导入」上传运动 App 截图，系统会自动识别里程、时间、配速与心率并入库计入榜。</div>
+          </div>
+          <div class="faq-item">
+            <div class="faq-q">Q4：可以用电脑大屏看课表与详细配速趋势吗？</div>
+            <div class="faq-a">可以，电脑浏览器访问 <code>https://rgm.vanpower.net</code> 登录同一账号，全部数据与小程序实时互通。</div>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <div class="sec-head">
+          <span class="sec-num">6</span>
+          <h2>微信群迎新欢迎语模板（直接复制发送）</h2>
+        </div>
+        <div class="welcome-copy" id="welcomeTemplate">欢迎新队友加入 PACE LAB！🏃‍♂️⚡
+「不以跑步为职业，但以专业的方式奔跑」
+
+👉 3步快速入伙：
+1️⃣ 微信搜小程序【万跑团】（或直接点邀请卡/扫码进入）
+2️⃣ 点击底部「跑团」→ 输入 PACE LAB 专属邀请码：DTEMFN
+   （入团后记得在顶部把 PACE LAB 设为「⭐ 主跑团」）
+3️⃣ 在「我的 → 手表绑定」连上佳明 / 高驰 / 颂拓（Apple Watch / 华为可直接「选图导入」），系统会自动同步跑量、计算 VDOT 并匹配周期课表！
+
+周末团练与约跑记得留意群公告 &amp; 小程序「约跑活动」，先去绑定手表点亮第一条打卡动态吧！</div>
+      </section>
+    </div>
+
+    <footer class="footer">
+      <span>PACE LAB · 上海 ｜ 团长：跑跑快跑 ｜ 邀请码：DTEMFN</span>
+      <span>Powered by 万跑团 (https://rgm.vanpower.net)</span>
+    </footer>
+  </main>
+
+  <script>
+    function copyInviteCode() {
+      navigator.clipboard?.writeText("DTEMFN").then(() => alert("已复制邀请码：DTEMFN"));
+    }
+    function copyWelcomeText() {
+      const txt = document.getElementById("welcomeTemplate")?.innerText || "";
+      navigator.clipboard?.writeText(txt).then(() => alert("已复制微信群迎新话术！"));
+    }
+  </script>
+</body>
+</html>

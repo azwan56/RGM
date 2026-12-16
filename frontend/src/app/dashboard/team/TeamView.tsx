@@ -82,6 +82,7 @@ import {
   Download,
   BarChart3,
   Image as ImageIcon,
+  Upload,
   Pause,
   Play,
   ClipboardCheck,
@@ -234,6 +235,93 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
   const [orgUpdatingRoleUid, setOrgUpdatingRoleUid] = useState<string | null>(null);
   const [adminTokenForSquad, setAdminTokenForSquad] = useState<string | null>(null);
   const [updatingSquadLogo, setUpdatingSquadLogo] = useState(false);
+  const [updatingClubLogo, setUpdatingClubLogo] = useState(false);
+  const [editClubName, setEditClubName] = useState("");
+  const [editClubCity, setEditClubCity] = useState("上海");
+  const [editClubDesc, setEditClubDesc] = useState("");
+  const [editClubLogo, setEditClubLogo] = useState("");
+  const [savingClubInfo, setSavingClubInfo] = useState(false);
+
+  const isCurrentClubOwner = Boolean(
+    currentClub &&
+      !currentClub.is_virtual_unaffiliated &&
+      (currentRole === "owner" || (Boolean(user?.id) && currentClub.owner_id === user?.id))
+  );
+  const isRegularClubManager = Boolean(
+    currentClub &&
+      !currentClub.is_virtual_unaffiliated &&
+      currentClub.club_type !== "race_squad" &&
+      (isCurrentClubOwner || currentRole === "coach" || Boolean(user?.is_admin))
+  );
+
+  useEffect(() => {
+    if (!currentClub) return;
+    setEditClubName(currentClub.name || "");
+    setEditClubCity(currentClub.city || "上海");
+    setEditClubDesc(currentClub.description || "");
+    setEditClubLogo(currentClub.logo_url || "");
+  }, [currentClub?.id, currentClub?.logo_url, currentClub?.name, currentClub?.city, currentClub?.description]);
+
+  async function handleQuickUpdateRegularClubLogo(file: File) {
+    if (!currentClub?.id || !user?.id || !file) return;
+    if (!file.type.startsWith("image/")) {
+      showToast("请选择有效的图片文件（JPG, PNG, WebP 等）");
+      return;
+    }
+    setUpdatingClubLogo(true);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      const upRes = await apiClient.post("/api/team/upload-logo", formData, {
+        headers: { "Content-Type": "multipart/form-data" },
+      });
+      const newUrl = upRes.data?.logo_url || upRes.data?.url;
+      if (!newUrl) throw new Error("未返回图片地址");
+      const updRes = await apiClient.put(`/api/team/${encodeURIComponent(currentClub.id)}/info`, {
+        operator_uid: user.id,
+        logo_url: newUrl,
+      });
+      const savedLogo = updRes.data?.club?.logo_url || newUrl;
+      setEditClubLogo(savedLogo);
+      setCurrentClub((prev: any) => (prev ? { ...prev, logo_url: savedLogo } : prev));
+      setClubs((prev) => prev.map((c) => (c.id === currentClub.id ? { ...c, logo_url: savedLogo } : c)));
+      showToast("跑团 Logo 已更新！");
+    } catch (e: any) {
+      showToast(e?.response?.data?.detail || e?.message || "更新跑团 Logo 失败");
+    } finally {
+      setUpdatingClubLogo(false);
+    }
+  }
+
+  async function handleSaveRegularClubInfo(e: React.FormEvent) {
+    e.preventDefault();
+    if (!currentClub?.id || !user?.id || savingClubInfo) return;
+    const cleanName = editClubName.trim();
+    if (!cleanName) {
+      showToast("跑团名称不能为空");
+      return;
+    }
+    setSavingClubInfo(true);
+    try {
+      const res = await apiClient.put(`/api/team/${encodeURIComponent(currentClub.id)}/info`, {
+        operator_uid: user.id,
+        name: cleanName,
+        city: editClubCity.trim() || "上海",
+        description: editClubDesc.trim(),
+        logo_url: editClubLogo.trim() || undefined,
+      });
+      const updated = res.data?.club;
+      if (updated) {
+        setCurrentClub((prev: any) => (prev ? { ...prev, ...updated } : prev));
+        setClubs((prev) => prev.map((c) => (c.id === currentClub.id ? { ...c, ...updated } : c)));
+      }
+      showToast(res.data?.message || "跑团资料已保存！");
+    } catch (err: any) {
+      showToast(err?.response?.data?.detail || err?.message || "保存跑团资料失败");
+    } finally {
+      setSavingClubInfo(false);
+    }
+  }
 
   useEffect(() => {
     try {
@@ -908,18 +996,26 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
     const inviterName =
       userProfile?.real_name ||
       (userProfile?.display_name && userProfile.display_name !== "跑者" ? userProfile.display_name : "");
-    const fallbackCode = club.invite_code || "";
+    const inviterIsOwner = Boolean(
+      (!targetClub && isCurrentClubOwner) ||
+        (Boolean(user?.id) && club.owner_id === user.id) ||
+        club.my_role === "owner"
+    );
+    const inviterPrefix = inviterIsOwner
+      ? inviterName
+        ? `团长【${inviterName}】`
+        : "跑团团长"
+      : inviterName
+      ? `【${inviterName}】`
+      : "跑友";
     const fallbackUrl = `https://rgm.vanpower.net/dashboard/team?invite_club_id=${encodeURIComponent(club.id)}${
-      fallbackCode ? `&invite_code=${encodeURIComponent(fallbackCode)}` : ""
-    }${user?.id ? `&inviter_uid=${encodeURIComponent(user.id)}` : ""}`;
+      user?.id ? `&inviter_uid=${encodeURIComponent(user.id)}` : ""
+    }`;
     const fallbackText =
-      `🏃‍♂️ ${inviterName ? `【${inviterName}】` : "跑友"}诚邀你加入【${club.name}】跑团！\n` +
+      `🏃‍♂️ ${inviterPrefix}诚邀你加入【${club.name}】跑团！\n` +
       (club.org_name ? `🏛️ 所属大群：${club.org_name}\n` : "") +
       `📍 所在城市：${club.city || "上海"}（已有 ${club.member_count || members.length || 1} 位跑友同行）\n` +
-      (fallbackCode ? `🔑 专属入团邀请码：${fallbackCode}\n` : "🟢 入团方式：免邀请码 · 一键加入\n") +
-      `👉 加入方式：\n` +
-      `1️⃣ 微信打开「万跑团」小程序，在跑团页输入邀请码${fallbackCode ? `【${fallbackCode}】` : "一键入团"}；\n` +
-      `2️⃣ 或直接点击下方链接一键加入：\n${fallbackUrl}`;
+      `👉 点击下方链接，或长按识别邀请海报小程序码，一键加入跑团：\n${fallbackUrl}`;
 
     setClubInviteShareData({
       club_id: club.id,
@@ -929,10 +1025,11 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
       description: club.description || "精英跑者联盟，追求 PB 突破与健康长久奔跑。",
       member_count: club.member_count || members.length || 1,
       join_mode: club.join_mode || "free",
-      invite_code: fallbackCode,
       org_id: club.org_id,
       org_name: club.org_name,
       inviter_name: inviterName,
+      inviter_is_owner: inviterIsOwner,
+      inviter_role: inviterIsOwner ? "owner" : currentRole,
       qrcode_url: "",
       qrcode_base64: "",
       web_invite_url: fallbackUrl,
@@ -997,7 +1094,11 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
     if (nav?.share) {
       try {
         await nav.share({
-          title: `诚邀加入【${clubInviteShareData.name}】跑团`,
+          title: clubInviteShareData.inviter_is_owner
+            ? clubInviteShareData.inviter_name
+              ? `团长【${clubInviteShareData.inviter_name}】诚邀加入【${clubInviteShareData.name}】跑团`
+              : `团长诚邀加入【${clubInviteShareData.name}】跑团`
+            : `诚邀加入【${clubInviteShareData.name}】跑团`,
           text: clubInviteShareData.share_text,
           url: clubInviteShareData.web_invite_url,
         });
@@ -3728,7 +3829,7 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                         : "object-cover"
                     }`}
                   />
-                  {currentClub.club_type === "race_squad" && adminTokenForSquad && (
+                  {currentClub.club_type === "race_squad" && adminTokenForSquad ? (
                     <label
                       className="cursor-pointer px-1.5 py-0.5 rounded-md bg-[var(--rgm-card-2)] hover:bg-[var(--rgm-card-3)] border border-[var(--rgm-border)] text-[10px] font-bold text-[var(--rgm-text-2)] whitespace-nowrap"
                       title="超级管理员快速更换赛事跑团 Logo"
@@ -3746,7 +3847,25 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                         }}
                       />
                     </label>
-                  )}
+                  ) : isRegularClubManager ? (
+                    <label
+                      className="cursor-pointer px-1.5 py-0.5 rounded-md bg-[var(--rgm-card-2)] hover:bg-[var(--rgm-card-3)] border border-[var(--rgm-border)] text-[10px] font-bold text-[var(--rgm-text-2)] whitespace-nowrap"
+                      title="团长/教练快速更换跑团 Logo"
+                    >
+                      {updatingClubLogo ? "上传中..." : "🎨 换Logo"}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        disabled={updatingClubLogo}
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) handleQuickUpdateRegularClubLogo(file);
+                          e.target.value = "";
+                        }}
+                      />
+                    </label>
+                  ) : null}
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
@@ -5983,8 +6102,105 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                 />
               </div>
             )}
+            {/* Club Profile & Logo Settings (Owner, Coach & Admin) */}
+            {isRegularClubManager && (
+              <form
+                onSubmit={handleSaveRegularClubInfo}
+                className="rgm-bento-card rounded-3xl p-6 sm:p-8 space-y-5"
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-lg font-black text-[var(--rgm-text)] flex items-center gap-2">
+                      <ImageIcon className="w-5 h-5 text-[#FC4C02]" />
+                      跑团基本资料与 Logo 设置
+                    </h2>
+                    <p className="text-xs text-[var(--rgm-text-2)] mt-0.5">
+                      团长与教练可自主更换跑团团徽 Logo、修改跑团名称、城市与简介
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row sm:items-center gap-4 p-4 rounded-2xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)]">
+                  <img
+                    src={editClubLogo || currentClub?.logo_url || "/logo.png"}
+                    alt="Club Logo"
+                    className="w-16 h-16 rounded-2xl object-cover border border-[var(--rgm-border)] shrink-0"
+                  />
+                  <div className="flex-1 min-w-0 space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="cursor-pointer px-3.5 py-1.5 rounded-xl bg-[#FC4C02] hover:bg-orange-500 text-white text-xs font-bold transition inline-flex items-center gap-1.5">
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>{updatingClubLogo ? "上传中..." : "📷 上传新 Logo"}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          disabled={updatingClubLogo}
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (file) handleQuickUpdateRegularClubLogo(file);
+                            e.target.value = "";
+                          }}
+                        />
+                      </label>
+                      <span className="text-[11px] text-[var(--rgm-text-2)]">
+                        上传后立即生效，也可搭配修改下方跑团资料保存
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <div>
+                    <label className="block text-[var(--rgm-text-2)] mb-1 font-medium">跑团名称 *</label>
+                    <input
+                      type="text"
+                      maxLength={30}
+                      required
+                      value={editClubName}
+                      onChange={(e) => setEditClubName(e.target.value)}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] text-[var(--rgm-text)] focus:outline-none focus:border-[#FC4C02]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[var(--rgm-text-2)] mb-1 font-medium">所在城市</label>
+                    <input
+                      type="text"
+                      maxLength={16}
+                      value={editClubCity}
+                      onChange={(e) => setEditClubCity(e.target.value)}
+                      placeholder="例如：上海"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] text-[var(--rgm-text)] focus:outline-none focus:border-[#FC4C02]"
+                    />
+                  </div>
+                </div>
+
+                <div className="text-xs">
+                  <label className="block text-[var(--rgm-text-2)] mb-1 font-medium">跑团简介</label>
+                  <textarea
+                    rows={2}
+                    maxLength={200}
+                    value={editClubDesc}
+                    onChange={(e) => setEditClubDesc(e.target.value)}
+                    placeholder="介绍跑团训练特色、常驻约跑地点与成员氛围..."
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] text-[var(--rgm-text)] focus:outline-none focus:border-[#FC4C02]"
+                  />
+                </div>
+
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={savingClubInfo}
+                    className="px-4 py-2 rounded-xl bg-[#FC4C02] hover:bg-orange-500 disabled:opacity-50 text-white text-xs font-bold transition cursor-pointer"
+                  >
+                    {savingClubInfo ? "保存中..." : "💾 保存跑团资料"}
+                  </button>
+                </div>
+              </form>
+            )}
+
             {/* Club Lifecycle & Status Management (Only Owner & Admin) */}
-            {(currentRole === "owner" || user?.is_admin) && (
+            {(isCurrentClubOwner || user?.is_admin) && (
               <div className="rgm-bento-card rounded-3xl p-6 sm:p-8 space-y-5">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div>
@@ -6121,7 +6337,7 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
             )}
 
             {/* Club Join Rule Settings (Owner, Coach & Admin) */}
-            {(currentRole === "owner" || currentRole === "coach" || user?.is_admin) && (
+            {(isCurrentClubOwner || currentRole === "coach" || user?.is_admin) && (
               <div className="bg-[#121215] border border-white/5 rounded-3xl p-6 sm:p-8 space-y-4 shadow-xl">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div>
@@ -6186,7 +6402,7 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
             )}
 
             {/* Club Weekly & Monthly Report Center (Owner, Coach & Admin) */}
-            {(currentRole === "owner" || currentRole === "coach" || user?.is_admin) && (
+            {(isCurrentClubOwner || currentRole === "coach" || user?.is_admin) && (
               <div className="bg-gradient-to-br from-amber-500/10 via-[#121215] to-[#121215] border border-amber-500/30 rounded-3xl p-6 sm:p-8 space-y-4 shadow-xl">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div>
@@ -11306,7 +11522,11 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                   </div>
                   <div>
                     <p className="text-sm font-black text-white">
-                      {clubInviteShareData.inviter_name
+                      {clubInviteShareData.inviter_is_owner
+                        ? clubInviteShareData.inviter_name
+                          ? `👋 团长【${clubInviteShareData.inviter_name}】诚邀您入团`
+                          : "👋 跑团团长诚邀您入团"
+                        : clubInviteShareData.inviter_name
                         ? `👋 跑友【${clubInviteShareData.inviter_name}】诚邀您入团`
                         : "👋 诚邀您加入我们的跑团"}
                     </p>
@@ -11420,27 +11640,12 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                       <div className="bg-[#FC4C02]/10 border border-[#FC4C02]/35 rounded-xl p-3 flex items-center justify-between">
                         <div>
                           <div className="text-[10px] font-bold text-orange-300">
-                            {clubInviteShareData.invite_code
-                              ? "🔑 专属入团邀请码（扫码/点卡免输码直入）"
-                              : "🟢 入团方式"}
+                            ✨ 受邀直通 · 一键加入跑团
                           </div>
-                          <div className="text-lg font-mono font-black text-white tracking-widest mt-0.5">
-                            {clubInviteShareData.invite_code || "免码自由入团"}
+                          <div className="text-xs font-bold text-white mt-0.5">
+                            微信扫码或点击邀请链接即可直接加入【{clubInviteShareData.name}】
                           </div>
                         </div>
-                        {clubInviteShareData.invite_code && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              navigator.clipboard?.writeText(clubInviteShareData.invite_code);
-                              setCopiedInviteFlag("code");
-                              setTimeout(() => setCopiedInviteFlag(""), 2500);
-                            }}
-                            className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-orange-200 text-[11px] font-bold transition"
-                          >
-                            {copiedInviteFlag === "code" ? "✅ 已复制" : "复制邀请码"}
-                          </button>
-                        )}
                       </div>
                     </div>
                   </div>
@@ -11525,7 +11730,7 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                   <div className="bg-white/[0.03] border border-white/10 rounded-2xl p-4 space-y-3">
                     <div className="flex items-center justify-between">
                       <h4 className="text-xs font-black text-amber-300">
-                        方式二：复制微信邀请文字口令与直达链接
+                        方式二：复制微信邀请文案与直达链接
                       </h4>
                       <span className="text-[10px] text-zinc-400">支持微信直接点击</span>
                     </div>
@@ -11638,7 +11843,11 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                       />
                       <div className="absolute inset-0 bg-gradient-to-t from-[#1c1c22] via-black/30 to-transparent" />
                       <div className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-full bg-black/70 text-orange-300 text-[11px] font-bold">
-                        {receivedInviteData.inviter_name
+                        {receivedInviteData.inviter_is_owner
+                          ? receivedInviteData.inviter_name
+                            ? `👋 团长【${receivedInviteData.inviter_name}】诚邀加入`
+                            : "👋 跑团团长诚邀加入"
+                          : receivedInviteData.inviter_name
                           ? `👋 跑友【${receivedInviteData.inviter_name}】诚邀加入`
                           : "👋 诚邀您加入跑团"}
                       </div>
@@ -11658,6 +11867,17 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                   )}
 
                   <div className="p-4 space-y-3">
+                    {!(receivedInviteData.club.hero_cover_url || (receivedInviteData.club.photos || []).length > 0) && (
+                      <div className="inline-flex items-center px-2.5 py-1 rounded-full bg-[#FC4C02]/15 border border-[#FC4C02]/35 text-orange-300 text-[11px] font-bold">
+                        {receivedInviteData.inviter_is_owner
+                          ? receivedInviteData.inviter_name
+                            ? `👋 团长【${receivedInviteData.inviter_name}】诚邀加入`
+                            : "👋 跑团团长诚邀加入"
+                          : receivedInviteData.inviter_name
+                          ? `👋 跑友【${receivedInviteData.inviter_name}】诚邀加入`
+                          : "👋 诚邀您加入跑团"}
+                      </div>
+                    )}
                     <div className="flex items-center gap-3.5">
                       <img
                         src={receivedInviteData.club.logo_url || receivedInviteData.club.hero_cover_url || "/logo.png"}
@@ -13877,7 +14097,7 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
           clubId={currentClub.id}
           clubName={currentClub.name || "跑团"}
           userId={user.id}
-          isOwnerOrAdmin={currentRole === "owner" || Boolean(user?.is_admin)}
+          isOwnerOrAdmin={isCurrentClubOwner || Boolean(user?.is_admin)}
           isCoach={currentRole === "coach"}
         />
       )}
@@ -13888,7 +14108,7 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
           clubId={currentClub.id}
           clubName={currentClub.name || "跑团"}
           userId={user.id}
-          isOwner={currentRole === "owner"}
+          isOwner={isCurrentClubOwner}
         />
       )}
       {orgArchiveDuesTarget?.id && user?.id && (

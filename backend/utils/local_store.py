@@ -18145,21 +18145,26 @@ class LocalStore:
 
     @staticmethod
     def is_active_club_inviter(club_id: str, inviter_uid: Optional[str]) -> bool:
-        """True if inviter is an active member (any role) of the club, or its owner."""
+        """True if inviter is an active member (any role), club owner, or org organizer of the club."""
         if not inviter_uid or not club_id:
             return False
         inv = LocalStore.resolve_user_id(inviter_uid)
         with sqlite3.connect(DB_PATH) as conn:
             cursor = conn.cursor()
-            cursor.execute("SELECT owner_id FROM clubs WHERE id = ?", (club_id,))
+            cursor.execute("SELECT owner_id, org_id FROM clubs WHERE id = ?", (club_id,))
             r = cursor.fetchone()
             if r and r[0] == inv:
                 return True
+            org_id = r[1] if r else None
             cursor.execute(
                 "SELECT 1 FROM club_memberships WHERE club_id = ? AND user_id = ? AND status = 'active'",
                 (club_id, inv),
             )
-            return cursor.fetchone() is not None
+            if cursor.fetchone() is not None:
+                return True
+        if org_id and LocalStore.is_org_organizer(org_id, inv):
+            return True
+        return False
 
     @staticmethod
     def is_active_org_inviter(org_id: str, inviter_uid: Optional[str]) -> bool:
@@ -27111,9 +27116,12 @@ class LocalStore:
                 raise ValueError("跑团不存在")
             club_name = crow["name"] or "跑团"
 
+            inviter_is_owner = LocalStore.is_club_owner(club_id, canonical_inviter)
             cursor.execute("SELECT display_name FROM profiles WHERE id = ?", (canonical_inviter,))
             irow = cursor.fetchone()
-            inviter_name = (irow["display_name"] if irow and irow["display_name"] else None) or "团长/教练"
+            raw_name = (irow["display_name"] if irow and irow["display_name"] else "").strip()
+            inviter_name = raw_name or ("团长" if inviter_is_owner else "教练")
+            inviter_label = (f"团长【{raw_name}】" if raw_name else "团长") if inviter_is_owner else (raw_name or "教练")
 
             def _insert_one(t_uid: Optional[str]) -> Dict[str, Any]:
                 tok = f"inv_{uuid.uuid4().hex[:14]}"
@@ -27194,8 +27202,8 @@ class LocalStore:
                     LocalStore._insert_notification_raw(
                         cursor,
                         tuid,
-                        f"✨ 【{club_name}】{inviter_name} 邀请您兼团加入",
-                        f"{reason_tag or '同频跑友招募'}{grp_txt} · 支持一人多团并行不冲突，免输邀请码一键加入并查看跑团宣传页！",
+                        f"✨ 【{club_name}】{inviter_label} 邀请您兼团加入",
+                        f"{reason_tag or '同频跑友招募'}{grp_txt} · 支持一人多团并行不冲突，点击一键加入并查看跑团宣传页！",
                         "club_targeted_invite",
                         f"targeted_invite:{inv_rec['invite_token']}",
                     )
@@ -27282,6 +27290,12 @@ class LocalStore:
                 showcase_preview = None
 
         card_summary = LocalStore.get_club_invite_card_summary(inv["club_id"], viewer_uid=canonical_viewer)
+        inviter_is_owner = LocalStore.is_club_owner(inv["club_id"], inv.get("inviter_id"))
+        inviter_role = (
+            "owner"
+            if inviter_is_owner
+            else ("coach" if LocalStore.is_club_coach(inv["club_id"], inv.get("inviter_id")) else "member")
+        )
 
         return {
             "invite": {
@@ -27292,7 +27306,9 @@ class LocalStore:
                 "club_logo": inv.get("club_logo") or "",
                 "club_city": inv.get("club_city") or "上海",
                 "inviter_id": inv["inviter_id"],
-                "inviter_name": inv.get("inviter_name") or "团长/教练",
+                "inviter_name": inv.get("inviter_name") or ("团长" if inviter_is_owner else "团长/教练"),
+                "inviter_is_owner": inviter_is_owner,
+                "inviter_role": inviter_role,
                 "inviter_avatar": inv.get("inviter_avatar") or "",
                 "target_user_id": inv.get("target_user_id"),
                 "preassigned_group": inv.get("preassigned_group") or "",
@@ -27522,6 +27538,7 @@ class LocalStore:
                 summary_cache[cid] = LocalStore.get_club_invite_card_summary(cid, viewer_uid=canonical_uid)
             card_summary = summary_cache.get(cid) or {}
             d["created_at"] = to_beijing_iso(d.get("created_at"))
+            d["inviter_is_owner"] = LocalStore.is_club_owner(cid, d.get("inviter_id"))
             d["join_path"] = f"/join/{d['invite_token']}"
             d["miniapp_path"] = f"/pages/invite/invite?token={d['invite_token']}"
             d["showcase_summary"] = card_summary
