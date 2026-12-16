@@ -226,6 +226,35 @@ def test_web_club_share_and_invite_landing_workflow():
     assert rc_valid_res.json()["is_code_valid"] is True
     assert rc_valid_res.json()["one_click_join"] is True
 
+    # 2c. Unverified scan of an invite-only club WITHOUT invite_code, inviter_uid, or require_code param MUST return require_code=True
+    bare_res = client.get(f"/api/team/{club_id}/invite-info?user_id={friend_uid}")
+    assert bare_res.status_code == 200
+    b_data = bare_res.json()
+    assert b_data["require_code"] is True
+    assert b_data["is_code_valid"] is False
+    assert b_data["one_click_join"] is False
+
+    # 2d. Attempting join without invite_code/inviter_uid fails 400 even if via_invite=True; entering valid code succeeds
+    bad_join = client.post("/api/team/join-club", json={
+        "user_id": friend_uid,
+        "club_id": club_id,
+        "invite_code": "",
+        "via_invite": True,
+        "privacy_consent": True,
+    })
+    assert bad_join.status_code == 400
+
+    outsider_uid = f"u_wechat_outsider_{ts}"
+    LocalStore.upsert_profile(outsider_uid, {"display_name": "输码跑友", "email": f"out_{ts}@test.com"})
+    code_join = client.post("/api/team/join-club", json={
+        "user_id": outsider_uid,
+        "club_id": club_id,
+        "invite_code": club_code,
+        "via_invite": False,
+        "privacy_consent": True,
+    })
+    assert code_join.status_code == 200
+
     # 3. WeChat friend clicks 1-click join WITHOUT invite_code (via inviter_uid + via_invite)
     join_res = client.post("/api/team/join-club", json={
         "user_id": friend_uid,

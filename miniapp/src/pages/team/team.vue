@@ -2379,7 +2379,7 @@
         <view class="modal-header">
           <view class="title-with-pill">
             <text class="modal-title">🎉 跑团入团邀请卡</text>
-            <text class="invite-badge-pill">{{ needsWechatNickname ? '先选微信昵称即入团' : '点击卡片直接进团' }}</text>
+            <text class="invite-badge-pill">{{ invitedClubRequireCode ? '需输入邀请码' : (needsWechatNickname ? '先选微信昵称即入团' : '点击卡片直接进团') }}</text>
           </view>
           <text class="close-btn" @click="closeClubInviteModal">✕</text>
         </view>
@@ -2420,10 +2420,11 @@
             <!-- 综合跑团封面/实拍、核心战绩、据点排期与教练的一体化邀请卡 -->
             <view class="invite-club-card" @click="invitedClubRequireCode ? null : (needsWechatNickname && !joinRunnerNickname.trim() ? triggerJoinNickFocus('请先点击上方昵称框选用微信昵称') : handleAcceptClubInvite())">
               <image
-                v-if="invitedClubInfo?.hero_cover_url || invitedClubInfo?.photos?.[0]?.photo_url"
+                v-if="!invitedCoverError && (invitedClubInfo?.hero_cover_url || invitedClubInfo?.photos?.[0]?.photo_url)"
                 class="invite-hero-cover"
                 :src="resolveAssetUrl(invitedClubInfo?.hero_cover_url || invitedClubInfo?.photos?.[0]?.photo_url)"
-                mode="aspectFill"
+                mode="aspectFit"
+                @error="invitedCoverError = true"
               />
               <view class="invite-club-head-row">
                 <image class="invite-club-logo" :src="resolveAssetUrl(invitedClubInfo?.logo_url) || '/static/logo-square.png'" mode="aspectFill" />
@@ -2506,7 +2507,7 @@
             <view v-else class="invite-status-strip">
               <text class="iss-icon">✓</text>
               <view class="iss-text-col">
-                <text class="iss-title">{{ invitedClubOneClick ? '受邀直达 · 一键入团' : (invitedClubInfo?.join_mode === 'invite' ? '受邀核验通过' : '自由入团') }}</text>
+                <text class="iss-title">{{ invitedClubOneClick ? '受邀直达 · 一键入团' : '自由入团' }}</text>
               </view>
             </view>
 
@@ -5452,6 +5453,7 @@ const invitedByAvatar = ref("");
 const invitedByIsOwner = ref(false);
 const invitedClubOneClick = ref(false);
 const invitedClubRequireCode = ref(false);
+const invitedCoverError = ref(false);
 const invitedClubIsOrgMember = ref(false);
 const invitedClubDeadlineDays = ref(14);
 const orgInviteOneClick = ref(false);
@@ -9786,6 +9788,7 @@ function closeClubInviteModal() {
   invitedByAvatar.value = "";
   invitedByIsOwner.value = false;
   invitedClubRequireCode.value = false;
+  invitedCoverError.value = false;
   joinNickError.value = "";
   joinNickFocus.value = false;
 }
@@ -11080,8 +11083,10 @@ async function handleInviteFromWeChat(options: any) {
         invitedByAvatar.value = res.inviter_avatar || "";
         invitedByIsOwner.value = Boolean(res.inviter_is_owner);
         invitedClubOneClick.value = canDirectJoin;
+        invitedCoverError.value = false;
         invitedClubRequireCode.value =
-          (requireCode || Boolean(res.require_code)) && !canDirectJoin;
+          !canDirectJoin &&
+          (requireCode || Boolean(res.require_code) || res.club?.join_mode === "invite");
         invitedClubIsOrgMember.value = Boolean(res.is_org_member && res.org_status !== "expired");
         invitedClubDeadlineDays.value = res.profile_deadline_days || 14;
 
@@ -17739,7 +17744,7 @@ function goToSubpage(url: string) {
   padding-bottom: 24rpx;
   border-bottom: 1rpx solid var(--rgm-line, rgba(255, 255, 255, 0.08));
 }
-.invite-hero-cover { width: 100%; height: 220rpx; border-radius: 20rpx; margin-bottom: 18rpx; }
+.invite-hero-cover { width: 100%; height: 220rpx; border-radius: 20rpx; margin-bottom: 18rpx; background: #0d0e13; }
 .invite-club-head-row { display: flex; align-items: center; gap: 20rpx; }
 .invite-club-logo {
   width: 112rpx;

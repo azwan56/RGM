@@ -26266,6 +26266,21 @@ class LocalStore:
         photos_raw = detail.get("photos") or []
         coaches_raw = detail.get("coaching_team") or []
 
+        def _local_asset_exists(url: str) -> bool:
+            u = (url or "").strip()
+            if not u:
+                return False
+            for prefix, folder in (
+                ("/api/showcase-photos/", "showcase_photos"),
+                ("/api/avatars/", "avatars"),
+            ):
+                if prefix in u:
+                    rel = u.split(prefix, 1)[1].split("?", 1)[0].lstrip("/")
+                    if not rel or ".." in rel:
+                        return False
+                    return os.path.isfile(os.path.join(DB_DIR, folder, rel))
+            return True
+
         photos = [
             {
                 "id": p.get("id"),
@@ -26275,12 +26290,16 @@ class LocalStore:
                 "is_cover": bool(p.get("is_cover")),
             }
             for p in photos_raw[:6]
-            if isinstance(p, dict) and p.get("photo_url")
+            if isinstance(p, dict) and p.get("photo_url") and _local_asset_exists(p.get("photo_url") or "")
         ]
+        raw_hero = sc.get("hero_cover_url") or ""
+        valid_hero = raw_hero if _local_asset_exists(raw_hero) else ""
+        logo_url = club_obj.get("logo_url") or ""
+        valid_logo = logo_url if _local_asset_exists(logo_url) else ""
         hero_cover_url = (
-            sc.get("hero_cover_url")
+            valid_hero
             or (photos[0]["photo_url"] if photos else "")
-            or club_obj.get("logo_url")
+            or valid_logo
             or ""
         )
         slogan = sc.get("slogan") or club_obj.get("description") or "科学耐力训练 · 队友同频共进"

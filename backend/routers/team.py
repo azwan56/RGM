@@ -847,12 +847,16 @@ def get_club_invite_info(
         else ("coach" if (inviter_uid and LocalStore.is_club_coach(club_id, inviter_uid)) else ("member" if inviter_uid else ""))
     )
 
+    eff_require_code = bool(
+        is_require_code or (club.get("join_mode") == "invite" and not is_code_valid)
+    )
+
     qr_info = _generate_club_invite_wxacode(
         club_id=club["id"],
-        invite_code="" if is_require_code else (clean_code or (club_code if is_code_valid else "")),
-        inviter_uid=None if is_require_code else inviter_uid,
+        invite_code="" if eff_require_code else (clean_code or (club_code if is_code_valid else "")),
+        inviter_uid=None if eff_require_code else inviter_uid,
         env_version="release",
-        require_code=is_require_code,
+        require_code=eff_require_code,
     )
 
     card_summary = LocalStore.get_club_invite_card_summary(club["id"], viewer_uid=user_id)
@@ -881,7 +885,7 @@ def get_club_invite_info(
         "org_status": org_status,
         "is_code_valid": is_code_valid,
         "one_click_join": is_code_valid,
-        "require_code": is_require_code,
+        "require_code": eff_require_code,
         "profile_deadline_days": LocalStore.ORG_PROFILE_DEADLINE_DAYS if org_id else None,
         "qrcode_url": qr_info["qrcode_url"],
         "qrcode_base64": qr_info["qrcode_base64"],

@@ -518,6 +518,7 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
   // Incoming Web Club Invitation Landing Modal (?invite_club_id=...&invite_code=...&inviter_uid=...)
   const [showReceivedInviteModal, setShowReceivedInviteModal] = useState(false);
   const [receivedInviteData, setReceivedInviteData] = useState<any | null>(null);
+  const [receivedInviteCodeInput, setReceivedInviteCodeInput] = useState("");
   const [loadingReceivedInvite, setLoadingReceivedInvite] = useState(false);
   const [acceptingReceivedInvite, setAcceptingReceivedInvite] = useState(false);
 
@@ -900,6 +901,7 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
   ) {
     setLoadingReceivedInvite(true);
     setShowReceivedInviteModal(true);
+    setReceivedInviteCodeInput("");
     try {
       const q = new URLSearchParams();
       if (inviteCode) q.set("invite_code", inviteCode);
@@ -962,16 +964,29 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
       router.push("/login");
       return;
     }
+    const needsCode = Boolean(
+      receivedInviteData &&
+        !receivedInviteData.is_club_member &&
+        (receivedInviteData.require_code ||
+          (receivedInviteData.club?.join_mode === "invite" && !receivedInviteData.one_click_join))
+    );
+    const enteredCode = (receivedInviteCodeInput || receivedInviteData?.raw_invite_code || "")
+      .trim()
+      .toUpperCase();
+    if (needsCode && !enteredCode) {
+      showToast("请输入跑团邀请码");
+      return;
+    }
     setAcceptingReceivedInvite(true);
     try {
       const payload: any = {
         user_id: user.id,
         club_id: clubId,
         privacy_consent: true,
-        via_invite: true,
+        via_invite: !needsCode,
       };
-      if (receivedInviteData?.raw_invite_code) {
-        payload.invite_code = receivedInviteData.raw_invite_code;
+      if (enteredCode) {
+        payload.invite_code = enteredCode;
       }
       if (receivedInviteData?.raw_inviter_uid) {
         payload.inviter_uid = receivedInviteData.raw_inviter_uid;
@@ -11877,18 +11892,30 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                   role="button"
                   tabIndex={0}
                   onClick={() => {
+                    const needsCode = Boolean(
+                      receivedInviteData &&
+                        !receivedInviteData.is_club_member &&
+                        (receivedInviteData.require_code ||
+                          (receivedInviteData.club?.join_mode === "invite" && !receivedInviteData.one_click_join))
+                    );
                     if (receivedInviteData.is_club_member) {
                       setShowReceivedInviteModal(false);
-                    } else if (!acceptingReceivedInvite) {
+                    } else if (!needsCode && !acceptingReceivedInvite) {
                       handleAcceptReceivedClubInvite();
                     }
                   }}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
+                      const needsCode = Boolean(
+                        receivedInviteData &&
+                          !receivedInviteData.is_club_member &&
+                          (receivedInviteData.require_code ||
+                            (receivedInviteData.club?.join_mode === "invite" && !receivedInviteData.one_click_join))
+                      );
                       if (receivedInviteData.is_club_member) {
                         setShowReceivedInviteModal(false);
-                      } else if (!acceptingReceivedInvite) {
+                      } else if (!needsCode && !acceptingReceivedInvite) {
                         handleAcceptReceivedClubInvite();
                       }
                     }
@@ -12054,7 +12081,10 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                         📱 微信内推荐：长按或扫码直接进跑团
                       </div>
                       <div className="text-[11px] text-zinc-300">
-                        打开「万跑团」小程序自动入团并进入跑团主页
+                        {receivedInviteData.require_code ||
+                        (receivedInviteData.club?.join_mode === "invite" && !receivedInviteData.one_click_join)
+                          ? "打开「万跑团」小程序并输入邀请码验证加入"
+                          : "打开「万跑团」小程序自动入团并进入跑团主页"}
                       </div>
                     </div>
                     <div className="w-16 h-16 rounded-xl bg-white p-1.5 shrink-0">
@@ -12074,28 +12104,58 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                 )}
 
                 <div className="space-y-2.5 pt-1">
-                  {receivedInviteData.is_club_member ? (
-                    <button
-                      type="button"
-                      onClick={() => setShowReceivedInviteModal(false)}
-                      className="w-full py-3 rounded-2xl bg-emerald-500 text-black text-xs font-black transition cursor-pointer"
-                    >
-                      ✅ 已加入本跑团 · 点击直接进入【{receivedInviteData.club.name}】
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={acceptingReceivedInvite}
-                      onClick={handleAcceptReceivedClubInvite}
-                      className="w-full py-3 rounded-2xl bg-gradient-to-r from-[#FC4C02] to-[#ff6426] hover:from-[#ff6426] hover:to-[#ff7a45] text-white text-sm font-black transition shadow-lg shadow-[#FC4C02]/25 disabled:opacity-50 cursor-pointer"
-                    >
-                      {acceptingReceivedInvite
-                        ? "正在进入跑团..."
-                        : user?.id
-                        ? `🚀 点击直接加入并进入【${receivedInviteData.club.name}】`
-                        : `💻 登录并一键进入【${receivedInviteData.club.name}】`}
-                    </button>
-                  )}
+                  {(() => {
+                    const receivedNeedsCode = Boolean(
+                      receivedInviteData &&
+                        !receivedInviteData.is_club_member &&
+                        (receivedInviteData.require_code ||
+                          (receivedInviteData.club?.join_mode === "invite" && !receivedInviteData.one_click_join))
+                    );
+                    if (receivedInviteData.is_club_member) {
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => setShowReceivedInviteModal(false)}
+                          className="w-full py-3 rounded-2xl bg-emerald-500 text-black text-xs font-black transition cursor-pointer"
+                        >
+                          ✅ 已加入本跑团 · 点击直接进入【{receivedInviteData.club.name}】
+                        </button>
+                      );
+                    }
+                    return (
+                      <>
+                        {receivedNeedsCode && user?.id && (
+                          <div className="bg-amber-500/10 border border-amber-500/35 rounded-2xl p-3 space-y-1.5">
+                            <label className="block text-[11px] font-bold text-amber-300">
+                              🔐 请输入跑团邀请码
+                            </label>
+                            <input
+                              type="text"
+                              value={receivedInviteCodeInput}
+                              onChange={(e) => setReceivedInviteCodeInput(e.target.value.toUpperCase())}
+                              placeholder="向团长或队员索取跑团邀请码"
+                              maxLength={24}
+                              className="w-full bg-[#121215] border border-white/15 rounded-xl px-3 py-2 text-xs text-white font-bold tracking-wider focus:outline-none focus:border-amber-400"
+                            />
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          disabled={acceptingReceivedInvite}
+                          onClick={handleAcceptReceivedClubInvite}
+                          className="w-full py-3 rounded-2xl bg-gradient-to-r from-[#FC4C02] to-[#ff6426] hover:from-[#ff6426] hover:to-[#ff7a45] text-white text-sm font-black transition shadow-lg shadow-[#FC4C02]/25 disabled:opacity-50 cursor-pointer"
+                        >
+                          {acceptingReceivedInvite
+                            ? "正在进入跑团..."
+                            : !user?.id
+                            ? `💻 登录并加入【${receivedInviteData.club.name}】`
+                            : receivedNeedsCode
+                            ? `🔐 验证邀请码并加入【${receivedInviteData.club.name}】`
+                            : `🚀 点击直接加入并进入【${receivedInviteData.club.name}】`}
+                        </button>
+                      </>
+                    );
+                  })()}
                 </div>
               </>
             ) : null}
