@@ -5077,45 +5077,19 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                   onClick={(e) => e.stopPropagation()}
                   className="w-full max-w-6xl max-h-[92vh] rounded-3xl bg-[var(--rgm-bg)] border border-[var(--rgm-border)] shadow-2xl flex flex-col overflow-hidden"
                 >
-                  {/* Sticky Modal Header + Switcher Pills */}
-                  <div className="px-4 sm:px-6 py-3.5 border-b border-[var(--rgm-border)] bg-[var(--rgm-card)] flex flex-col lg:flex-row lg:items-center justify-between gap-3 shrink-0">
-                    <div className="flex items-center justify-between gap-3">
-                      <span className="text-sm sm:text-base font-black text-[var(--rgm-text)]">
-                        {activeModuleInfo?.label || "跑团板块详情"}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={closeTeamModule}
-                        aria-label="关闭详情"
-                        className="lg:hidden p-1.5 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] text-[var(--rgm-text-muted)] hover:text-[var(--rgm-text)] cursor-pointer"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-                    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                      {detailModuleTabs.map((mod) => (
-                        <button
-                          key={mod.id}
-                          type="button"
-                          onClick={() => openTeamModule(mod.id)}
-                          className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 border transition cursor-pointer ${
-                            activeTeamModule === mod.id
-                              ? "bg-[#FC4C02] text-white border-[#FC4C02] shadow-sm shadow-[#FC4C02]/20"
-                              : "bg-[var(--rgm-card-2)] border-[var(--rgm-border)] text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)]"
-                          }`}
-                        >
-                          {mod.label}
-                        </button>
-                      ))}
-                      <button
-                        type="button"
-                        onClick={closeTeamModule}
-                        aria-label="关闭详情"
-                        className="hidden lg:inline-flex p-1.5 ml-1 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] text-[var(--rgm-text-muted)] hover:text-[var(--rgm-text)] cursor-pointer shrink-0"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
+                  {/* Sticky Modal Header */}
+                  <div className="px-4 sm:px-6 py-3.5 border-b border-[var(--rgm-border)] bg-[var(--rgm-card)] flex items-center justify-between gap-3 shrink-0">
+                    <span className="text-sm sm:text-base font-black text-[var(--rgm-text)] truncate">
+                      {activeModuleInfo?.label || "跑团板块详情"}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={closeTeamModule}
+                      aria-label="关闭详情"
+                      className="p-1.5 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] text-[var(--rgm-text-muted)] hover:text-[var(--rgm-text)] cursor-pointer shrink-0 transition"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
                   </div>
 
                   {/* Scrollable Detail Content */}

@@ -2058,29 +2058,16 @@ const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
                 onClick={(e) => e.stopPropagation()}
                 className="bg-[var(--rgm-card)] border border-[var(--rgm-border)] rounded-3xl shadow-2xl w-full max-w-6xl max-h-[90vh] flex flex-col overflow-hidden"
               >
-                {/* Modal Header with Quick Switcher */}
-                <div className="px-4 sm:px-6 py-3.5 border-b border-[var(--rgm-border)] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shrink-0">
-                  <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0">
-                    {PROFILE_MODULES.map((m) => (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => openProfileModule(m.id)}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition ${
-                          activeProfileModule === m.id
-                            ? "bg-[#FC4C02] text-white shadow-sm"
-                            : "bg-[var(--rgm-card-2)] text-[var(--rgm-text-2)] border border-[var(--rgm-border)] hover:text-[var(--rgm-text)]"
-                        }`}
-                      >
-                        {m.label}
-                      </button>
-                    ))}
-                  </div>
+                {/* Modal Header */}
+                <div className="px-4 sm:px-6 py-3.5 border-b border-[var(--rgm-border)] flex items-center justify-between gap-3 shrink-0">
+                  <h2 className="text-sm sm:text-base font-black text-[var(--rgm-text)] truncate">
+                    {PROFILE_MODULES.find((m) => m.id === activeProfileModule)?.label || "个人档案详情"}
+                  </h2>
                   <button
                     type="button"
                     onClick={closeProfileModule}
                     aria-label="关闭详情弹窗"
-                    className="self-end sm:self-auto p-1.5 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)] transition shrink-0"
+                    className="p-1.5 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)] transition shrink-0 cursor-pointer"
                   >
                     <X className="w-4 h-4" />
                   </button>
