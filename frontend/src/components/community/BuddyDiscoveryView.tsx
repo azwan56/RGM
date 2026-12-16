@@ -123,14 +123,17 @@ export default function BuddyDiscoveryView({ uid }: BuddyDiscoveryViewProps) {
       <TextureCard accentTop>
         <TextureCardHeader className="p-4 sm:p-5 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h1 className="text-xl font-black text-[var(--rgm-text)]">
+            <div className="lg:hidden">
+              <h2 className="text-lg font-black text-[var(--rgm-text)]">
                 🤝 六维同频寻搭子 & 隐私脱敏互关
-              </h1>
+              </h2>
               <p className="text-xs text-[var(--rgm-text-2)] mt-1">
                 严格遵循年龄组别（青年组/中坚组/壮年组/大师组）与公共常跑地标脱敏规范，跑者在「档案与隐私设定」中可随时自主开关检索权限
               </p>
             </div>
+            <p className="hidden lg:block text-xs text-[var(--rgm-text-2)]">
+              严格遵循年龄组别（青年组/中坚组/壮年组/大师组）与公共常跑地标脱敏规范，跑者在「档案与隐私」中可随时自主开关检索权限
+            </p>
             <Link
               href="/dashboard/profile?tab=profile"
               className="px-3.5 py-2 rounded-xl bg-[var(--rgm-green-tint)] border border-emerald-500/30 text-xs font-bold text-emerald-500 flex items-center gap-1.5 shrink-0"

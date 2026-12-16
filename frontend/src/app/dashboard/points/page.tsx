@@ -240,10 +240,10 @@ export default function PointsPage() {
                   </span>
                 )}
               </div>
-              <h1 className="text-xl sm:text-2xl font-black text-[var(--rgm-text)]">
+              <h1 className="lg:hidden text-xl font-black text-[var(--rgm-text)]">
                 我的积分账本与全站积分榜
               </h1>
-              <p className="text-xs text-[var(--rgm-text-2)]">
+              <p className="lg:hidden text-xs text-[var(--rgm-text-2)]">
                 手表跑步打卡、越野爬升加成、完赛双倍激励、首次绑表与教练点评自动入账，精确记录每一滴汗水。
               </p>
             </div>

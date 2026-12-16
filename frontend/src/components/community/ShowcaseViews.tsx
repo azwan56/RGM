@@ -851,14 +851,17 @@ export function ShowcasePlazaView({
     <div className="space-y-5">
       <div className="rgm-bento-card p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h1 className="text-xl font-black text-[var(--rgm-text)]">
+          <div className="lg:hidden">
+            <h2 className="text-lg font-black text-[var(--rgm-text)]">
               🏛️ 选团与名帅风采展厅（防伪战绩 & 实拍相册）
-            </h1>
+            </h2>
             <p className="text-xs text-[var(--rgm-text-2)] mt-1">
               跑团无排他限制，可通过合练实拍、手表核验全团战绩与主教练资历自由比较挑选适合自己的跑团
             </p>
           </div>
+          <p className="hidden lg:block text-xs text-[var(--rgm-text-2)]">
+            跑团无排他限制，可通过合练实拍、手表核验全团战绩与主教练资历自由比较挑选适合自己的跑团
+          </p>
           <div className="inline-flex shrink-0 p-1 rounded-2xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)]">
             <button
               type="button"

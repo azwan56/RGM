@@ -1,50 +1,31 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import Navbar from "@/components/Navbar";
-import { ShowcasePlazaView } from "@/components/community/ShowcaseViews";
-import { supabase } from "@/lib/supabase";
+import { useEffect } from "react";
+import { useRouter } from "next/navigation";
+import { dispatchRgmNavIntent } from "@/components/web3/CommandPaletteModal";
 
-export default function ShowcasePlazaPage() {
-  const [viewerUid, setViewerUid] = useState<string>("");
-  const [initialTab, setInitialTab] = useState<"clubs" | "coaches">("clubs");
-  const [initialClubId, setInitialClubId] = useState("");
-  const [initialCoachUid, setInitialCoachUid] = useState("");
-  const [mounted, setMounted] = useState(false);
+export default function ShowcasePlazaRedirectPage() {
+  const router = useRouter();
 
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      const sp = new URLSearchParams(window.location.search);
-      const t = sp.get("tab");
-      if (t === "coaches") setInitialTab("coaches");
-      setInitialClubId(sp.get("club_id") || "");
-      setInitialCoachUid(sp.get("coach_uid") || "");
+    const sp = new URLSearchParams(window.location.search);
+    const oldTab = sp.get("tab");
+    const next = new URLSearchParams();
+    next.set("tab", "plaza");
+    if (oldTab === "coaches" || oldTab === "clubs") {
+      next.set("sub", oldTab);
     }
-    supabase.auth.getSession().then(({ data }) => {
-      if (data?.session?.user?.id) {
-        setViewerUid(data.session.user.id);
-      }
-      setMounted(true);
+    sp.forEach((value, key) => {
+      if (key !== "tab") next.set(key, value);
     });
-  }, []);
+    const target = `/dashboard/discover?${next.toString()}`;
+    dispatchRgmNavIntent(target);
+    router.replace(target);
+  }, [router]);
 
   return (
-    <div className="min-h-screen bg-[var(--rgm-bg)] text-[var(--rgm-text)] rgm-web3-page">
-      <Navbar />
-      <main className="rgm-page-container py-4">
-        {mounted ? (
-          <ShowcasePlazaView
-            viewerUid={viewerUid || undefined}
-            initialTab={initialTab}
-            initialClubId={initialClubId}
-            initialCoachUid={initialCoachUid}
-          />
-        ) : (
-          <div className="rgm-bento-card p-10 text-center text-xs text-[var(--rgm-text-muted)]">
-            正在进入选团与名帅风采展厅...
-          </div>
-        )}
-      </main>
+    <div className="min-h-screen flex items-center justify-center text-sm text-[var(--rgm-text-muted)]">
+      正在前往发现广场…
     </div>
   );
 }

@@ -261,14 +261,14 @@ export default function AnalysisPage() {
         )}
 
         {isInspectingOther ? (
-          <h1 className="text-xl sm:text-2xl font-black tracking-tight">
-            {scienceData?.basic_status_only ? "跑友基本状态名片" : "身体数据与跑力"}
+          <h1 className="lg:hidden text-xl font-black tracking-tight">
+            {scienceData?.basic_status_only ? "跑友基本状态名片" : "生理与轨迹"}
           </h1>
         ) : (
-          /* 与小程序「训练」页一致的三段切换：课表 / 诊断 / 身体数据与跑力 + 战报工坊直达 */
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <h1 className="text-xl sm:text-2xl font-black">训练</h1>
+          /* 移动端保留轻量训练切换，桌面端由侧边栏与顶栏面包屑统一承担 */
+          <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2.5">
+            <div className="flex lg:hidden items-center gap-2.5 flex-wrap">
+              <h1 className="text-xl font-black">训练</h1>
               <TrainingTabSwitcher active="analysis" />
             </div>
             {!scienceData?.basic_status_only && (
@@ -514,7 +514,7 @@ export default function AnalysisPage() {
              单屏定格 6 板块 Bento 总览（固定尺寸与坐标，点击任意板块展开详情弹层）
              ══════════════════════════════════════════════════════════════════════════ */
           <section
-            aria-label="身体数据与跑力六大板块总览"
+            aria-label="生理与轨迹六大板块总览"
             className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5"
           >
             {/* 板块 1: 有效 VDOT (心率配速效率) & 各距离专项成绩预测 */}

@@ -342,7 +342,7 @@ export default function CoachPage() {
         {/* Compact Header Bar — 一屏总览顶部控制条 */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5 flex-wrap">
-            <h1 className="text-xl sm:text-2xl font-black">训练</h1>
+            <h1 className="lg:hidden text-xl font-black">训练</h1>
             <TrainingTabSwitcher active={activeTab} onChange={(k) => k !== "analysis" && switchTab(k)} />
             <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${getTsbColor(tsb)}`}>
               {statusLabel} · TSB {tsb > 0 ? `+${tsb}` : tsb}
@@ -358,15 +358,6 @@ export default function CoachPage() {
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
               <span>{loading ? "推理中..." : analysis ? "重新诊断" : "启动诊断"}</span>
             </button>
-            {isCoachOrOwner && (
-              <button
-                type="button"
-                onClick={() => router.push("/dashboard/team?tab=coach")}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/30 hover:bg-amber-500/20 text-amber-400 text-xs font-bold transition"
-              >
-                跑团教练工作台 ›
-              </button>
-            )}
           </div>
         </div>
 

@@ -1741,14 +1741,14 @@ export default function AdminPage() {
             </div>
             <div>
               <div className="flex items-center gap-2.5">
-                <h1 className="text-2xl font-black text-white tracking-tight">
+                <h1 className="lg:hidden text-2xl font-black text-white tracking-tight">
                   平台超级管理员控制台
                 </h1>
                 <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-red-500/20 text-red-400 border border-red-500/30">
                   Web 专属权限
                 </span>
               </div>
-              <p className="text-xs text-zinc-400 mt-1">
+              <p className="lg:hidden text-xs text-zinc-400 mt-1">
                 全平台大群体架构 · 高校戈友会管理 · 分跑团主理人任命与挂靠
               </p>
             </div>

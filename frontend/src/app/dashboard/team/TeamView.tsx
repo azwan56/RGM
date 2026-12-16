@@ -4017,17 +4017,6 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                                 type="button"
                                 onClick={() => {
                                   setShowMoreClubActions(false);
-                                  setShowPersonalReportModal(true);
-                                }}
-                                className={menuItemCls}
-                              >
-                                <ImageIcon className="w-3.5 h-3.5 text-[var(--rgm-text-2)]" />
-                                个人周报/月报
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setShowMoreClubActions(false);
                                   router.push("/dashboard/team");
                                 }}
                                 className={menuItemCls}
@@ -4102,35 +4091,25 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                           </button>
                           {showMoreClubActions && (
                             <div className="absolute right-0 mt-2 w-60 z-40 rounded-2xl bg-[var(--rgm-card)] border border-[var(--rgm-border)] shadow-xl p-1.5 space-y-0.5">
-                              <div className="px-3 py-1 text-[10px] font-bold text-[var(--rgm-text-muted)]">
-                                个人与展示
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setShowMoreClubActions(false);
-                                  setShowPersonalReportModal(true);
-                                }}
-                                className={menuItemCls}
-                              >
-                                <ImageIcon className="w-3.5 h-3.5 text-[var(--rgm-text-2)]" />
-                                个人周报/月报
-                              </button>
                               {!currentClub?.is_virtual_unaffiliated && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setShowMoreClubActions(false);
-                                    router.push(`/dashboard/plaza?club_id=${encodeURIComponent(currentClub.id)}`);
-                                  }}
-                                  className={menuItemCls}
-                                >
-                                  <Globe className="w-3.5 h-3.5 text-[var(--rgm-text-2)]" />
-                                  本团宣传页
-                                </button>
+                                <>
+                                  <div className="px-3 py-1 text-[10px] font-bold text-[var(--rgm-text-muted)]">
+                                    对外展示
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setShowMoreClubActions(false);
+                                      router.push(`/dashboard/discover?tab=plaza&club_id=${encodeURIComponent(currentClub.id)}`);
+                                    }}
+                                    className={menuItemCls}
+                                  >
+                                    <Globe className="w-3.5 h-3.5 text-[var(--rgm-text-2)]" />
+                                    本团宣传页
+                                  </button>
+                                  <div className="my-1 border-t border-[var(--rgm-border)]" />
+                                </>
                               )}
-
-                              <div className="my-1 border-t border-[var(--rgm-border)]" />
                               <div className="px-3 py-1 text-[10px] font-bold text-[var(--rgm-text-muted)]">
                                 跑团与社区
                               </div>

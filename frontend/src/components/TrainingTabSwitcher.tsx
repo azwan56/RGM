@@ -1,84 +1,55 @@
 "use client";
 
-import { useState, useEffect } from "react";
 import Link from "next/link";
-import { supabase } from "@/lib/supabase";
-import PersonalReportModal from "@/components/PersonalReportModal";
+import { Compass, Zap } from "lucide-react";
 
 export type TrainingTabKey = "plan" | "report" | "analysis";
 
-const TABS: { key: TrainingTabKey; label: string; href: string }[] = [
-  { key: "plan", label: "📅 训练课表", href: "/dashboard/coach?tab=plan" },
-  { key: "report", label: "🎯 教练诊断", href: "/dashboard/coach?tab=report" },
-  { key: "analysis", label: "📊 身体数据与跑力", href: "/dashboard/analysis" },
+const MOBILE_TABS: {
+  key: "coach" | "analysis";
+  label: string;
+  href: string;
+  icon: typeof Zap;
+}[] = [
+  { key: "coach", label: "AI 教练与课表", href: "/dashboard/coach", icon: Zap },
+  { key: "analysis", label: "生理与轨迹", href: "/dashboard/analysis", icon: Compass },
 ];
 
 /**
- * 「训练」三合一分段切换器 —— 与小程序 coach.vue 顶部三段切换保持同一心智模型。
- * - 同页内切换（plan / report）时传入 onChange，避免整页跳转；
- * - 跨页（analysis ↔ coach）时自动使用 Link 导航。
+ * 移动端（<lg，无左侧边栏）轻量训练子页切换器。
+ * 桌面端由固定左侧边栏直接切换，避免与侧边栏和顶栏面包屑三层重复。
  */
 export default function TrainingTabSwitcher({
   active,
-  onChange,
 }: {
   active: TrainingTabKey;
   onChange?: (key: TrainingTabKey) => void;
 }) {
-  const [uid, setUid] = useState<string>("");
-  const [showPersonalReport, setShowPersonalReport] = useState(false);
-
-  useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => {
-      if (data?.session?.user?.id) {
-        setUid(data.session.user.id);
-      } else if (typeof window !== "undefined") {
-        const devUid = localStorage.getItem("rgm_dev_uid") || "";
-        setUid(devUid);
-      }
-    });
-  }, []);
-
-  const baseCls = "px-4 sm:px-5 py-2 rounded-xl text-xs sm:text-sm font-bold transition whitespace-nowrap";
-  const activeCls = "bg-white/10 text-white shadow-inner";
-  const idleCls = "text-zinc-500 hover:text-zinc-200";
+  const activeKey = active === "analysis" ? "analysis" : "coach";
 
   return (
-    <>
-      <div className="inline-flex items-center gap-1 p-1 bg-[#121215] border border-white/[0.08] rounded-2xl overflow-x-auto max-w-full">
-        {TABS.map((t) => {
-          const cls = `${baseCls} ${active === t.key ? activeCls : idleCls}`;
-          const sameRoute = onChange && t.key !== "analysis" && active !== "analysis";
-          if (sameRoute) {
-            return (
-              <button key={t.key} onClick={() => onChange!(t.key)} className={cls}>
-                {t.label}
-              </button>
-            );
-          }
-          return (
-            <Link key={t.key} href={t.href} className={cls}>
-              {t.label}
-            </Link>
-          );
-        })}
-        {uid && (
-          <button
-            onClick={() => setShowPersonalReport(true)}
-            className="px-4 sm:px-5 py-2 rounded-xl text-xs sm:text-sm font-bold transition whitespace-nowrap text-amber-300 hover:bg-amber-500/15 cursor-pointer"
+    <div
+      aria-label="训练模块切换"
+      className="inline-flex lg:hidden items-center gap-1 p-1 bg-[var(--rgm-card)] border border-[var(--rgm-border)] rounded-2xl overflow-x-auto max-w-full"
+    >
+      {MOBILE_TABS.map((t) => {
+        const Icon = t.icon;
+        const isSel = activeKey === t.key;
+        return (
+          <Link
+            key={t.key}
+            href={t.href}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap ${
+              isSel
+                ? "bg-[#FC4C02] text-white shadow-sm"
+                : "text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)]"
+            }`}
           >
-            🖼️ 个人周报/月报
-          </button>
-        )}
-      </div>
-
-      {uid && (
-        <PersonalReportModal
-          isOpen={showPersonalReport}
-          onClose={() => setShowPersonalReport(false)}
-          userId={uid}
-        />
-      )}
-    </>
+            <Icon className="w-3.5 h-3.5 shrink-0" />
+            <span>{t.label}</span>
+          </Link>
+        );
+      })}
+    </div>
   );
 }

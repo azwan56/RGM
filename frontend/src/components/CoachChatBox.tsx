@@ -32,6 +32,7 @@ interface CoachChatBoxProps {
   onPlanUpdated?: () => void;
   mode?: "floating" | "docked";
   hideFloatingOnXl?: boolean;
+  hideFloatingTrigger?: boolean;
 }
 
 interface WindowRect {
@@ -70,6 +71,7 @@ export default function CoachChatBox({
   onPlanUpdated,
   mode = "floating",
   hideFloatingOnXl = false,
+  hideFloatingTrigger = false,
 }: CoachChatBoxProps) {
   const isDocked = mode === "docked";
   const [isOpen, setIsOpen] = useState(isDocked);
@@ -460,6 +462,7 @@ export default function CoachChatBox({
 
   // ── 1. 浮标状态 (Floating Launcher Badge) ──
   if (!isDocked && !isOpen) {
+    if (hideFloatingTrigger) return null;
     return (
       <div className={`fixed bottom-6 right-5 sm:right-6 z-50 ${hideFloatingOnXl ? "xl:hidden" : ""}`}>
         <button

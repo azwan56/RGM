@@ -35,6 +35,7 @@ import {
 } from "lucide-react";
 import AuthModal from "./AuthModal";
 import CoachChatBox from "./CoachChatBox";
+import PersonalReportModal from "./PersonalReportModal";
 import CommandPaletteModal, { dispatchRgmNavIntent } from "./web3/CommandPaletteModal";
 import AiOperationAssistant, { openAiOperationAssistant } from "./web3/AiOperationAssistant";
 
@@ -69,16 +70,30 @@ function resolvePageContext(
     };
   }
   if (pathname === "/dashboard/discover") {
+    if (tab === "open-runs" || tab === "open_runs") {
+      return {
+        group: "跑团与发现",
+        title: "发现广场 · 同城开放约跑",
+        subtitle: "不限跑团一键报名跨团开放约跑，跑后 1 周自动解散",
+      };
+    }
+    if (tab === "buddies") {
+      return {
+        group: "跑团与发现",
+        title: "发现广场 · 同频寻搭子",
+        subtitle: "按配速与活动范围筛选同城训练伙伴，互相关注并对比周跑量",
+      };
+    }
     return {
-      group: "跑团",
-      title: "同频寻搭子",
-      subtitle: "按配速与活动范围筛选同城训练伙伴，互相关注并对比周跑量",
+      group: "跑团与发现",
+      title: "发现广场",
+      subtitle: "浏览认证跑团与名帅资质、同城开放约跑与同频寻搭子",
     };
   }
   if (pathname === "/dashboard/plaza") {
     return {
-      group: "跑团",
-      title: "选团与名帅",
+      group: "跑团与发现",
+      title: "发现广场",
       subtitle: "浏览本地认证跑团、教练资质与日常合练风采",
     };
   }
@@ -116,13 +131,13 @@ function resolvePageContext(
     }
     if (tab === "events") {
       return {
-        group: "跑团",
+        group: "跑团与发现",
         title: "约跑活动",
         subtitle: "按配速分队报名周末合练与赛前配速列车",
       };
     }
     return {
-      group: "跑团",
+      group: "跑团与发现",
       title: "我的跑团",
       subtitle: "查看跑团动态、完成率与跑量双模排行榜",
     };
@@ -130,22 +145,15 @@ function resolvePageContext(
   if (pathname === "/dashboard/races") {
     if (tab === "calendar") {
       return {
-        group: "跑团",
+        group: "跑团与发现",
         title: "全球赛事日历",
         subtitle: "按月查看国内外路跑与越野赛，支持提报与提前建团",
       };
     }
-    if (tab === "open-runs") {
-      return {
-        group: "跑团",
-        title: "同城开放约跑",
-        subtitle: "不限跑团一键报名跨团开放约跑，跑后1周自动解散",
-      };
-    }
     return {
-      group: "跑团",
+      group: "跑团与发现",
       title: "赛事日历",
-      subtitle: "热门赛事参加者限时团、全球赛事日历与同城开放约跑",
+      subtitle: "热门赛事参加者限时团与全球路跑越野赛事日历",
     };
   }
   if (pathname === "/dashboard/points") {
@@ -238,6 +246,7 @@ export default function Navbar() {
   const [user, setUser] = useState<any>(null);
   const [authOpen, setAuthOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [personalReportOpen, setPersonalReportOpen] = useState(false);
   const [themeMode, setThemeMode] = useState<"dark" | "light">("dark");
   const [notifOpen, setNotifOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
@@ -332,7 +341,7 @@ export default function Navbar() {
     return () => window.removeEventListener("rgm-theme-change", onThemeSync);
   }, [applyThemeMode]);
 
-  // Global Cmd+K / Ctrl+K shortcut for Command Palette
+  // Global Cmd+K / Ctrl+K shortcut for Command Palette + Personal Report bridge
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -340,9 +349,20 @@ export default function Navbar() {
         setPaletteOpen((prev) => !prev);
       }
     };
+    const onOpenPersonalReport = () => {
+      if (user?.id) {
+        setPersonalReportOpen(true);
+      } else {
+        setAuthOpen(true);
+      }
+    };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+    window.addEventListener("rgm-open-personal-report", onOpenPersonalReport);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("rgm-open-personal-report", onOpenPersonalReport);
+    };
+  }, [user?.id]);
 
   // Track URL query string & close transient menus on navigation
   useEffect(() => {
@@ -491,7 +511,7 @@ export default function Navbar() {
   const canCoach = Boolean(isCoachOrOwner || isSuperAdmin);
   const canManage = Boolean(isCoachOrOwner || hasManagedOrg || isSuperAdmin);
 
-  // Mobile 5-Tab Nav aligned 1:1 with desktop groups
+  // Mobile unified 5-Tab Nav (consistent across all roles; account items live in avatar menu)
   const mobileNavItems: {
     key: string;
     label: string;
@@ -518,52 +538,21 @@ export default function Navbar() {
       label: "跑团",
       href: "/dashboard/team",
       icon: Users,
-      isActive: canManage
-        ? pathname === "/dashboard/discover" ||
-          pathname === "/dashboard/plaza" ||
-          pathname === "/dashboard/races" ||
-          (pathname === "/dashboard/team" &&
-            curOrgAct !== "audit" &&
-            curTab !== "coach" &&
-            curTab !== "president" &&
-            curMode !== "batch-critique")
-        : (pathname === "/dashboard/team" && curOrgAct !== "audit") || pathname === "/dashboard/races",
+      isActive: pathname === "/dashboard/team" || pathname === "/dashboard/team-coach",
     },
-    canManage
-      ? {
-          key: "manage",
-          label: "管理",
-          href: canCoach
-            ? "/dashboard/team?tab=coach"
-            : hasManagedOrg && !isSuperAdmin
-            ? "/dashboard/team?org_action=audit"
-            : "/dashboard/admin?tab=orgs",
-          icon: ClipboardCheck,
-          isActive:
-            pathname === "/dashboard/team-coach" ||
-            pathname === "/dashboard/admin" ||
-            (pathname === "/dashboard/team" &&
-              (curOrgAct === "audit" ||
-                curTab === "coach" ||
-                curTab === "president" ||
-                curMode === "batch-critique")),
-        }
-      : {
-          key: "discover",
-          label: "发现",
-          href: "/dashboard/discover",
-          icon: Target,
-          isActive: pathname === "/dashboard/discover" || pathname === "/dashboard/plaza",
-        },
     {
-      key: "me",
-      label: "我的",
-      href: "/dashboard/profile",
-      icon: User,
-      isActive:
-        pathname === "/dashboard/profile" ||
-        pathname === "/dashboard/points" ||
-        pathname === "/dashboard/manual",
+      key: "races",
+      label: "赛事",
+      href: "/dashboard/races",
+      icon: Flag,
+      isActive: pathname === "/dashboard/races",
+    },
+    {
+      key: "discover",
+      label: "发现",
+      href: "/dashboard/discover",
+      icon: Target,
+      isActive: pathname === "/dashboard/discover" || pathname === "/dashboard/plaza",
     },
   ];
 
@@ -583,52 +572,7 @@ export default function Navbar() {
     items: SidebarNavItem[];
   };
 
-  const manageItems: SidebarNavItem[] = [
-    ...(canCoach
-      ? [
-          {
-            key: "teamcoach",
-            label: "教练工作台",
-            href: "/dashboard/team?tab=coach",
-            icon: ClipboardCheck,
-            isActive:
-              pathname === "/dashboard/team-coach" ||
-              (pathname === "/dashboard/team" && (curTab === "coach" || curMode === "batch-critique")),
-          },
-          {
-            key: "captain",
-            label: "团长驾驶舱",
-            href: "/dashboard/team?tab=president",
-            icon: Crown,
-            isActive: pathname === "/dashboard/team" && curTab === "president",
-          },
-        ]
-      : []),
-    ...(hasManagedOrg && !isSuperAdmin
-      ? [
-          {
-            key: "orgaudit",
-            label: "大群实名核验",
-            href: "/dashboard/team?org_action=audit",
-            icon: ShieldCheck,
-            isActive: (pathname === "/dashboard/team" && curOrgAct === "audit") || pathname === "/dashboard/admin",
-          },
-        ]
-      : []),
-    ...(isSuperAdmin
-      ? [
-          {
-            key: "admin",
-            label: "平台总控台",
-            href: "/dashboard/admin?tab=orgs",
-            icon: Shield,
-            isActive: pathname === "/dashboard/admin" || (pathname === "/dashboard/team" && curOrgAct === "audit"),
-          },
-        ]
-      : []),
-  ];
-
-  // Permanent 4-group sidebar navigation (no role-switching disorientation)
+  // Deduplicated sidebar navigation: independent routes only (6 items, +1 admin for super admins)
   const sidebarNavGroups: SidebarNavGroup[] = [
     {
       key: "training",
@@ -658,28 +602,15 @@ export default function Navbar() {
       ],
     },
     {
-      key: "club",
-      label: "跑团",
+      key: "community",
+      label: "跑团与发现",
       items: [
         {
           key: "team",
           label: "我的跑团",
           href: "/dashboard/team",
           icon: Users,
-          isActive:
-            pathname === "/dashboard/team" &&
-            curOrgAct !== "audit" &&
-            curTab !== "events" &&
-            curTab !== "coach" &&
-            curTab !== "president" &&
-            curMode !== "batch-critique",
-        },
-        {
-          key: "events",
-          label: "约跑活动",
-          href: "/dashboard/team?tab=events",
-          icon: Calendar,
-          isActive: pathname === "/dashboard/team" && curTab === "events",
+          isActive: pathname === "/dashboard/team" || pathname === "/dashboard/team-coach",
         },
         {
           key: "races",
@@ -690,65 +621,30 @@ export default function Navbar() {
         },
         {
           key: "discover",
-          label: "同频寻搭子",
+          label: "发现广场",
           href: "/dashboard/discover",
           icon: Target,
-          isActive: pathname === "/dashboard/discover",
-        },
-        {
-          key: "plaza",
-          label: "选团与名帅",
-          href: "/dashboard/plaza",
-          icon: Sparkles,
-          isActive: pathname === "/dashboard/plaza",
+          isActive: pathname === "/dashboard/discover" || pathname === "/dashboard/plaza",
         },
       ],
     },
-    ...(manageItems.length > 0
+    ...(isSuperAdmin
       ? [
           {
             key: "manage",
             label: "管理",
-            items: manageItems,
+            items: [
+              {
+                key: "admin",
+                label: "平台总控台",
+                href: "/dashboard/admin?tab=orgs",
+                icon: Shield,
+                isActive: pathname === "/dashboard/admin",
+              },
+            ],
           },
         ]
       : []),
-    {
-      key: "account",
-      label: "账户",
-      items: [
-        {
-          key: "profile",
-          label: "档案与隐私",
-          href: "/dashboard/profile",
-          icon: User,
-          isActive: pathname === "/dashboard/profile" && curTab !== "device",
-        },
-        {
-          key: "watch",
-          label: "手表绑定",
-          href: "/dashboard/profile?tab=device",
-          icon: Watch,
-          isActive: pathname === "/dashboard/profile" && curTab === "device",
-          statusDot: watchConnected ? "connected" : "disconnected",
-          statusTitle: watchStatusLabel,
-        },
-        {
-          key: "points",
-          label: "我的积分",
-          href: "/dashboard/points",
-          icon: Coins,
-          isActive: pathname === "/dashboard/points",
-        },
-        {
-          key: "manual",
-          label: "帮助手册",
-          href: "/dashboard/manual",
-          icon: BookOpen,
-          isActive: pathname === "/dashboard/manual",
-        },
-      ],
-    },
   ];
 
   function handleNavClick(href: string) {
@@ -1038,29 +934,10 @@ export default function Navbar() {
             ))}
           </nav>
         </div>
-
-        {/* Single Bottom Theme Switcher */}
-        <div className="p-3 xl:p-3.5 border-t border-[var(--rgm-border)]">
-          <button
-            type="button"
-            onClick={handleToggleTheme}
-            title={themeMode === "dark" ? "切换明亮模式" : "切换暗黑模式"}
-            className="w-full h-9 px-2.5 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] hover:border-[#FC4C02]/40 flex items-center justify-center xl:justify-start gap-2 text-xs font-bold text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)] transition cursor-pointer"
-          >
-            {themeMode === "dark" ? (
-              <Sun className="w-4 h-4 text-amber-400 shrink-0" />
-            ) : (
-              <Moon className="w-4 h-4 text-[#FC4C02] shrink-0" />
-            )}
-            <span className="hidden xl:inline truncate">
-              {themeMode === "dark" ? "切换明亮" : "切换暗黑"}
-            </span>
-          </button>
-        </div>
       </aside>
 
       {/* ── Top Sticky Global Command Bar ── */}
-      <header className="sticky top-0 z-30 lg:pl-[72px] xl:pl-[224px] bg-[var(--rgm-topbar)]/95 backdrop-blur-md border-b border-[var(--rgm-border)] transition-colors duration-200">
+      <header className="sticky top-0 z-30 lg:pl-[72px] xl:pl-[224px] [.rgm-web3-page_&]:pl-0 [.rgm-web3-page_&]:lg:pl-0 [.rgm-web3-page_&]:xl:pl-0 bg-[var(--rgm-topbar)]/95 backdrop-blur-md border-b border-[var(--rgm-border)] transition-colors duration-200">
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
           {/* Mobile Brand (<lg) */}
           <Link
@@ -1099,45 +976,33 @@ export default function Navbar() {
             <button
               type="button"
               onClick={() => setPaletteOpen(true)}
+              aria-label="搜索功能、跑者或唤起 AI"
+              className="flex md:hidden items-center justify-center w-9 h-9 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)] transition cursor-pointer shrink-0"
+            >
+              <Search className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
               className="hidden md:flex items-center justify-between gap-3 w-56 lg:w-64 px-3 py-1.5 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] text-xs text-[var(--rgm-text-muted)] hover:border-[#FC4C02]/45 hover:text-[var(--rgm-text)] transition cursor-pointer"
             >
               <span className="flex items-center gap-2 truncate">
                 <Search className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">搜索功能 / 跑者 / 跑团</span>
+                <span className="truncate">搜索功能 / 跑者 / AI</span>
               </span>
               <kbd className="px-1.5 py-0.5 rounded bg-[var(--rgm-card-3)] text-[10px] font-bold shrink-0">
                 ⌘K
               </kbd>
             </button>
 
-            <button
-              type="button"
-              onClick={() => openAiOperationAssistant()}
-              title="语音/文字操作向导：说出想做的事，直接带你过去 (⌘/)"
-              aria-label="操作向导"
-              className="w-9 h-9 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] hover:border-[#FC4C02]/45 text-[#FC4C02] flex items-center justify-center transition cursor-pointer shrink-0"
-            >
-              <Mic className="w-4 h-4" />
-            </button>
-
-            {user?.id && (
-              <button
-                type="button"
-                onClick={() => window.dispatchEvent(new CustomEvent("rgm-open-coach-chat"))}
-                title="打开 Canova AI 教练对话舱"
-                className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--rgm-blue-tint)] border border-sky-500/35 text-sky-400 text-xs font-bold hover:opacity-90 transition cursor-pointer"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span className="hidden xl:inline">AI 教练</span>
-              </button>
-            )}
-
             {!user && (
               <button
                 type="button"
                 onClick={handleToggleTheme}
                 title={themeMode === "dark" ? "切换为明亮模式" : "切换为暗黑模式"}
-                className="flex lg:hidden items-center justify-center w-9 h-9 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] text-[var(--rgm-text-2)] cursor-pointer"
+                aria-label={themeMode === "dark" ? "切换为明亮模式" : "切换为暗黑模式"}
+                className="flex items-center justify-center w-9 h-9 rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)] transition cursor-pointer"
               >
                 {themeMode === "dark" ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-[#FC4C02]" />}
               </button>
@@ -1178,64 +1043,40 @@ export default function Navbar() {
                         <div className="text-xs font-black text-[var(--rgm-text)] truncate">
                           {displayName}
                         </div>
-                        <div className="flex items-center gap-1.5 mt-1 text-[10px] font-semibold text-[var(--rgm-text-muted)] truncate">
+                        <Link
+                          href="/dashboard/profile?tab=device"
+                          onClick={() => handleNavClick("/dashboard/profile?tab=device")}
+                          title="前往手表绑定设置"
+                          className="flex items-center gap-1.5 mt-1 text-[10px] font-semibold text-[var(--rgm-text-muted)] hover:text-[#FC4C02] transition truncate"
+                        >
                           <span
                             className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                               watchConnected ? "bg-emerald-500" : "bg-amber-500"
                             }`}
                           />
                           <span className="truncate">{watchStatusLabel}</span>
-                        </div>
+                          <ChevronRight className="w-3 h-3 shrink-0 opacity-70" />
+                        </Link>
                       </div>
 
                       <div className="py-1">
+                        {isSuperAdmin && (
+                          <Link
+                            href="/dashboard/admin?tab=orgs"
+                            onClick={() => handleNavClick("/dashboard/admin?tab=orgs")}
+                            className="flex lg:hidden items-center gap-2.5 px-3.5 py-2 text-xs font-semibold text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)] hover:bg-[var(--rgm-card-2)] transition"
+                          >
+                            <Shield className="w-3.5 h-3.5 shrink-0 text-[#FC4C02]" />
+                            平台总控台
+                          </Link>
+                        )}
                         <Link
                           href="/dashboard/profile"
                           onClick={() => handleNavClick("/dashboard/profile")}
                           className="flex items-center gap-2.5 px-3.5 py-2 text-xs font-semibold text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)] hover:bg-[var(--rgm-card-2)] transition"
                         >
                           <User className="w-3.5 h-3.5 shrink-0" />
-                          我的档案
-                        </Link>
-                        <Link
-                          href="/dashboard/profile?tab=device"
-                          onClick={() => handleNavClick("/dashboard/profile?tab=device")}
-                          className="flex items-center justify-between gap-2 px-3.5 py-2 text-xs font-semibold text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)] hover:bg-[var(--rgm-card-2)] transition"
-                        >
-                          <span className="flex items-center gap-2.5">
-                            <Watch className="w-3.5 h-3.5 shrink-0" />
-                            手表绑定
-                          </span>
-                          <span
-                            className={`text-[10px] font-bold ${
-                              watchConnected ? "text-emerald-500" : "text-amber-500"
-                            }`}
-                          >
-                            {watchConnected ? "已连接" : "未绑定"}
-                          </span>
-                        </Link>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            handleToggleTheme();
-                            setUserMenuOpen(false);
-                          }}
-                          className="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-semibold text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)] hover:bg-[var(--rgm-card-2)] transition cursor-pointer text-left"
-                        >
-                          {themeMode === "dark" ? (
-                            <Sun className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                          ) : (
-                            <Moon className="w-3.5 h-3.5 text-[#FC4C02] shrink-0" />
-                          )}
-                          {themeMode === "dark" ? "切换明亮" : "切换暗黑"}
-                        </button>
-                        <Link
-                          href="/dashboard/races"
-                          onClick={() => handleNavClick("/dashboard/races")}
-                          className="flex items-center gap-2.5 px-3.5 py-2 text-xs font-semibold text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)] hover:bg-[var(--rgm-card-2)] transition"
-                        >
-                          <Flag className="w-3.5 h-3.5 shrink-0 text-[#FC4C02]" />
-                          赛事日历
+                          档案与隐私
                         </Link>
                         <Link
                           href="/dashboard/points"
@@ -1253,6 +1094,21 @@ export default function Navbar() {
                           <BookOpen className="w-3.5 h-3.5 shrink-0" />
                           帮助手册
                         </Link>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleToggleTheme();
+                            setUserMenuOpen(false);
+                          }}
+                          className="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-semibold text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)] hover:bg-[var(--rgm-card-2)] transition cursor-pointer text-left"
+                        >
+                          {themeMode === "dark" ? (
+                            <Sun className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                          ) : (
+                            <Moon className="w-3.5 h-3.5 text-[#FC4C02] shrink-0" />
+                          )}
+                          {themeMode === "dark" ? "切换明亮" : "切换暗黑"}
+                        </button>
                       </div>
 
                       <div className="border-t border-[var(--rgm-border)] mt-1 pt-1">
@@ -1319,7 +1175,14 @@ export default function Navbar() {
         onToggleTheme={handleToggleTheme}
       />
       {user?.id && isDashboardRoute && (
-        <CoachChatBox uid={user.id} hideFloatingOnXl={pathname === "/dashboard/coach"} />
+        <CoachChatBox uid={user.id} hideFloatingTrigger />
+      )}
+      {user?.id && isDashboardRoute && (
+        <PersonalReportModal
+          isOpen={personalReportOpen}
+          onClose={() => setPersonalReportOpen(false)}
+          userId={user.id}
+        />
       )}
       <AiOperationAssistant
         user={user}

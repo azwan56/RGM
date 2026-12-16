@@ -1571,9 +1571,9 @@ const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
 
       <main className="rgm-page-container py-3 space-y-3">
         {/* Compact Header Bar — 一屏总览顶部控制条 */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-          <div>
-            <h1 className="text-xl sm:text-2xl font-black tracking-tight text-[var(--rgm-text)]">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between lg:justify-end gap-2.5">
+          <div className="lg:hidden">
+            <h1 className="text-xl font-black tracking-tight text-[var(--rgm-text)]">
               个人档案与隐私总览
             </h1>
             <p className="text-xs text-[var(--rgm-text-2)] mt-0.5">
@@ -1581,13 +1581,6 @@ const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
             </p>
           </div>
           <div className="flex items-center gap-2 flex-wrap shrink-0">
-            <Link
-              href="/dashboard/manual"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-[var(--rgm-card-2)] hover:bg-[var(--rgm-card-3)] text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)] border border-[var(--rgm-border)] transition shadow-sm"
-            >
-              <BookOpen className="w-3.5 h-3.5 text-[#FC4C02]" />
-              <span>用户手册 ›</span>
-            </Link>
             <button
               type="button"
               onClick={() => openProfileModule("profile")}
@@ -4602,7 +4595,7 @@ const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
                   </li>
                   <li className="flex items-center gap-2">
                     <span className="text-rose-500 font-bold">✕</span>
-                    <span>已绑定的 Garmin / 高驰 / 华为 / 颂拓等第三方手表授权凭证</span>
+                    <span>已绑定的 Garmin / 高驰授权凭证及 Apple Watch / 华为 / 颂拓设备绑定记录</span>
                   </li>
                   <li className="flex items-center gap-2">
                     <span className="text-rose-500 font-bold">✕</span>
