@@ -55,6 +55,7 @@ export default function RouteMapPreview({
   const [segmentHiddenMessage, setSegmentHiddenMessage] = useState<string>("");
   const [hasFetchedDetail, setHasFetchedDetail] = useState(false);
   const [isLoadingTrack, setIsLoadingTrack] = useState(false);
+  const [splitGrouping, setSplitGrouping] = useState<"auto" | "5km" | "1km">("auto");
 
   const track = useMemo(() => {
     const src = onDemandTrack || rawTrack;
@@ -247,7 +248,7 @@ export default function RouteMapPreview({
       let bgClass = "bg-[#FC4C02]";
       if (pt === "warmup" || pt === "cooldown" || pt === "start_control") bgClass = "bg-sky-500";
       else if (pt === "intervals" || pt === "progression" || pt === "final_kick") bgClass = "bg-rose-500";
-      else if (pt === "fade" || pt === "wall_zone") bgClass = "bg-amber-500";
+      else if (pt === "fade" || pt === "wall_zone" || pt === "late_trail") bgClass = "bg-amber-500";
       const cleanLbl = String(p.label || "").replace(/^[^\u4e00-\u9fa5A-Za-z0-9]+/, "").split(" ")[0];
       return {
         shortLabel: cleanLbl || "分段",
@@ -258,28 +259,96 @@ export default function RouteMapPreview({
     });
   }, [segmentAnalysis]);
 
+  const rawSplitsList: any[] = useMemo(() => segmentAnalysis?.km_splits || [], [segmentAnalysis]);
+  const effectiveSplitMode: "5km" | "1km" =
+    rawSplitsList.length > 60 ? (splitGrouping === "1km" ? "1km" : "5km") : "1km";
+
   const splitBars = useMemo(() => {
-    const splits = segmentAnalysis?.km_splits || [];
+    const splits = rawSplitsList;
     if (!splits.length) return [];
-    const paces = splits.map((s: any) => Number(s.pace_sec || 0)).filter((v: number) => v > 0);
+
+    let displayRows: Array<{
+      label: string;
+      paceSec: number;
+      paceShort: string;
+      avg_hr: number | null;
+      elev_gain_m: number;
+    }> = [];
+
+    if (effectiveSplitMode === "5km" && splits.length > 60) {
+      for (let i = 0; i < splits.length; i += 5) {
+        const bucket = splits.slice(i, i + 5);
+        const totDistM = bucket.reduce((acc, s) => acc + Number(s.distance_m || 1000), 0);
+        const totDurS = bucket.reduce(
+          (acc, s) =>
+            acc +
+            Number(
+              s.duration_s ||
+                (Number(s.pace_sec || 0) > 0
+                  ? (Number(s.pace_sec) * Number(s.distance_m || 1000)) / 1000.0
+                  : 0)
+            ),
+          0
+        );
+        const avgPaceSec = totDistM > 50 && totDurS > 0 ? Math.round(totDurS / (totDistM / 1000.0)) : 0;
+        const pMin = Math.floor(avgPaceSec / 60);
+        const pSec = avgPaceSec % 60;
+        const paceShort = avgPaceSec > 0 ? `${pMin}:${String(pSec).padStart(2, "0")}` : "—";
+        let hrNum = 0;
+        let hrDen = 0;
+        let bucketEg = 0;
+        for (const s of bucket) {
+          bucketEg += Number(s.elev_gain_m || 0);
+          if (s.avg_hr) {
+            const w = Number(s.duration_s || 1);
+            hrNum += Number(s.avg_hr) * w;
+            hrDen += w;
+          }
+        }
+        const startIdx = i + 1;
+        const endIdx = i + bucket.length;
+        displayRows.push({
+          label: startIdx === endIdx ? `${startIdx}km` : `${startIdx}~${endIdx}k`,
+          paceSec: avgPaceSec,
+          paceShort,
+          avg_hr: hrDen > 0 ? Math.round(hrNum / hrDen) : null,
+          elev_gain_m: Math.round(bucketEg),
+        });
+      }
+    } else {
+      displayRows = splits.map((s: any, idx: number) => {
+        const dKm = Number(s.distance_m || 1000) / 1000;
+        const lbl = Math.abs(dKm - 1.0) <= 0.15 ? `${idx + 1}km` : `${idx + 1}(${dKm.toFixed(1)}k)`;
+        return {
+          label: lbl,
+          paceSec: Number(s.pace_sec || 0),
+          paceShort: String(s.pace_str || "—").replace("/km", ""),
+          avg_hr: s.avg_hr || null,
+          elev_gain_m: Math.round(Number(s.elev_gain_m || 0)),
+        };
+      });
+    }
+
+    const paces = displayRows.map((r) => r.paceSec).filter((v) => v > 0);
     const fastest = paces.length ? Math.min(...paces) : 300;
     const slowest = paces.length ? Math.max(...paces) : 420;
     const span = Math.max(25, slowest - fastest);
-    return splits.map((s: any, idx: number) => {
-      const pSec = Number(s.pace_sec || fastest);
+    return displayRows.map((r) => {
+      const pSec = r.paceSec || fastest;
       const ratio = Math.max(0, Math.min(1, (slowest - pSec) / span));
       const barPct = Math.round(56 + ratio * 44);
-      const dKm = Number(s.distance_m || 1000) / 1000;
-      const lbl = Math.abs(dKm - 1.0) <= 0.12 ? `${idx + 1}km` : `${dKm.toFixed(2)}k`;
       return {
-        label: lbl,
-        paceShort: String(s.pace_str || "—").replace("/km", ""),
-        avg_hr: s.avg_hr || null,
+        label: r.label,
+        paceShort: r.paceShort,
+        avg_hr: r.avg_hr,
+        elev_gain_m: r.elev_gain_m,
         barPct,
-        isFastest: paces.length >= 2 && pSec === fastest,
+        isFastest: paces.length >= 2 && r.paceSec > 0 && pSec === fastest,
       };
     });
-  }, [segmentAnalysis]);
+  }, [rawSplitsList, effectiveSplitMode]);
+
+  const hasSplitElev = useMemo(() => splitBars.some((b) => (b.elev_gain_m || 0) >= 8), [splitBars]);
 
   const renderSegmentDiagnosisBlock = (compact = false) => {
     if (isLoadingTrack && !segmentAnalysis) {
@@ -360,8 +429,9 @@ export default function RouteMapPreview({
                   {segmentAnalysis.race_diagnosis.half_split.split_label}
                 </span>
                 <span className="text-[11px] text-zinc-400">
-                  前半 {segmentAnalysis.race_diagnosis.half_split.first_half_pace} · 后半{" "}
-                  {segmentAnalysis.race_diagnosis.half_split.second_half_pace}
+                  {segmentAnalysis.race_diagnosis.half_split.is_trail
+                    ? `前半 GAP ${segmentAnalysis.race_diagnosis.half_split.first_half_gap} (+${segmentAnalysis.race_diagnosis.half_split.first_half_gain_m}m) · 后半 GAP ${segmentAnalysis.race_diagnosis.half_split.second_half_gap} (+${segmentAnalysis.race_diagnosis.half_split.second_half_gain_m}m)`
+                    : `前半 ${segmentAnalysis.race_diagnosis.half_split.first_half_pace} · 后半 ${segmentAnalysis.race_diagnosis.half_split.second_half_pace}`}
                 </span>
               </div>
             )}
@@ -435,34 +505,84 @@ export default function RouteMapPreview({
               </div>
               <div className="flex flex-wrap gap-3 text-[11px] text-zinc-300 font-medium">
                 <span>⏱️ {ph.pace_str}</span>
+                {(segmentAnalysis.is_trail_race || segmentAnalysis.race_diagnosis?.race_discipline === "trail_ultra") &&
+                  ph.gap_str &&
+                  ph.gap_str !== "—" && (
+                    <span className="text-sky-400">⚡ GAP {ph.gap_str}</span>
+                  )}
                 <span>⌛ {ph.duration_str}</span>
                 {ph.steady_hr && <span className="text-rose-400">❤️ 稳态 {ph.steady_hr}bpm</span>}
                 {ph.elev_gain_m >= 8 && <span className="text-emerald-400">⛰️ +{Math.round(ph.elev_gain_m)}m</span>}
+                {(segmentAnalysis.is_trail_race || segmentAnalysis.race_diagnosis?.race_discipline === "trail_ultra") &&
+                  ph.elev_loss_m >= 8 && (
+                    <span className="text-amber-300">↘️ -{Math.round(ph.elev_loss_m)}m</span>
+                  )}
+                {(segmentAnalysis.is_trail_race || segmentAnalysis.race_diagnosis?.race_discipline === "trail_ultra") &&
+                  ph.elev_gain_per_km >= 25 && (
+                    <span className="text-zinc-400">🧗 {Math.round(ph.elev_gain_per_km)}m/km</span>
+                  )}
               </div>
               {ph.comment && <div className="text-[11px] text-zinc-400 leading-relaxed">{ph.comment}</div>}
             </div>
           ))}
         </div>
 
-        {/* Per-Km Splits Bar Table (shown in full modal or when compact has room) */}
+        {/* Per-Km / 5km Splits Bar Table (shown in full modal or when compact has room) */}
         {!compact && splitBars.length > 1 && (
           <div className="rounded-xl bg-[#0d0d10] border border-white/10 p-3 space-y-1.5">
-            <div className="text-[11px] font-semibold text-zinc-400 pb-1 border-b border-white/5 flex justify-between">
-              <span>逐公里 / 计圈分段配速</span>
-              <span>最快分段绿色高亮</span>
+            <div className="text-[11px] font-semibold text-zinc-400 pb-1 border-b border-white/5 flex flex-wrap items-center justify-between gap-2">
+              <span>
+                {effectiveSplitMode === "5km"
+                  ? `每 5km 分段配速 (${rawSplitsList.length}km 全程)`
+                  : `逐公里 / 计圈分段配速 (${rawSplitsList.length}段)`}
+              </span>
+              <div className="flex items-center gap-2">
+                {rawSplitsList.length > 60 && (
+                  <div className="inline-flex rounded-lg bg-white/5 p-0.5 border border-white/10">
+                    <button
+                      type="button"
+                      onClick={() => setSplitGrouping("5km")}
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition cursor-pointer ${
+                        effectiveSplitMode === "5km"
+                          ? "bg-[#FC4C02] text-white"
+                          : "text-zinc-400 hover:text-white"
+                      }`}
+                    >
+                      每5km
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSplitGrouping("1km")}
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition cursor-pointer ${
+                        effectiveSplitMode === "1km"
+                          ? "bg-[#FC4C02] text-white"
+                          : "text-zinc-400 hover:text-white"
+                      }`}
+                    >
+                      逐公里 ({rawSplitsList.length})
+                    </button>
+                  </div>
+                )}
+                <span className="text-emerald-400/90">最快分段绿色高亮</span>
+              </div>
             </div>
-            <div className="max-h-52 overflow-y-auto space-y-1 pr-1">
+            <div className="max-h-60 overflow-y-auto space-y-1 pr-1">
               {splitBars.map((sp: any, si: number) => (
                 <div key={si} className="flex items-center gap-2 text-[11px]">
-                  <span className="w-11 text-zinc-400 font-semibold shrink-0">{sp.label}</span>
+                  <span className="w-16 text-zinc-400 font-semibold shrink-0 tabular-nums">{sp.label}</span>
                   <div className="flex-1 h-2 rounded-full bg-white/5 overflow-hidden">
                     <div
                       className={`h-full rounded-full ${sp.isFastest ? "bg-emerald-500" : "bg-[#FC4C02]"}`}
                       style={{ width: `${sp.barPct}%` }}
                     />
                   </div>
-                  <span className="w-12 text-right font-bold text-zinc-200 shrink-0">{sp.paceShort}</span>
-                  <span className="w-11 text-right text-rose-400 font-medium shrink-0">
+                  {hasSplitElev && (
+                    <span className="w-12 text-right text-emerald-400 font-medium shrink-0 tabular-nums">
+                      {sp.elev_gain_m >= 5 ? `+${sp.elev_gain_m}m` : ""}
+                    </span>
+                  )}
+                  <span className="w-12 text-right font-bold text-zinc-200 shrink-0 tabular-nums">{sp.paceShort}</span>
+                  <span className="w-10 text-right text-rose-400 font-medium shrink-0 tabular-nums">
                     {sp.avg_hr ? `${sp.avg_hr}` : "—"}
                   </span>
                 </div>

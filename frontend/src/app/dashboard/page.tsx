@@ -1553,43 +1553,22 @@ export default function DashboardPage() {
               onClick={(e) => e.stopPropagation()}
               className="relative w-full max-w-4xl max-h-[88vh] flex flex-col rounded-[28px] bg-[var(--rgm-card)] border border-[var(--rgm-border)] shadow-2xl overflow-hidden"
             >
-              {/* Modal Header + 6-Module Switcher */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-4 border-b border-[var(--rgm-divider)] bg-[var(--rgm-card-2)]">
+              {/* Modal Header */}
+              <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-[var(--rgm-divider)] bg-[var(--rgm-card-2)]">
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="text-lg shrink-0">{activeModuleMeta.icon}</span>
                   <h2 className="text-base sm:text-lg font-black text-[var(--rgm-text)] truncate">
                     {activeModuleMeta.label} · 详情工作区
                   </h2>
                 </div>
-                <div className="flex items-center gap-2 min-w-0">
-                  <div className="flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5">
-                    {DASHBOARD_MODULES.map((mod) => {
-                      const isSel = mod.id === activeModule;
-                      return (
-                        <button
-                          key={mod.id}
-                          type="button"
-                          onClick={() => setActiveModule(mod.id)}
-                          className={`px-2.5 py-1 rounded-xl text-[11px] font-bold whitespace-nowrap transition cursor-pointer ${
-                            isSel
-                              ? "bg-[#FC4C02] text-white shadow-sm"
-                              : "bg-[var(--rgm-card)] text-[var(--rgm-text-2)] border border-[var(--rgm-border)] hover:text-[var(--rgm-text)]"
-                          }`}
-                        >
-                          {mod.icon} {mod.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <button
-                    type="button"
-                    aria-label="关闭详情"
-                    onClick={() => setActiveModule(null)}
-                    className="p-2 rounded-xl bg-[var(--rgm-card)] border border-[var(--rgm-border)] text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)] transition shrink-0 cursor-pointer"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  aria-label="关闭详情"
+                  onClick={() => setActiveModule(null)}
+                  className="p-2 rounded-xl bg-[var(--rgm-card)] border border-[var(--rgm-border)] text-[var(--rgm-text-2)] hover:text-[var(--rgm-text)] transition shrink-0 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
 
               {/* Scrollable Detail Body */}

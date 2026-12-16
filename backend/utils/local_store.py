@@ -2977,18 +2977,25 @@ class LocalStore:
 
         existing_seg = act_row.get("segment_analysis_json")
         if isinstance(existing_seg, dict) and existing_seg.get("mode") and not force:
-            # Recompute if legacy cache predates CANOVA_CRITIQUE_SCHEMA_VERSION (holistic v4 upgrade + trail/pause guard),
+            # Recompute if legacy cache predates CANOVA_CRITIQUE_SCHEMA_VERSION (including race mode / trail ultra upgrade),
+            # if ultra-distance splits (>52km) were truncated at 50km,
             # or if track_override brings newly fetched granular splits where previously none existed.
+            act_dist_km = float(act_row.get("distance_meters") or 0.0) / 1000.0
             needs_schema_upgrade = (
-                existing_seg.get("mode") in ("planned_workout", "free_workout")
+                existing_seg.get("mode") in ("race", "planned_workout", "free_workout")
                 and existing_seg.get("schema_version") != CANOVA_CRITIQUE_SCHEMA_VERSION
+            )
+            needs_split_upgrade = bool(
+                act_dist_km > 52.0
+                and existing_seg.get("has_granular_splits")
+                and len(existing_seg.get("km_splits") or []) <= 50
             )
             has_new_splits = bool(
                 not existing_seg.get("has_granular_splits")
                 and isinstance(track_override, dict)
                 and (track_override.get("laps") or track_override.get("km_splits") or track_override.get("telemetry_series"))
             )
-            if not needs_schema_upgrade and not has_new_splits:
+            if not needs_schema_upgrade and not needs_split_upgrade and not has_new_splits:
                 return existing_seg
 
         uid = str(act_row.get("user_id") or "")

@@ -265,11 +265,29 @@
                   </view>
                 </view>
 
-                <!-- Per-Km / Lap Bars -->
+                <!-- Per-Km / 5km Splits Bars -->
                 <view v-if="splitBars.length" class="km-splits-table">
+                  <view v-if="rawSplitsList.length > 60" class="km-group-bar">
+                    <text class="km-group-title">
+                      {{ effectiveSplitMode === '5km' ? `每5km配速 (${rawSplitsList.length}km 全程)` : `逐公里配速 (${rawSplitsList.length}段)` }}
+                    </text>
+                    <view class="km-group-switch">
+                      <text
+                        class="km-group-btn"
+                        :class="{ active: effectiveSplitMode === '5km' }"
+                        @click="splitGroupMode = '5km'"
+                      >每5km</text>
+                      <text
+                        class="km-group-btn"
+                        :class="{ active: effectiveSplitMode === '1km' }"
+                        @click="splitGroupMode = '1km'"
+                      >逐公里</text>
+                    </view>
+                  </view>
                   <view class="km-table-head">
                     <text class="km-col-idx">分段</text>
                     <text class="km-col-bar">配速分布</text>
+                    <text v-if="hasSplitElev" class="km-col-elev">爬升</text>
                     <text class="km-col-pace">配速</text>
                     <text class="km-col-hr">心率</text>
                   </view>
@@ -284,6 +302,7 @@
                         />
                       </view>
                     </view>
+                    <text v-if="hasSplitElev" class="km-col-elev">{{ sp.elev_gain_m >= 5 ? `+${sp.elev_gain_m}m` : '' }}</text>
                     <text class="km-col-pace">{{ sp.paceShort }}</text>
                     <text class="km-col-hr">{{ sp.avg_hr ? sp.avg_hr : '—' }}</text>
                   </view>
@@ -313,7 +332,9 @@
               <view v-if="segmentAnalysis.race_diagnosis.half_split" class="race-split-strip">
                 <text class="race-split-badge">{{ segmentAnalysis.race_diagnosis.half_split.split_label }}</text>
                 <text class="race-split-sub">
-                  前半 {{ segmentAnalysis.race_diagnosis.half_split.first_half_pace }} · 后半 {{ segmentAnalysis.race_diagnosis.half_split.second_half_pace }}
+                  {{ segmentAnalysis.race_diagnosis.half_split.is_trail
+                    ? `前半 GAP ${segmentAnalysis.race_diagnosis.half_split.first_half_gap} (+${segmentAnalysis.race_diagnosis.half_split.first_half_gain_m}m) · 后半 GAP ${segmentAnalysis.race_diagnosis.half_split.second_half_gap} (+${segmentAnalysis.race_diagnosis.half_split.second_half_gain_m}m)`
+                    : `前半 ${segmentAnalysis.race_diagnosis.half_split.first_half_pace} · 后半 ${segmentAnalysis.race_diagnosis.half_split.second_half_pace}` }}
                 </text>
               </view>
               <text class="race-cause-line">{{ segmentAnalysis.race_diagnosis.cause_title }}</text>
@@ -356,9 +377,17 @@
                 </view>
                 <view class="phase-metrics-inline">
                   <text class="pm-chip">⏱️ {{ ph.pace_str }}</text>
+                  <text
+                    v-if="(segmentAnalysis.is_trail_race || segmentAnalysis.race_diagnosis?.race_discipline === 'trail_ultra') && ph.gap_str && ph.gap_str !== '—'"
+                    class="pm-chip gap"
+                  >⚡ GAP {{ ph.gap_str }}</text>
                   <text class="pm-chip">⌛ {{ ph.duration_str }}</text>
                   <text v-if="ph.steady_hr" class="pm-chip hr">❤️ 稳态 {{ ph.steady_hr }}bpm</text>
                   <text v-if="ph.elev_gain_m >= 8" class="pm-chip">⛰️ +{{ Math.round(ph.elev_gain_m) }}m</text>
+                  <text
+                    v-if="(segmentAnalysis.is_trail_race || segmentAnalysis.race_diagnosis?.race_discipline === 'trail_ultra') && ph.elev_loss_m >= 8"
+                    class="pm-chip"
+                  >↘️ -{{ Math.round(ph.elev_loss_m) }}m</text>
                 </view>
                 <text v-if="ph.comment" class="phase-card-comment">{{ ph.comment }}</text>
               </view>
@@ -448,12 +477,14 @@ const instance = getCurrentInstance();
 const loading = ref(false);
 const errorMsg = ref("");
 const activeTab = ref<"map" | "segments" | "elevation" | "image">("map");
+const splitGroupMode = ref<"auto" | "5km" | "1km">("auto");
 
 watch(
   () => props.visible,
   (val, oldVal) => {
     setTabBarHidden(Boolean(val), "gps_track");
     if (val && !oldVal) {
+      splitGroupMode.value = "auto";
       trackModal("gps_track", "打开跑步轨迹与分段诊断弹窗", "open", {
         activity_id: props.activityId || props.initialActivity?.id,
       });
@@ -593,7 +624,7 @@ const phaseBlocks = computed(() => {
     let colorClass = "brand";
     if (pt === "warmup" || pt === "cooldown" || pt === "start_control") colorClass = "blue";
     else if (pt === "intervals" || pt === "progression" || pt === "final_kick") colorClass = "red";
-    else if (pt === "fade" || pt === "wall_zone") colorClass = "amber";
+    else if (pt === "fade" || pt === "wall_zone" || pt === "late_trail") colorClass = "amber";
     const rawLbl = String(p.label || "").replace(/^[^\u4e00-\u9fa5A-Za-z0-9]+/, "").split(" ")[0];
     return {
       shortLabel: rawLbl || "分段",
@@ -604,29 +635,97 @@ const phaseBlocks = computed(() => {
   });
 });
 
+const rawSplitsList = computed<any[]>(() => segmentAnalysis.value?.km_splits || []);
+const effectiveSplitMode = computed<"5km" | "1km">(() =>
+  rawSplitsList.value.length > 60 ? (splitGroupMode.value === "1km" ? "1km" : "5km") : "1km"
+);
+
 const splitBars = computed(() => {
-  const splits = segmentAnalysis.value?.km_splits || [];
+  const splits = rawSplitsList.value;
   if (!splits.length) return [];
-  const paces = splits.map((s: any) => Number(s.pace_sec || 0)).filter((v: number) => v > 0);
+
+  const displayRows: Array<{
+    label: string;
+    paceSec: number;
+    paceShort: string;
+    avg_hr: number | null;
+    elev_gain_m: number;
+  }> = [];
+
+  if (effectiveSplitMode.value === "5km" && splits.length > 60) {
+    for (let i = 0; i < splits.length; i += 5) {
+      const bucket = splits.slice(i, i + 5);
+      const totDistM = bucket.reduce((acc, s) => acc + Number(s.distance_m || 1000), 0);
+      const totDurS = bucket.reduce(
+        (acc, s) =>
+          acc +
+          Number(
+            s.duration_s ||
+              (Number(s.pace_sec || 0) > 0
+                ? (Number(s.pace_sec) * Number(s.distance_m || 1000)) / 1000.0
+                : 0)
+          ),
+        0
+      );
+      const avgPaceSec = totDistM > 50 && totDurS > 0 ? Math.round(totDurS / (totDistM / 1000.0)) : 0;
+      const pMin = Math.floor(avgPaceSec / 60);
+      const pSec = avgPaceSec % 60;
+      const paceShort = avgPaceSec > 0 ? `${pMin}:${String(pSec).padStart(2, "0")}` : "—";
+      let hrNum = 0;
+      let hrDen = 0;
+      let bucketEg = 0;
+      for (const s of bucket) {
+        bucketEg += Number(s.elev_gain_m || 0);
+        if (s.avg_hr) {
+          const w = Number(s.duration_s || 1);
+          hrNum += Number(s.avg_hr) * w;
+          hrDen += w;
+        }
+      }
+      const startIdx = i + 1;
+      const endIdx = i + bucket.length;
+      displayRows.push({
+        label: startIdx === endIdx ? `${startIdx}km` : `${startIdx}~${endIdx}k`,
+        paceSec: avgPaceSec,
+        paceShort,
+        avg_hr: hrDen > 0 ? Math.round(hrNum / hrDen) : null,
+        elev_gain_m: Math.round(bucketEg),
+      });
+    }
+  } else {
+    splits.forEach((s: any, idx: number) => {
+      const dKm = Number(s.distance_m || 1000) / 1000;
+      const lbl = Math.abs(dKm - 1.0) <= 0.15 ? `${idx + 1}km` : `${idx + 1}(${dKm.toFixed(1)}k)`;
+      displayRows.push({
+        label: lbl,
+        paceSec: Number(s.pace_sec || 0),
+        paceShort: String(s.pace_str || "—").replace("/km", ""),
+        avg_hr: s.avg_hr || null,
+        elev_gain_m: Math.round(Number(s.elev_gain_m || 0)),
+      });
+    });
+  }
+
+  const paces = displayRows.map((r) => r.paceSec).filter((v) => v > 0);
   const fastest = paces.length ? Math.min(...paces) : 300;
   const slowest = paces.length ? Math.max(...paces) : 420;
   const span = Math.max(25, slowest - fastest);
-  return splits.map((s: any, idx: number) => {
-    const pSec = Number(s.pace_sec || fastest);
-    // Faster pace -> fuller bar (62% to 100%)
+  return displayRows.map((r) => {
+    const pSec = r.paceSec || fastest;
     const ratio = Math.max(0, Math.min(1, (slowest - pSec) / span));
     const barPct = Math.round(58 + ratio * 42);
-    const dKm = Number(s.distance_m || 1000) / 1000;
-    const lbl = Math.abs(dKm - 1.0) <= 0.12 ? `${idx + 1}km` : `${dKm.toFixed(2)}k`;
     return {
-      label: lbl,
-      paceShort: String(s.pace_str || "—").replace("/km", ""),
-      avg_hr: s.avg_hr || null,
+      label: r.label,
+      paceShort: r.paceShort,
+      avg_hr: r.avg_hr,
+      elev_gain_m: r.elev_gain_m,
       barPct,
-      isFastest: paces.length >= 2 && pSec === fastest,
+      isFastest: paces.length >= 2 && r.paceSec > 0 && pSec === fastest,
     };
   });
 });
+
+const hasSplitElev = computed(() => splitBars.value.some((b) => (b.elev_gain_m || 0) >= 8));
 
 const minElevation = computed(() => {
   if (!elevationProfile.value.length) return 0;
@@ -1731,9 +1830,57 @@ function handleClose() {
 }
 
 .km-col-idx {
-  width: 42px;
+  width: 58px;
   color: var(--rgm-text-2, #a1a1aa);
   font-weight: 600;
+}
+
+.km-group-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.km-group-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--rgm-text-2, #a1a1aa);
+}
+
+.km-group-switch {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background-color: var(--rgm-tint-2, rgba(255, 255, 255, 0.08));
+  padding: 2px;
+  border-radius: 8px;
+}
+
+.km-group-btn {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--rgm-text-3, #71717a);
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+
+.km-group-btn.active {
+  background-color: var(--rgm-brand, #FC4C02);
+  color: #ffffff;
+}
+
+.km-col-elev {
+  width: 44px;
+  text-align: right;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--rgm-green, #10b981);
+}
+
+.pm-chip.gap {
+  color: #38bdf8;
 }
 
 .km-col-bar {

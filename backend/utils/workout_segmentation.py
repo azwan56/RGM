@@ -731,6 +731,8 @@ def _aggregate_laps(
         "avg_cadence": int(round(sum(cads) / len(cads))) if cads else None,
         "elev_gain_m": round(eg, 1),
         "elev_loss_m": round(el, 1),
+        "elev_gain_per_km": round(eg / (dist_m / 1000.0), 1) if dist_m >= 200.0 else 0.0,
+        "vam_m_per_h": int(round(eg / (dur_s / 3600.0))) if (eg >= 30.0 and dur_s >= 300.0) else None,
         "decoupling_pct": decoupling_pct,
         "lap_count": len(laps),
     }
@@ -1730,13 +1732,370 @@ def segment_workout_phases(
     return phases, interval_meta
 
 
+def _is_trail_race_event(
+    activity: Dict[str, Any],
+    preset_race: Dict[str, Any],
+    km_splits: List[Dict[str, Any]],
+) -> bool:
+    """Identifies whether a preset race activity should use the Trail / Ultra analysis engine."""
+    if _is_trail_or_mountain_activity(activity, km_splits):
+        return True
+    dist_km = float(activity.get("distance_meters") or 0.0) / 1000.0
+    if dist_km >= 46.0:
+        return True
+    elev_gain = float(
+        activity.get("elevation_gain_meters")
+        or activity.get("total_elevation_gain")
+        or 0.0
+    )
+    if elev_gain <= 0 and km_splits:
+        elev_gain = sum(float(l.get("elev_gain_m") or 0.0) for l in km_splits)
+    if elev_gain >= 500.0:
+        return True
+    combined_name = " ".join([
+        str(preset_race.get("name") or ""),
+        str(preset_race.get("race_type") or ""),
+        str(activity.get("name") or ""),
+        str(activity.get("sport_type") or ""),
+    ]).lower()
+    trail_kws = ("越野", "trail", "utmb", "ultra", "百公里", "百英里", "50k", "100k", "168", "山地", "崇礼", "柴古", "宁海", "武功", "戈壁", "gobi")
+    return any(k in combined_name for k in trail_kws)
+
+
+def _build_trail_race_diagnosis(
+    activity: Dict[str, Any],
+    preset_race: Dict[str, Any],
+    km_splits: List[Dict[str, Any]],
+    telemetry: List[Dict[str, Any]],
+    max_hr: float,
+    pause_summary: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Long-distance trail / ultra-marathon race diagnosis:
+    - Uses dynamic strategic distance-based phases instead of fixed 5/20/30/38km road marathon stages.
+    - Evaluates pace fairness via Grade-Adjusted Pace (GAP), climbing density (m/km), VAM, and steady HR.
+    - Computes true 50% distance half-split based on GAP and climbing distribution.
+    - Accounts for CP/aid-station rest time, downhill eccentric fatigue, and ultra fueling.
+    """
+    dist_km = round(float(activity.get("distance_meters") or 0.0) / 1000.0, 2)
+    mov_s = int(activity.get("moving_time_seconds") or activity.get("elapsed_time_seconds") or 0)
+    raw_elap_s = int(activity.get("elapsed_time_seconds") or 0)
+    elap_s = max(mov_s, raw_elap_s) if raw_elap_s > 0 else mov_s
+
+    pause_s_summary = int((pause_summary or {}).get("total_pause_s") or 0)
+    api_rest_s = activity.get("rest_time_seconds")
+    rest_s = (
+        max(0, int(api_rest_s))
+        if api_rest_s is not None
+        else max(max(0, elap_s - mov_s), pause_s_summary)
+    )
+    eff_total_s = max(elap_s, mov_s + rest_s) if rest_s > 0 else mov_s
+    rest_pct = round((rest_s / eff_total_s) * 100.0, 1) if eff_total_s > 0 and rest_s > 0 else 0.0
+
+    elev_gain_total = float(
+        activity.get("elevation_gain_meters")
+        or activity.get("total_elevation_gain")
+        or 0.0
+    )
+    elev_loss_total = float(
+        activity.get("elevation_loss_meters")
+        or activity.get("total_elevation_loss")
+        or 0.0
+    )
+    if km_splits:
+        lap_eg = sum(float(l.get("elev_gain_m") or 0.0) for l in km_splits)
+        lap_el = sum(float(l.get("elev_loss_m") or 0.0) for l in km_splits)
+        if elev_gain_total <= 0 and lap_eg > 0:
+            elev_gain_total = lap_eg
+        if elev_loss_total <= 0 and lap_el > 0:
+            elev_loss_total = lap_el
+
+    overall_pace_sec = (
+        int(round(mov_s / dist_km))
+        if dist_km > 0.2 and mov_s > 0
+        else (parse_pace_str_to_sec(activity.get("avg_pace_str")) or 480)
+    )
+    overall_gap_sec = compute_gap_sec(overall_pace_sec, dist_km * 1000.0, elev_gain_total, elev_loss_total) or overall_pace_sec
+    avg_hr = activity.get("average_heartrate")
+
+    race_name = str(preset_race.get("name") or activity.get("name") or "长距离越野赛").strip()
+    race_type = str(preset_race.get("race_type") or "越野超马").strip()
+    target_time_str = str(preset_race.get("target_time") or "").strip()
+    target_sec = parse_time_str_to_seconds(target_time_str)
+
+    # Dynamic strategic stage breakdown adapted to total distance
+    if dist_km >= 120.0:
+        ratio_defs = [
+            (0.0, 0.15, "start_control", "🚦 起跑控心率与前段爬升"),
+            (0.15, 0.35, "early_cruise", "⛰️ 前中段山地巡航"),
+            (0.35, 0.55, "mid_lock", "🌙 中程持续爬升与消耗段"),
+            (0.55, 0.75, "wall_zone", "🔋 中后段深度耐力考验"),
+            (0.75, 0.90, "late_trail", "🦵 后程下坡与抗疲劳段"),
+            (0.90, 1.0, "final_kick", "🏁 终段冲线收官段"),
+        ]
+    elif dist_km >= 65.0:
+        ratio_defs = [
+            (0.0, 0.18, "start_control", "🚦 起跑控心率与前段适应"),
+            (0.18, 0.40, "early_cruise", "⛰️ 前中段山地巡航"),
+            (0.40, 0.65, "mid_lock", "🌙 中程连续爬升考验段"),
+            (0.65, 0.85, "wall_zone", "🔋 后程抗疲劳关键段"),
+            (0.85, 1.0, "final_kick", "🏁 终段收官段"),
+        ]
+    elif dist_km >= 35.0:
+        ratio_defs = [
+            (0.0, 0.20, "start_control", "🚦 起跑控心率段"),
+            (0.20, 0.50, "early_cruise", "⛰️ 前半程山地巡航段"),
+            (0.50, 0.80, "wall_zone", "🔋 中后段爬升抗疲劳区"),
+            (0.80, 1.0, "final_kick", "🏁 末段下坡收官段"),
+        ]
+    else:
+        ratio_defs = [
+            (0.0, 0.25, "start_control", "🚦 起跑爬坡适应段"),
+            (0.25, 0.75, "early_cruise", "⛰️ 核心山地越野巡航段"),
+            (0.75, 1.0, "final_kick", "🏁 末段冲线收官段"),
+        ]
+
+    stage_defs: List[Tuple[str, str, float, float]] = []
+    n_stages = len(ratio_defs)
+    for idx_s, (r_lo, r_hi, skey, base_lbl) in enumerate(ratio_defs):
+        s_lo = round(dist_km * r_lo, 1)
+        s_hi = round(dist_km * r_hi, 1)
+        if idx_s == n_stages - 1:
+            lbl = f"{base_lbl} ({int(round(s_lo))}km~终点)"
+            stage_defs.append((skey, lbl, s_lo, dist_km + 0.5))
+        else:
+            lbl = f"{base_lbl} ({int(round(s_lo))}~{int(round(s_hi))}km)"
+            stage_defs.append((skey, lbl, s_lo, s_hi))
+
+    stages: List[Dict[str, Any]] = []
+    if km_splits:
+        for skey, slabel, s_lo, s_hi in stage_defs:
+            matched = [
+                l for l in km_splits
+                if float(l.get("end_km") or 0) > s_lo + 0.05 and float(l.get("start_km") or 0) < s_hi - 0.05
+            ]
+            if matched:
+                agg = _aggregate_laps(matched, skey, slabel, telemetry)
+                stages.append(agg)
+
+    # True 50% distance half-split evaluated via Grade-Adjusted Pace (GAP)
+    half_mark_km = round(dist_km / 2.0, 2)
+    half_split_info: Optional[Dict[str, Any]] = None
+    if len(km_splits) >= 4:
+        h1_laps = [l for l in km_splits if float(l.get("end_km") or 0) <= half_mark_km + 0.45]
+        h2_laps = [l for l in km_splits if float(l.get("end_km") or 0) > half_mark_km + 0.45]
+        if h1_laps and h2_laps:
+            p1_dist = sum(float(x["distance_m"]) for x in h1_laps) / 1000.0
+            p1_dur = sum(float(x["duration_s"]) for x in h1_laps)
+            eg1 = sum(float(x.get("elev_gain_m") or 0.0) for x in h1_laps)
+            el1 = sum(float(x.get("elev_loss_m") or 0.0) for x in h1_laps)
+
+            p2_dist = sum(float(x["distance_m"]) for x in h2_laps) / 1000.0
+            p2_dur = sum(float(x["duration_s"]) for x in h2_laps)
+            eg2 = sum(float(x.get("elev_gain_m") or 0.0) for x in h2_laps)
+            el2 = sum(float(x.get("elev_loss_m") or 0.0) for x in h2_laps)
+
+            if p1_dist > 1.0 and p2_dist > 1.0:
+                pace1 = p1_dur / p1_dist
+                pace2 = p2_dur / p2_dist
+                gap1 = compute_gap_sec(pace1, p1_dist * 1000.0, eg1, el1) or int(round(pace1))
+                gap2 = compute_gap_sec(pace2, p2_dist * 1000.0, eg2, el2) or int(round(pace2))
+                gap_diff_pct = round(((gap2 - gap1) / max(1.0, float(gap1))) * 100.0, 1)
+                pace_diff_sec = int(round(pace2 - pace1))
+                half_time_diff_s = int(round((gap2 - gap1) * half_mark_km))
+                if gap_diff_pct <= -3.0:
+                    split_label = f"🔥 越野负劈（后半程等强配速 GAP 快 {abs(gap_diff_pct):.1f}%）"
+                    split_code = "negative"
+                elif gap_diff_pct <= 12.0:
+                    split_label = f"✅ 越野续航稳健（扣除地形后前后半程 GAP 差 {abs(gap_diff_pct):.1f}%）"
+                    split_code = "even"
+                else:
+                    split_label = f"⚠️ 后半程等强衰减（扣除地形后 GAP 放缓 {gap_diff_pct:.1f}%）"
+                    split_code = "positive"
+                half_split_info = {
+                    "is_trail": True,
+                    "split_code": split_code,
+                    "split_label": split_label,
+                    "first_half_pace": fmt_pace_sec(pace1),
+                    "second_half_pace": fmt_pace_sec(pace2),
+                    "first_half_gap": fmt_pace_sec(gap1),
+                    "second_half_gap": fmt_pace_sec(gap2),
+                    "first_half_gain_m": int(round(eg1)),
+                    "second_half_gain_m": int(round(eg2)),
+                    "gap_diff_pct": gap_diff_pct,
+                    "pace_diff_sec_per_km": pace_diff_sec,
+                    "half_time_diff_seconds": half_time_diff_s,
+                    "half_mark_km": half_mark_km,
+                }
+
+    # Baseline GAP & HR computed from the opening 15%~45% of race splits
+    early_laps = [
+        l for l in km_splits
+        if max(1.0, dist_km * 0.05) <= float(l.get("end_km") or 0) <= max(5.0, dist_km * 0.45)
+        and (l.get("gap_sec") or l.get("pace_sec"))
+    ]
+    baseline_laps = early_laps or [l for l in km_splits if (l.get("gap_sec") or l.get("pace_sec"))]
+    baseline_gap = (
+        sum(float(x.get("gap_sec") or x.get("pace_sec") or overall_gap_sec) for x in baseline_laps) / len(baseline_laps)
+        if baseline_laps
+        else float(overall_gap_sec)
+    )
+    baseline_hrs = [float(x["avg_hr"]) for x in baseline_laps if x.get("avg_hr")]
+    baseline_hr = sum(baseline_hrs) / len(baseline_hrs) if baseline_hrs else (float(avg_hr) if avg_hr else None)
+
+    # Detect GAP fade inflection km in the second half (dist_km * 0.45 onward)
+    fade_km: Optional[int] = None
+    fade_laps: List[Dict[str, Any]] = []
+    for l in km_splits:
+        end_k = float(l.get("end_km") or 0)
+        lap_gap = l.get("gap_sec") or l.get("pace_sec")
+        if end_k <= dist_km * 0.45 or not lap_gap:
+            continue
+        if float(lap_gap) >= baseline_gap * 1.15:
+            if fade_km is None:
+                fade_km = int(round(end_k))
+            fade_laps.append(l)
+
+    prescriptions: List[str] = []
+    if fade_laps and len(fade_laps) >= 3:
+        avg_fade_gap = sum(float(x.get("gap_sec") or x.get("pace_sec") or baseline_gap) for x in fade_laps) / len(fade_laps)
+        avg_fade_gap_pct = round(((avg_fade_gap - baseline_gap) / max(1.0, baseline_gap)) * 100.0, 1)
+        fade_hrs = [float(x["avg_hr"]) for x in fade_laps if x.get("avg_hr")]
+        avg_fade_hr = sum(fade_hrs) / len(fade_hrs) if fade_hrs else None
+
+        if avg_fade_gap_pct <= 14.0:
+            cause_code = "trail_terrain_climb"
+            cause_title = f"⛰️ 山地地形主导配速波动（全程爬升 +{int(round(elev_gain_total))}m，后半程等强配速 GAP 仅变动 {avg_fade_gap_pct:.1f}%）"
+            prescriptions.append("配速放缓主要由长坡爬升与技术路段路况所致，扣除地形后的有效体能输出保持稳健。")
+            prescriptions.append("下阶段可在周末长距离中强化陡坡 Power Hiking 节奏切换与登山杖推撑效率，进一步压缩坡道用时。")
+        elif avg_fade_hr is not None and baseline_hr is not None and (avg_fade_hr >= max_hr * 0.85 or avg_fade_hr >= baseline_hr + 4):
+            cause_code = "trail_heat_drift"
+            cause_title = f"🌡️ 高心率爬升损耗 / 脱水漂移（第 {fade_km}km 起 GAP 放缓 {avg_fade_gap_pct:.1f}%，心率维持 {int(round(avg_fade_hr))}bpm）"
+            prescriptions.append("前中段连续爬升心率推进偏高或途中电解质补水不足，诱发核心体温升高与心率漂移。")
+            prescriptions.append("长距离越野长坡段建议严守储备心率 ≤80% 上限（果断转快走），每小时稳定摄入 500–750ml 含电解质饮水。")
+        else:
+            cause_code = "trail_ultra_fatigue"
+            hr_note = f"，心率同步回落至 {int(round(avg_fade_hr))}bpm" if avg_fade_hr else ""
+            cause_title = f"🔋 长距离能量透支与下肢离心疲劳（第 {fade_km}km 起 GAP 放缓 {avg_fade_gap_pct:.1f}%{hr_note}）"
+            prescriptions.append("百公里级/长距离越野后程典型表现：肌糖原持续耗竭叠加长下坡股四头肌离心损耗（及夜间睡眠剥夺）导致步态与心率同步回落。")
+            prescriptions.append("下周期备赛建议：① 赛中按 60~90g/h 碳水+电解质定时补给；② 周训练加入背靠背（Back-to-Back）山地长距离与下坡离心抗震训练。")
+    else:
+        if elev_gain_total >= 500.0 and overall_pace_sec - overall_gap_sec >= 20:
+            cause_code = "trail_terrain_climb"
+            cause_title = f"⛰️ 山地地形巡航稳健（总爬升 +{int(round(elev_gain_total))}m · 等强 GAP {fmt_pace_sec(overall_gap_sec)}，无明显体能崩盘）"
+            prescriptions.append("全程海拔跨度大但等强配速 GAP 分配成熟，爬坡控心率与后半程续航纪律非常出色。")
+            prescriptions.append("超马赛后建议安排 7–14 天低冲击恢复期（散步、游泳或极低心率慢跑），待肌肉酸痛消退与 HRV 回稳后再逐步恢复山地跑量。")
+        else:
+            cause_code = "trail_strong_finish"
+            cause_title = "🏆 长距离越野配速稳健 · 全程续航能力出色（无明显衰减拐点）"
+            prescriptions.append("本场越野能量分配与上下坡节奏切换非常扎实，有氧与肌耐力底座支撑了长时持续输出。")
+            prescriptions.append("赛后建议优先保证睡眠与蛋白碳水补充，7–14 天内避免高强度间歇与陡坡下冲。")
+
+    if rest_s >= 600:
+        prescriptions.append(
+            f"本场累计打卡/休息 {fmt_duration_hms(rest_s)}（占总完赛耗时 {rest_pct}%），后续提前规划 CP 点补给清单并精简进出站动作可直接提升总名次。"
+        )
+
+    # Annotate stages with Trail-specific status_tag and comments
+    if stages:
+        s0 = stages[0]
+        if s0.get("steady_hr") and s0["steady_hr"] >= max_hr * 0.85:
+            s0["status_tag"] = f"⚠️ 起跑心率偏高 ({s0['steady_hr']}bpm)"
+            s0["comment"] = f"均速 {s0['pace_str']} · 等强 GAP {s0.get('gap_str', s0['pace_str'])}，前段发力偏急，消耗了较多前期储备。"
+        else:
+            eg0 = int(round(s0.get("elev_gain_m") or 0))
+            s0["status_tag"] = "✅ 起跑控心率稳健"
+            s0["comment"] = (
+                f"均速 {s0['pace_str']} · 等强 GAP {s0.get('gap_str', s0['pace_str'])}"
+                + (f"，首段爬升 +{eg0}m" if eg0 >= 20 else "")
+                + (f"，稳态心率 {s0['steady_hr']}bpm。" if s0.get("steady_hr") else "。")
+            )
+
+        for st in stages[1:]:
+            st_gap = st.get("gap_sec") or st.get("pace_sec")
+            gap_pct_diff = round(((st_gap - baseline_gap) / max(1.0, baseline_gap)) * 100.0, 1) if st_gap else 0.0
+            eg_m = int(round(st.get("elev_gain_m") or 0))
+            el_m = int(round(st.get("elev_loss_m") or 0))
+            eg_per_km = float(st.get("elev_gain_per_km") or 0.0)
+            hr_part = f"，稳态心率 {st['steady_hr']}bpm" if st.get("steady_hr") else ""
+            elev_part = ""
+            if eg_m >= 50 or el_m >= 50:
+                elev_part = f"，累计 +{eg_m}m / -{el_m}m"
+
+            if eg_per_km >= 55.0 and gap_pct_diff <= 18.0:
+                st["status_tag"] = f"⛰️ 硬核爬升段 (+{eg_m}m)"
+                st["comment"] = f"陡坡爬升密度达 {int(round(eg_per_km))}m/km；均速 {st['pace_str']} · 等强 GAP {st.get('gap_str', '—')}{hr_part}。"
+            elif gap_pct_diff <= -4.0:
+                st["status_tag"] = f"🔥 越野提速 ({abs(gap_pct_diff):.0f}% GAP↑)"
+                st["comment"] = f"均速 {st['pace_str']} · 等强 GAP {st.get('gap_str', '—')}{elev_part}{hr_part}，体能保持强劲。"
+            elif gap_pct_diff <= 14.0:
+                st["status_tag"] = "✅ 山地稳态巡航"
+                st["comment"] = f"均速 {st['pace_str']} · 等强 GAP {st.get('gap_str', '—')}{elev_part}{hr_part}。"
+            else:
+                st["status_tag"] = f"⚠️ 等强衰减 (+{int(round(gap_pct_diff))}% GAP)"
+                st["comment"] = f"进入疲劳消耗区：均速 {st['pace_str']} · 等强 GAP {st.get('gap_str', '—')}{elev_part}{hr_part}。"
+
+    time_for_goal = eff_total_s if eff_total_s > mov_s else mov_s
+    if target_sec and time_for_goal > 0:
+        delta_goal = time_for_goal - target_sec
+        if delta_goal <= 0:
+            goal_verdict = f"🎯 达成越野目标（总耗时 {fmt_duration_hms(time_for_goal)} vs 目标 {target_time_str}，快 {fmt_duration_hms(abs(delta_goal))}）"
+        else:
+            goal_verdict = f"🏔️ 越野完赛总耗时 {fmt_duration_hms(time_for_goal)}（移动 {fmt_duration_hms(mov_s)} · 目标 {target_time_str}）"
+    else:
+        rest_tag = f" · CP/休息 {fmt_duration_hms(rest_s)}" if rest_s >= 60 else ""
+        goal_verdict = (
+            f"🏔️ 越野完赛 {dist_km}km · 爬升 +{int(round(elev_gain_total))}m · 等强 GAP {fmt_pace_sec(overall_gap_sec)}（移动 {fmt_duration_hms(mov_s)}{rest_tag}）"
+        )
+
+    split_short = half_split_info["split_label"] if half_split_info else ""
+    concise_critique = (
+        f"🏔️【越野赛事复盘 · 《{race_name}》】{goal_verdict}。"
+        f"{split_short + '，' if split_short else ''}"
+        f"{cause_title}。💡 {prescriptions[0]}"
+    )
+
+    return {
+        "race_name": race_name,
+        "race_type": race_type,
+        "race_discipline": "trail_ultra",
+        "target_time": target_time_str or None,
+        "actual_time": fmt_duration_hms(mov_s),
+        "total_elapsed_time": fmt_duration_hms(eff_total_s),
+        "rest_time_seconds": rest_s,
+        "rest_pct": rest_pct,
+        "total_elev_gain_m": int(round(elev_gain_total)),
+        "total_elev_loss_m": int(round(elev_loss_total)),
+        "avg_gap_str": fmt_pace_sec(overall_gap_sec),
+        "goal_verdict": goal_verdict,
+        "half_split": half_split_info,
+        "fade_inflection_km": fade_km,
+        "cause_code": cause_code,
+        "cause_title": cause_title,
+        "prescriptions": prescriptions,
+        "stages": stages,
+        "concise_critique": concise_critique,
+    }
+
+
 def _build_race_diagnosis(
     activity: Dict[str, Any],
     preset_race: Dict[str, Any],
     km_splits: List[Dict[str, Any]],
     telemetry: List[Dict[str, Any]],
     max_hr: float,
+    pause_summary: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
+    if _is_trail_race_event(activity, preset_race, km_splits):
+        return _build_trail_race_diagnosis(
+            activity=activity,
+            preset_race=preset_race,
+            km_splits=km_splits,
+            telemetry=telemetry,
+            max_hr=max_hr,
+            pause_summary=pause_summary,
+        )
+
     dist_km = round(float(activity.get("distance_meters") or 0.0) / 1000.0, 2)
     mov_s = int(activity.get("moving_time_seconds") or activity.get("elapsed_time_seconds") or 0)
     overall_pace_sec = int(round(mov_s / dist_km)) if dist_km > 0.2 and mov_s > 0 else parse_pace_str_to_sec(activity.get("avg_pace_str"))
@@ -1932,6 +2291,7 @@ def _build_race_diagnosis(
     return {
         "race_name": race_name,
         "race_type": race_type,
+        "race_discipline": "road",
         "target_time": target_time_str or None,
         "actual_time": fmt_duration_hms(mov_s),
         "goal_verdict": goal_verdict,
@@ -1976,19 +2336,31 @@ def analyze_activity_segments(
 
     # ── MODE 1: Preset Race Diagnosis (strictly for user's preset races) ──
     if preset_race:
-        race_diag = _build_race_diagnosis(activity, preset_race, km_splits or primary_laps, telemetry, max_hr)
+        race_diag = _build_race_diagnosis(
+            activity,
+            preset_race,
+            km_splits or primary_laps,
+            telemetry,
+            max_hr,
+            pause_summary=pause_summary,
+        )
+        is_trail_race = race_diag.get("race_discipline") == "trail_ultra"
+        all_splits = km_splits or primary_laps
         return {
             "mode": "race",
-            "mode_label": "🏆 预设比赛分阶段复盘",
-            "is_track_run": is_track,
-            "has_granular_splits": len(km_splits or primary_laps) >= 2,
-            "summary_title": f"《{race_diag['race_name']}》赛程诊断",
+            "schema_version": CANOVA_CRITIQUE_SCHEMA_VERSION,
+            "mode_label": "🏔️ 长距离越野赛分阶段复盘" if is_trail_race else "🏆 预设比赛分阶段复盘",
+            "is_trail_race": is_trail_race,
+            "is_track_run": bool(is_track and not is_trail_race),
+            "has_granular_splits": len(all_splits) >= 2,
+            "summary_title": f"《{race_diag['race_name']}》{'越野赛程诊断' if is_trail_race else '赛程诊断'}",
             "summary_verdict": race_diag["goal_verdict"],
             "coach_advice": " ".join(race_diag["prescriptions"]),
             "phases": race_diag["stages"],
             "race_diagnosis": race_diag,
             "plan_comparison": None,
-            "km_splits": (km_splits or primary_laps)[:50],
+            "km_splits": all_splits[:300],
+            "total_splits_count": len(all_splits),
             "pause_summary": pause_summary,
             "concise_critique": race_diag["concise_critique"],
         }
@@ -2277,7 +2649,8 @@ def analyze_activity_segments(
             "phases": phases,
             "plan_comparison": plan_comp,
             "race_diagnosis": None,
-            "km_splits": (km_splits or primary_laps)[:50],
+            "km_splits": (km_splits or primary_laps)[:300],
+            "total_splits_count": len(km_splits or primary_laps),
             "pause_summary": pause_summary,
             "concise_critique": concise_critique,
         }
@@ -2401,7 +2774,8 @@ def analyze_activity_segments(
         "phases": phases,
         "plan_comparison": None,
         "race_diagnosis": None,
-        "km_splits": (km_splits or primary_laps)[:50],
+        "km_splits": (km_splits or primary_laps)[:300],
+        "total_splits_count": len(km_splits or primary_laps),
         "pause_summary": pause_summary,
         "concise_critique": concise_critique,
     }

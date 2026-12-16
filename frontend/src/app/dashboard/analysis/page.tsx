@@ -1031,7 +1031,7 @@ export default function AnalysisPage() {
             className="w-full max-w-6xl max-h-[90vh] flex flex-col"
             innerClassName="flex flex-col max-h-[calc(90vh-10px)]"
           >
-            {/* Modal Header + Module Switcher */}
+            {/* Modal Header */}
             <TextureCardHeader className="px-4 sm:px-6 py-3 flex items-center justify-between gap-3 shrink-0">
               <h2 className="text-sm sm:text-base font-black text-[var(--rgm-text)] truncate">
                 {activeModuleMeta.label}
@@ -1045,26 +1045,6 @@ export default function AnalysisPage() {
                 <X className="w-4 h-4" />
               </button>
             </TextureCardHeader>
-            <TextureSeparator />
-            <TextureCardMeta className="px-4 sm:px-6 py-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
-              {ANALYSIS_MODULES.map((mod) => {
-                const isSel = mod.id === activeAnalysisModule;
-                return (
-                  <button
-                    key={mod.id}
-                    type="button"
-                    onClick={() => openAnalysisModule(mod.id)}
-                    className={`px-2.5 py-1 rounded-xl text-[11px] font-bold whitespace-nowrap transition cursor-pointer ${
-                      isSel
-                        ? "bg-[#FC4C02] text-white shadow-sm"
-                        : "bg-[var(--rgm-card)] text-[var(--rgm-text-2)] border border-[var(--rgm-border)] hover:text-[var(--rgm-text)]"
-                    }`}
-                  >
-                    {mod.label}
-                  </button>
-                );
-              })}
-            </TextureCardMeta>
             <TextureSeparator />
 
             {/* Scrollable Detail Body */}

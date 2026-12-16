@@ -1103,5 +1103,84 @@ def test_multi_lap_pause_grouped_long_intervals_and_negative_guards():
     assert all(p["phase_type"] != "intervals" for p in res_12k["phases"])
 
 
+def test_ultra_trail_160k_race_diagnosis_and_full_splits():
+    """
+    Verifies long-distance trail ultra race (159.3km, +6500m elevation):
+    1) Returns all 160 splits (does NOT truncate km_splits at 50km).
+    2) Uses trail_ultra diagnosis mode with 6 dynamic ultra stages instead of 5/20/30/38km road marathon stages.
+    3) Evaluates 50% half-split and stage insights via Grade-Adjusted Pace (GAP) & climbing metrics.
+    """
+    from utils.canova_holistic_critique import CANOVA_CRITIQUE_SCHEMA_VERSION
+    from utils.workout_segmentation import compute_gap_sec
+
+    trail_laps = []
+    for km in range(1, 161):
+        dist = 300.0 if km == 160 else 1000.0
+        eg = 45.0 if km % 2 == 1 else 36.0
+        el = 25.0 if km % 2 == 1 else 56.0
+        if km <= 50:
+            p_sec, hr_val = 540, 142
+        elif km <= 110:
+            p_sec, hr_val = 690, 130
+        else:
+            p_sec, hr_val = 760, 118
+        lp = _make_lap(km, dist, p_sec, hr_val, cad=146, elev_gain=eg, intensity="AUTO")
+        lp["elev_loss_m"] = el
+        lp["gap_sec"] = compute_gap_sec(p_sec, dist, eg, el)
+        trail_laps.append(lp)
+
+    mov_s = int(sum(x["duration_s"] for x in trail_laps))
+    act = {
+        "id": "coros_cm_utmb_160k",
+        "name": "2026 Chiang Mai Thailand by UTMB 160K",
+        "sport_type": "TrailRun",
+        "distance_meters": 159300.0,
+        "moving_time_seconds": mov_s,
+        "elapsed_time_seconds": mov_s + 5400,  # 1h30m CP aid-station rest
+        "elevation_gain_meters": 6500.0,
+        "elevation_loss_meters": 6480.0,
+        "average_heartrate": 130,
+    }
+    preset_race = {
+        "id": "rp_utmb_160",
+        "name": "2026 Chiang Mai Thailand by UTMB",
+        "race_type": "百英里越野赛",
+        "race_date": "2026-12-04",
+        "target_time": "",
+    }
+    res = analyze_activity_segments(
+        activity=act,
+        track_data={"laps": trail_laps},
+        planned_day=None,
+        preset_race=preset_race,
+        max_hr=182.0,
+    )
+    assert res["mode"] == "race"
+    assert res["schema_version"] == CANOVA_CRITIQUE_SCHEMA_VERSION
+    assert res["is_trail_race"] is True
+    assert "越野" in res["mode_label"]
+    assert res["total_splits_count"] == 160
+    assert len(res["km_splits"]) == 160
+
+    rd = res["race_diagnosis"]
+    assert rd is not None
+    assert rd["race_discipline"] == "trail_ultra"
+    assert len(rd["stages"]) == 6
+    assert rd["total_elev_gain_m"] == 6500
+    assert rd["rest_time_seconds"] == 5400
+    stage_labels = " ".join(s["label"] for s in rd["stages"])
+    assert "撞墙临界区 (30~38km)" not in stage_labels
+    assert "终段冲刺期 (38km~终点)" not in stage_labels
+    assert "28~32km" not in res["coach_advice"]
+    assert rd["half_split"] is not None
+    assert rd["half_split"]["is_trail"] is True
+    assert rd["half_split"]["first_half_gap"]
+    assert rd["half_split"]["second_half_gap"]
+    for st in rd["stages"]:
+        assert st["gap_str"] and st["gap_str"] != "—"
+        assert "elev_gain_per_km" in st
+
+
+
 
 
