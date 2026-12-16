@@ -19,6 +19,50 @@ function loadCanvasImage(src: string): Promise<HTMLImageElement | null> {
   });
 }
 
+function drawImageCover(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  x: number,
+  y: number,
+  w: number,
+  h: number
+) {
+  const iw = img.naturalWidth || img.width;
+  const ih = img.naturalHeight || img.height;
+  if (!iw || !ih) {
+    ctx.drawImage(img, x, y, w, h);
+    return;
+  }
+  const scale = Math.max(w / iw, h / ih);
+  const sw = w / scale;
+  const sh = h / scale;
+  const sx = (iw - sw) / 2;
+  const sy = (ih - sh) / 2;
+  ctx.drawImage(img, sx, sy, sw, sh, x, y, w, h);
+}
+
+function drawImageContain(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  x: number,
+  y: number,
+  w: number,
+  h: number
+) {
+  const iw = img.naturalWidth || img.width;
+  const ih = img.naturalHeight || img.height;
+  if (!iw || !ih) {
+    ctx.drawImage(img, x, y, w, h);
+    return;
+  }
+  const scale = Math.min(w / iw, h / ih);
+  const dw = iw * scale;
+  const dh = ih * scale;
+  const dx = x + (w - dw) / 2;
+  const dy = y + (h - dh) / 2;
+  ctx.drawImage(img, dx, dy, dw, dh);
+}
+
 export function drawRoundedRectWeb(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -146,7 +190,7 @@ export async function renderClubInvitePosterCanvas(d: any): Promise<HTMLCanvasEl
   ctx.closePath();
   if (avatarImg) {
     ctx.clip();
-    ctx.drawImage(avatarImg, avatarX, avatarY, avatarSize, avatarSize);
+    drawImageCover(ctx, avatarImg, avatarX, avatarY, avatarSize, avatarSize);
   } else {
     ctx.fillStyle = "#261a16";
     ctx.fill();
@@ -222,12 +266,31 @@ export async function renderClubInvitePosterCanvas(d: any): Promise<HTMLCanvasEl
     ctx.arcTo(40, 178, 40 + 28, 178, 28);
     ctx.closePath();
     ctx.clip();
-    ctx.drawImage(coverImg, 40, 178, W - 80, 180);
-    const ov = ctx.createLinearGradient(0, 178, 0, 358);
-    ov.addColorStop(0, "rgba(0,0,0,0.15)");
-    ov.addColorStop(1, "rgba(23,25,35,0.95)");
-    ctx.fillStyle = ov;
-    ctx.fillRect(40, 178, W - 80, 180);
+    const coverIw = coverImg.naturalWidth || coverImg.width;
+    const coverIh = coverImg.naturalHeight || coverImg.height;
+    const coverRatio = coverIw / Math.max(1, coverIh);
+    if (coverRatio >= 1.25) {
+      drawImageCover(ctx, coverImg, 40, 178, W - 80, 180);
+      const ov = ctx.createLinearGradient(0, 178, 0, 358);
+      ov.addColorStop(0, "rgba(0,0,0,0.15)");
+      ov.addColorStop(1, "rgba(23,25,35,0.95)");
+      ctx.fillStyle = ov;
+      ctx.fillRect(40, 178, W - 80, 180);
+    } else {
+      // Portrait or square cover/logo: blur-filled backdrop + undistorted centered contain
+      ctx.save();
+      ctx.filter = "blur(18px)";
+      drawImageCover(ctx, coverImg, 24, 162, W - 48, 212);
+      ctx.restore();
+      ctx.fillStyle = "rgba(14, 16, 24, 0.72)";
+      ctx.fillRect(40, 178, W - 80, 180);
+      drawImageContain(ctx, coverImg, 40 + 24, 178 + 12, W - 80 - 48, 180 - 24);
+      const ov = ctx.createLinearGradient(0, 318, 0, 358);
+      ov.addColorStop(0, "rgba(23,25,35,0)");
+      ov.addColorStop(1, "rgba(23,25,35,0.92)");
+      ctx.fillStyle = ov;
+      ctx.fillRect(40, 318, W - 80, 40);
+    }
     ctx.restore();
     contentStartY = 382;
   }
@@ -375,7 +438,7 @@ export async function renderClubInvitePosterCanvas(d: any): Promise<HTMLCanvasEl
         const qrBoxX = W - 40 - 166;
         const qrBoxY = fY + 20;
         drawRoundedRectWeb(ctx, qrBoxX, qrBoxY, 150, 150, 18, "#ffffff");
-        ctx.drawImage(qrImg, qrBoxX + 8, qrBoxY + 8, 134, 134);
+        drawImageContain(ctx, qrImg, qrBoxX + 8, qrBoxY + 8, 134, 134);
         resolve();
       };
       qrImg.onerror = () => resolve();
@@ -668,7 +731,7 @@ export async function renderClubReportPosterCanvas(rep: any, isLight: boolean): 
         const qrBoxX = W - 40 - 134;
         const qrBoxY = fY + 14;
         drawRoundedRectWeb(ctx, qrBoxX, qrBoxY, 118, 118, 14, "#ffffff");
-        ctx.drawImage(qrImg, qrBoxX + 6, qrBoxY + 6, 106, 106);
+        drawImageContain(ctx, qrImg, qrBoxX + 6, qrBoxY + 6, 106, 106);
         resolve();
       };
       qrImg.onerror = () => resolve();

@@ -511,6 +511,7 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
   const [loadingClubInviteShare, setLoadingClubInviteShare] = useState(false);
   const [clubInviteQrMode, setClubInviteQrMode] = useState<"direct" | "require_code">("direct");
   const [inviteCoverFailedUrls, setInviteCoverFailedUrls] = useState<string[]>([]);
+  const [inviteCoverIsPortrait, setInviteCoverIsPortrait] = useState(false);
   const [copiedInviteFlag, setCopiedInviteFlag] = useState<"" | "text" | "link" | "code" | "poster">("");
   const [generatingInvitePoster, setGeneratingInvitePoster] = useState(false);
 
@@ -997,6 +998,7 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
     setCopiedInviteFlag("");
     setClubInviteQrMode("direct");
     setInviteCoverFailedUrls([]);
+    setInviteCoverIsPortrait(false);
     const inviterName =
       userProfile?.real_name ||
       (userProfile?.display_name && userProfile.display_name !== "跑者" ? userProfile.display_name : "");
@@ -11548,14 +11550,29 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                           <img
                             src={activeCoverUrl}
                             alt={clubInviteShareData.name}
+                            onLoad={(e) => {
+                              const w = e.currentTarget.naturalWidth;
+                              const h = e.currentTarget.naturalHeight;
+                              setInviteCoverIsPortrait(Boolean(w && h && w / h < 1.25));
+                            }}
                             onError={() =>
                               setInviteCoverFailedUrls((prev) =>
                                 prev.includes(activeCoverUrl) ? prev : [...prev, activeCoverUrl]
                               )
                             }
-                            className="w-full h-full object-cover"
+                            className={
+                              inviteCoverIsPortrait
+                                ? "w-full h-full object-contain p-2 bg-[#0d0e13]"
+                                : "w-full h-full object-cover"
+                            }
                           />
-                          <div className="absolute inset-0 bg-gradient-to-t from-[#18181c] via-black/30 to-transparent" />
+                          <div
+                            className={
+                              inviteCoverIsPortrait
+                                ? "absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-[#18181c] to-transparent pointer-events-none"
+                                : "absolute inset-0 bg-gradient-to-t from-[#18181c] via-black/30 to-transparent pointer-events-none"
+                            }
+                          />
                           {visibleThumbs.length > 1 && (
                             <div className="absolute bottom-2 right-2 flex items-center gap-1">
                               {visibleThumbs.slice(0, 3).map((p: any, idx: number) => (
