@@ -8,6 +8,17 @@ function appendCorsParam(src: string): string {
   return `${src}${src.includes("?") ? "&" : "?"}cors=1`;
 }
 
+function loadCanvasImage(src: string): Promise<HTMLImageElement | null> {
+  if (!src) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = appendCorsParam(src);
+  });
+}
+
 export function drawRoundedRectWeb(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -114,12 +125,52 @@ export async function renderClubInvitePosterCanvas(d: any): Promise<HTMLCanvasEl
   ctx.fillStyle = topBarGrad;
   ctx.fillRect(0, 0, W, 10);
 
+  const isRequireCode = d.qr_mode === "require_code";
+
   drawRoundedRectWeb(ctx, 44, 36, 360, 42, 21, "rgba(252, 76, 2, 0.16)", "rgba(252, 76, 2, 0.45)");
   ctx.font = "bold 18px sans-serif";
   ctx.fillStyle = "#ff7a45";
   ctx.fillText("💌 万跑团 · 官方入团邀请卡", 64, 63);
 
-  ctx.font = "900 30px sans-serif";
+  // Inviter circular avatar (with initial monogram fallback)
+  const avatarX = 44;
+  const avatarY = 98;
+  const avatarSize = 56;
+  const avatarCx = avatarX + avatarSize / 2;
+  const avatarCy = avatarY + avatarSize / 2;
+  const avatarImg = d.inviter_avatar ? await loadCanvasImage(d.inviter_avatar) : null;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(avatarCx, avatarCy, avatarSize / 2, 0, Math.PI * 2);
+  ctx.closePath();
+  if (avatarImg) {
+    ctx.clip();
+    ctx.drawImage(avatarImg, avatarX, avatarY, avatarSize, avatarSize);
+  } else {
+    ctx.fillStyle = "#261a16";
+    ctx.fill();
+    const initial = ((d.inviter_name || (d.inviter_is_owner ? "长" : "跑")) as string)
+      .trim()
+      .slice(0, 1)
+      .toUpperCase();
+    ctx.font = "900 24px sans-serif";
+    ctx.fillStyle = "#ff7a45";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(initial || "跑", avatarCx, avatarCy + 1);
+  }
+  ctx.restore();
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(avatarCx, avatarCy, avatarSize / 2, 0, Math.PI * 2);
+  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = "rgba(252, 76, 2, 0.7)";
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.font = "900 28px sans-serif";
   ctx.fillStyle = "#ffffff";
   const inviterLabel = d.inviter_is_owner
     ? d.inviter_name
@@ -128,47 +179,57 @@ export async function renderClubInvitePosterCanvas(d: any): Promise<HTMLCanvasEl
     : d.inviter_name
     ? `👋 跑友【${d.inviter_name}】诚邀您入团`
     : "👋 诚邀您加入我们的跑团";
-  ctx.fillText(inviterLabel, 44, 122);
+  ctx.fillText(inviterLabel, 116, 122, W - 160);
 
-  ctx.font = "17px sans-serif";
+  ctx.font = "16px sans-serif";
   ctx.fillStyle = "#9ca3af";
-  ctx.fillText("科学耐力训练 · 佳明/高驰数据直连 · 扫码或点卡直接进跑团", 44, 152);
+  ctx.fillText(
+    isRequireCode
+      ? "科学耐力训练 · 佳明/高驰数据直连 · 扫码后输入邀请码入团"
+      : "科学耐力训练 · 佳明/高驰数据直连 · 扫码或点卡直接进跑团",
+    116,
+    150,
+    W - 160
+  );
 
   // Main Card Body
   drawRoundedRectWeb(ctx, 40, 178, W - 80, 678, 28, "#171923", "rgba(255, 255, 255, 0.12)");
 
-  // Optional Hero Cover / Showcase Photo at top of card
-  const coverSrc = d.hero_cover_url || d.photos?.[0]?.photo_url || "";
+  // Optional Hero Cover / Showcase Photo at top of card (sequentially falls back if hero 404s)
+  const coverCandidates = Array.from(
+    new Set(
+      [
+        d.hero_cover_url,
+        ...(Array.isArray(d.photos) ? d.photos.map((p: any) => p?.photo_url) : []),
+      ].filter((u): u is string => typeof u === "string" && u.trim().length > 0)
+    )
+  ).slice(0, 3);
+  let coverImg: HTMLImageElement | null = null;
+  for (const candidate of coverCandidates) {
+    coverImg = await loadCanvasImage(candidate);
+    if (coverImg) break;
+  }
   let contentStartY = 236;
-  if (coverSrc) {
-    await new Promise<void>((resolve) => {
-      const cImg = new Image();
-      cImg.crossOrigin = "anonymous";
-      cImg.onload = () => {
-        ctx.save();
-        ctx.beginPath();
-        ctx.moveTo(40 + 28, 178);
-        ctx.lineTo(W - 40 - 28, 178);
-        ctx.arcTo(W - 40, 178, W - 40, 178 + 28, 28);
-        ctx.lineTo(W - 40, 178 + 180);
-        ctx.lineTo(40, 178 + 180);
-        ctx.lineTo(40, 178 + 28);
-        ctx.arcTo(40, 178, 40 + 28, 178, 28);
-        ctx.closePath();
-        ctx.clip();
-        ctx.drawImage(cImg, 40, 178, W - 80, 180);
-        const ov = ctx.createLinearGradient(0, 178, 0, 358);
-        ov.addColorStop(0, "rgba(0,0,0,0.15)");
-        ov.addColorStop(1, "rgba(23,25,35,0.95)");
-        ctx.fillStyle = ov;
-        ctx.fillRect(40, 178, W - 80, 180);
-        ctx.restore();
-        contentStartY = 382;
-        resolve();
-      };
-      cImg.onerror = () => resolve();
-      cImg.src = appendCorsParam(coverSrc);
-    });
+  if (coverImg) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(40 + 28, 178);
+    ctx.lineTo(W - 40 - 28, 178);
+    ctx.arcTo(W - 40, 178, W - 40, 178 + 28, 28);
+    ctx.lineTo(W - 40, 178 + 180);
+    ctx.lineTo(40, 178 + 180);
+    ctx.lineTo(40, 178 + 28);
+    ctx.arcTo(40, 178, 40 + 28, 178, 28);
+    ctx.closePath();
+    ctx.clip();
+    ctx.drawImage(coverImg, 40, 178, W - 80, 180);
+    const ov = ctx.createLinearGradient(0, 178, 0, 358);
+    ov.addColorStop(0, "rgba(0,0,0,0.15)");
+    ov.addColorStop(1, "rgba(23,25,35,0.95)");
+    ctx.fillStyle = ov;
+    ctx.fillRect(40, 178, W - 80, 180);
+    ctx.restore();
+    contentStartY = 382;
   }
 
   ctx.font = "900 38px sans-serif";
@@ -227,7 +288,7 @@ export async function renderClubInvitePosterCanvas(d: any): Promise<HTMLCanvasEl
     ctx.fillText(t.val, tx + 16, statY + 56);
   });
 
-  // Direct Join Banner Box (without displaying invite code)
+  // Direct Join vs Require-Code Banner Box
   const codeBoxY = 678;
   drawRoundedRectWeb(
     ctx,
@@ -236,17 +297,27 @@ export async function renderClubInvitePosterCanvas(d: any): Promise<HTMLCanvasEl
     W - 144,
     152,
     22,
-    "rgba(252, 76, 2, 0.10)",
-    "rgba(252, 76, 2, 0.40)"
+    isRequireCode ? "rgba(245, 158, 11, 0.10)" : "rgba(252, 76, 2, 0.10)",
+    isRequireCode ? "rgba(245, 158, 11, 0.42)" : "rgba(252, 76, 2, 0.40)"
   );
   ctx.font = "bold 17px sans-serif";
-  ctx.fillStyle = "#fdba74";
-  ctx.fillText("✨ 官方受邀直通 · 扫码一键加入跑团", 102, codeBoxY + 38);
+  ctx.fillStyle = isRequireCode ? "#fcd34d" : "#fdba74";
+  ctx.fillText(
+    isRequireCode
+      ? "🔐 跑团公开二维码 · 扫码后需输入邀请码"
+      : "✨ 官方受邀直通 · 扫码一键加入跑团",
+    102,
+    codeBoxY + 38
+  );
 
   ctx.font = "900 32px sans-serif";
   ctx.fillStyle = "#ffffff";
   ctx.fillText(
-    d.inviter_is_owner ? "团长诚邀 · 扫码直接进跑团" : "受邀直通 · 扫码直接进跑团",
+    isRequireCode
+      ? "无邀请码二维码 · 需输码入团"
+      : d.inviter_is_owner
+      ? "团长诚邀 · 扫码直接进跑团"
+      : "受邀直通 · 扫码直接进跑团",
     102,
     codeBoxY + 92
   );
@@ -256,6 +327,8 @@ export async function renderClubInvitePosterCanvas(d: any): Promise<HTMLCanvasEl
   ctx.fillText(
     d.schedule_summary
       ? `🗓️ 合练排期：${d.schedule_summary.slice(0, 32)}`
+      : isRequireCode
+      ? "微信扫码打开跑团页，输入跑团邀请码即可加入"
       : "微信扫码直接入团，同步手表里程与团队排行榜",
     102,
     codeBoxY + 130
@@ -265,8 +338,14 @@ export async function renderClubInvitePosterCanvas(d: any): Promise<HTMLCanvasEl
   drawRoundedRectWeb(ctx, 40, fY, W - 80, 190, 26, "#121520", "rgba(255, 255, 255, 0.12)");
 
   ctx.font = "bold 20px sans-serif";
-  ctx.fillStyle = "#FC4C02";
-  ctx.fillText("📱 微信扫码或长按识别 · 直接进跑团", 72, fY + 54);
+  ctx.fillStyle = isRequireCode ? "#f59e0b" : "#FC4C02";
+  ctx.fillText(
+    isRequireCode
+      ? "🔐 微信扫码或长按识别 · 输码加入跑团"
+      : "📱 微信扫码或长按识别 · 直接进跑团",
+    72,
+    fY + 54
+  );
 
   ctx.font = "900 28px sans-serif";
   ctx.fillStyle = "#ffffff";
@@ -274,7 +353,13 @@ export async function renderClubInvitePosterCanvas(d: any): Promise<HTMLCanvasEl
 
   ctx.font = "17px sans-serif";
   ctx.fillStyle = "#9ca3af";
-  ctx.fillText("直达跑团主页并自动入团 · 同步跑表解锁 AI 教练与排行榜", 72, fY + 140);
+  ctx.fillText(
+    isRequireCode
+      ? "进入跑团主页，输入邀请码验证后入团 · 同步跑表与排行榜"
+      : "直达跑团主页并自动入团 · 同步跑表解锁 AI 教练与排行榜",
+    72,
+    fY + 140
+  );
 
   const qrSrc = d.qrcode_base64
     ? d.qrcode_base64.startsWith("data:")

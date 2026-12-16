@@ -2418,7 +2418,7 @@
             </view>
 
             <!-- 综合跑团封面/实拍、核心战绩、据点排期与教练的一体化邀请卡 -->
-            <view class="invite-club-card" @click="needsWechatNickname && !joinRunnerNickname.trim() ? triggerJoinNickFocus('请先点击上方昵称框选用微信昵称') : handleAcceptClubInvite()">
+            <view class="invite-club-card" @click="invitedClubRequireCode ? null : (needsWechatNickname && !joinRunnerNickname.trim() ? triggerJoinNickFocus('请先点击上方昵称框选用微信昵称') : handleAcceptClubInvite())">
               <image
                 v-if="invitedClubInfo?.hero_cover_url || invitedClubInfo?.photos?.[0]?.photo_url"
                 class="invite-hero-cover"
@@ -2428,9 +2428,20 @@
               <view class="invite-club-head-row">
                 <image class="invite-club-logo" :src="resolveAssetUrl(invitedClubInfo?.logo_url) || '/static/logo-square.png'" mode="aspectFill" />
                 <view class="invite-club-info">
-                  <text v-if="invitedByIsOwner || invitedByName" class="invite-sched-txt" style="margin-bottom: 6rpx; display: block;">
-                    {{ invitedByIsOwner ? (invitedByName ? `👋 团长【${invitedByName}】诚邀您加入` : '👋 跑团团长诚邀您加入') : `👋 跑友【${invitedByName}】诚邀您加入` }}
-                  </text>
+                  <view v-if="invitedByIsOwner || invitedByName || invitedByAvatar" class="invite-inviter-row">
+                    <image
+                      v-if="invitedByAvatar"
+                      class="invite-inviter-avatar"
+                      :src="resolveAssetUrl(invitedByAvatar)"
+                      mode="aspectFill"
+                    />
+                    <view v-else class="invite-inviter-avatar invite-inviter-fallback">
+                      <text class="invite-inviter-fallback-txt">{{ (invitedByName || (invitedByIsOwner ? '长' : '跑')).slice(0, 1) }}</text>
+                    </view>
+                    <text class="invite-sched-txt">
+                      {{ invitedByIsOwner ? (invitedByName ? `👋 团长【${invitedByName}】诚邀您加入` : '👋 跑团团长诚邀您加入') : (invitedByName ? `👋 跑友【${invitedByName}】诚邀您加入` : '👋 诚邀您加入跑团') }}
+                    </text>
+                  </view>
                   <text class="invite-club-name">{{ invitedClubInfo?.name }}</text>
                   <view class="invite-meta-row">
                     <text v-if="invitedClubInfo?.city" class="invite-pill">📍 {{ invitedClubInfo.city }}</text>
@@ -2481,8 +2492,18 @@
               </scroll-view>
             </view>
 
-            <!-- 受邀直通状态 -->
-            <view class="invite-status-strip">
+            <!-- 受邀直通状态 / 需输邀请码输入区 -->
+            <view v-if="invitedClubRequireCode" class="invite-code-req-box">
+              <text class="icr-label">🔐 请输入跑团邀请码</text>
+              <input
+                class="icr-input"
+                name="club_invite_code"
+                v-model="invitedClubCode"
+                placeholder="输入跑团邀请码（向团长/队员索取）"
+                maxlength="24"
+              />
+            </view>
+            <view v-else class="invite-status-strip">
               <text class="iss-icon">✓</text>
               <view class="iss-text-col">
                 <text class="iss-title">{{ invitedClubOneClick ? '受邀直达 · 一键入团' : (invitedClubInfo?.join_mode === 'invite' ? '受邀核验通过' : '自由入团') }}</text>
@@ -5427,8 +5448,10 @@ const pendingSubClubToJoin = ref<{ club_id: string; invite_code: string; club_na
 // 一键入团：邀请人 uid（来自邀请卡片 / 小程序码），用于后端免邀请码、免审批校验
 const invitedByUid = ref("");
 const invitedByName = ref("");
+const invitedByAvatar = ref("");
 const invitedByIsOwner = ref(false);
 const invitedClubOneClick = ref(false);
+const invitedClubRequireCode = ref(false);
 const invitedClubIsOrgMember = ref(false);
 const invitedClubDeadlineDays = ref(14);
 const orgInviteOneClick = ref(false);
@@ -9760,7 +9783,9 @@ function closeClubInviteModal() {
   invitedClubInfo.value = null;
   invitedClubCode.value = "";
   invitedByName.value = "";
+  invitedByAvatar.value = "";
   invitedByIsOwner.value = false;
+  invitedClubRequireCode.value = false;
   joinNickError.value = "";
   joinNickFocus.value = false;
 }
@@ -9786,20 +9811,26 @@ async function handleAcceptClubInvite(e?: any) {
     uni.showToast({ title: "请先点击昵称框选用微信昵称", icon: "none" });
     return;
   }
+  const submittedCode = String(e?.detail?.value?.club_invite_code ?? invitedClubCode.value ?? "")
+    .trim()
+    .toUpperCase();
+  if (invitedClubRequireCode.value && !submittedCode) {
+    uni.showToast({ title: "请输入跑团邀请码", icon: "none" });
+    return;
+  }
   const targetClub = invitedClubInfo.value;
-  const targetCode = invitedClubCode.value;
 
   acceptingClubInvite.value = true;
   try {
     const res = await request("/api/team/join-club", "POST", {
       user_id: uid,
       club_id: targetClub.id,
-      invite_code: targetCode,
+      invite_code: submittedCode,
       privacy_consent: true,
       display_name: finalNick || undefined,
       avatar_url: joinRunnerAvatar.value || undefined,
       inviter_uid: invitedByUid.value || undefined,
-      via_invite: true,
+      via_invite: !invitedClubRequireCode.value,
     });
     trackFunnelStep("club_join_success", `通过邀请加入跑团：${targetClub.name}`, {
       club_id: targetClub.id,
@@ -10984,8 +11015,12 @@ async function handleInviteFromWeChat(options: any) {
   const clubId = options.club_id;
   const orgId = options.org_id;
   const code = (options.invite_code || "").trim();
+  const requireCode =
+    String(options.require_code || "").trim() === "1" ||
+    String(options.require_code || "").trim().toLowerCase() === "true";
   invitedByUid.value = String(options.inviter_uid || "").trim();
   const invParam = invitedByUid.value ? `&inviter_uid=${encodeURIComponent(invitedByUid.value)}` : "";
+  const rcParam = requireCode ? "&require_code=1" : "";
 
   // 0. Mentorship Invite (微信卡片师徒一键结对)
   if (action === "bind_mentor" && options.mentor_uid) {
@@ -11030,7 +11065,7 @@ async function handleInviteFromWeChat(options: any) {
       }
       const uid = u?.id || "";
       const res = await request(
-        `/api/team/${encodeURIComponent(clubId)}/invite-info?invite_code=${encodeURIComponent(code)}&user_id=${encodeURIComponent(uid)}${invParam}`
+        `/api/team/${encodeURIComponent(clubId)}/invite-info?invite_code=${encodeURIComponent(code)}&user_id=${encodeURIComponent(uid)}${invParam}${rcParam}`
       );
       uni.hideLoading();
       if (res?.is_club_member) {
@@ -11042,8 +11077,11 @@ async function handleInviteFromWeChat(options: any) {
         invitedClubInfo.value = res.club;
         invitedClubCode.value = code;
         invitedByName.value = res.inviter_name || "";
+        invitedByAvatar.value = res.inviter_avatar || "";
         invitedByIsOwner.value = Boolean(res.inviter_is_owner);
         invitedClubOneClick.value = canDirectJoin;
+        invitedClubRequireCode.value =
+          (requireCode || Boolean(res.require_code)) && !canDirectJoin;
         invitedClubIsOrgMember.value = Boolean(res.is_org_member && res.org_status !== "expired");
         invitedClubDeadlineDays.value = res.profile_deadline_days || 14;
 
@@ -11141,8 +11179,10 @@ async function handleInviteFromWeChat(options: any) {
         invitedClubInfo.value = res.club;
         invitedClubCode.value = code;
         invitedByName.value = res.inviter_name || "";
+        invitedByAvatar.value = res.inviter_avatar || "";
         invitedByIsOwner.value = Boolean(res.inviter_is_owner);
         invitedClubOneClick.value = canDirectJoin;
+        invitedClubRequireCode.value = false;
         invitedClubIsOrgMember.value = Boolean(res.is_org_member && res.org_status !== "expired");
         invitedClubDeadlineDays.value = res.profile_deadline_days || 14;
         if (canDirectJoin && uid && !needsWechatNickname.value) {
@@ -11205,6 +11245,10 @@ onLoad((options: any) => {
       } else if (k === "inv" || k === "u" || k === "inviter_uid") {
         options.inviter_uid = v;
         setPendingInviterUid(v);
+      } else if (k === "rc") {
+        options.club_id = v;
+        options.action = "join_club";
+        options.require_code = "1";
       }
     });
   }
@@ -17738,6 +17782,41 @@ function goToSubpage(url: string) {
 }
 .invite-sched-row { margin-top: 14rpx; padding: 10rpx 16rpx; border-radius: 14rpx; background: var(--rgm-tint, rgba(255, 255, 255, 0.05)); }
 .invite-sched-txt { font-size: 21rpx; font-weight: 700; color: var(--rgm-brand, #fc4c02); }
+.invite-inviter-row { display: flex; align-items: center; gap: 10rpx; margin-bottom: 6rpx; }
+.invite-inviter-avatar {
+  width: 40rpx;
+  height: 40rpx;
+  border-radius: 50%;
+  border: 2rpx solid var(--rgm-brand-line, rgba(252, 76, 2, 0.55));
+  flex-shrink: 0;
+}
+.invite-inviter-fallback {
+  background: var(--rgm-brand-tint, rgba(252, 76, 2, 0.16));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.invite-inviter-fallback-txt { font-size: 20rpx; font-weight: 800; color: var(--rgm-brand, #fc4c02); }
+.invite-code-req-box {
+  margin-top: 16rpx;
+  padding: 18rpx 20rpx;
+  border-radius: 18rpx;
+  background: var(--rgm-tint, rgba(255, 255, 255, 0.04));
+  border: 2rpx solid var(--rgm-brand-line, rgba(252, 76, 2, 0.45));
+}
+.icr-label { display: block; font-size: 22rpx; font-weight: 700; color: var(--rgm-brand, #fc4c02); margin-bottom: 10rpx; }
+.icr-input {
+  width: 100%;
+  height: 76rpx;
+  padding: 0 20rpx;
+  box-sizing: border-box;
+  border-radius: 14rpx;
+  background: var(--rgm-card, rgba(0, 0, 0, 0.25));
+  border: 1rpx solid var(--rgm-line, rgba(255, 255, 255, 0.12));
+  color: var(--rgm-text, #ffffff);
+  font-size: 26rpx;
+  font-weight: 600;
+}
 .invite-stat-grid { display: flex; gap: 12rpx; margin-top: 16rpx; }
 .invite-stat-cell { flex: 1; padding: 12rpx; border-radius: 14rpx; background: var(--rgm-tint, rgba(255, 255, 255, 0.05)); text-align: center; }
 .invite-stat-val { font-size: 24rpx; font-weight: 900; color: var(--rgm-text, #ffffff); display: block; }

@@ -149,7 +149,12 @@ def test_web_club_share_and_invite_landing_workflow():
     owner_uid = f"u_club_inv_owner_{ts}"
     friend_uid = f"u_wechat_friend_{ts}"
 
-    LocalStore.upsert_profile(owner_uid, {"display_name": "王小明", "real_name": "王小明", "email": f"owner_{ts}@test.com"})
+    LocalStore.upsert_profile(owner_uid, {
+        "display_name": "王小明",
+        "real_name": "王小明",
+        "email": f"owner_{ts}@test.com",
+        "avatar_url": "/api/avatars/test_owner_avatar.jpg",
+    })
     LocalStore.upsert_profile(friend_uid, {"display_name": "微信好友小张", "email": f"friend_{ts}@test.com"})
 
     club = LocalStore.create_club(
@@ -162,14 +167,17 @@ def test_web_club_share_and_invite_landing_workflow():
     club_id = club["id"]
     club_code = club["invite_code"]
 
-    # 1. Owner fetches share-info from Web
+    # 1. Owner fetches share-info from Web (default qr_mode=direct & selectable qr_mode=require_code)
     share_res = client.get(f"/api/team/{club_id}/share-info?user_id={owner_uid}")
     assert share_res.status_code == 200
     s_data = share_res.json()
     assert s_data["club_id"] == club_id
     assert s_data["inviter_name"] == "王小明"
+    assert s_data["inviter_avatar"] == "/api/avatars/test_owner_avatar.jpg"
     assert s_data["inviter_is_owner"] is True
     assert s_data["inviter_role"] == "owner"
+    assert s_data["qr_mode"] == "direct"
+    assert "direct_qrcode_url" in s_data and "public_qrcode_url" in s_data
     assert f"invite_club_id={club_id}" in s_data["web_invite_url"]
     assert club_code not in s_data["web_invite_url"]
     assert "invite_code=" not in s_data["web_invite_url"]
@@ -177,6 +185,13 @@ def test_web_club_share_and_invite_landing_workflow():
     assert "王小明" in s_data["share_text"]
     assert club_code not in s_data["share_text"]
     assert "邀请码" not in s_data["share_text"]
+
+    pub_share_res = client.get(f"/api/team/{club_id}/share-info?user_id={owner_uid}&qr_mode=require_code")
+    assert pub_share_res.status_code == 200
+    ps_data = pub_share_res.json()
+    assert ps_data["qr_mode"] == "require_code"
+    assert ps_data["qrcode_url"] == ps_data["public_qrcode_url"]
+    assert ps_data["inviter_avatar"] == "/api/avatars/test_owner_avatar.jpg"
 
     # 2. WeChat friend opens the invite link (without invite_code) and fetches invite-info
     inv_res = client.get(
@@ -186,10 +201,30 @@ def test_web_club_share_and_invite_landing_workflow():
     i_data = inv_res.json()
     assert i_data["club"]["id"] == club_id
     assert i_data["inviter_name"] == "王小明"
+    assert i_data["inviter_avatar"] == "/api/avatars/test_owner_avatar.jpg"
     assert i_data["inviter_is_owner"] is True
     assert i_data["inviter_role"] == "owner"
     assert i_data["one_click_join"] is True
+    assert i_data["require_code"] is False
     assert i_data["is_club_member"] is False
+
+    # 2b. Require-code QR scan (require_code=1) MUST disable 1-click join until valid invite_code is provided
+    rc_inv_res = client.get(
+        f"/api/team/{club_id}/invite-info?inviter_uid={owner_uid}&user_id={friend_uid}&require_code=1"
+    )
+    assert rc_inv_res.status_code == 200
+    rc_data = rc_inv_res.json()
+    assert rc_data["require_code"] is True
+    assert rc_data["is_code_valid"] is False
+    assert rc_data["one_click_join"] is False
+    assert rc_data["inviter_avatar"] == "/api/avatars/test_owner_avatar.jpg"
+
+    rc_valid_res = client.get(
+        f"/api/team/{club_id}/invite-info?inviter_uid={owner_uid}&user_id={friend_uid}&require_code=1&invite_code={club_code}"
+    )
+    assert rc_valid_res.status_code == 200
+    assert rc_valid_res.json()["is_code_valid"] is True
+    assert rc_valid_res.json()["one_click_join"] is True
 
     # 3. WeChat friend clicks 1-click join WITHOUT invite_code (via inviter_uid + via_invite)
     join_res = client.post("/api/team/join-club", json={

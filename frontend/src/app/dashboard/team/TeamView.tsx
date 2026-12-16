@@ -509,6 +509,8 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
   const [showClubInviteModal, setShowClubInviteModal] = useState(false);
   const [clubInviteShareData, setClubInviteShareData] = useState<any | null>(null);
   const [loadingClubInviteShare, setLoadingClubInviteShare] = useState(false);
+  const [clubInviteQrMode, setClubInviteQrMode] = useState<"direct" | "require_code">("direct");
+  const [inviteCoverFailedUrls, setInviteCoverFailedUrls] = useState<string[]>([]);
   const [copiedInviteFlag, setCopiedInviteFlag] = useState<"" | "text" | "link" | "code" | "poster">("");
   const [generatingInvitePoster, setGeneratingInvitePoster] = useState(false);
 
@@ -993,6 +995,8 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
     const club = targetClub || currentClub;
     if (!club?.id) return;
     setCopiedInviteFlag("");
+    setClubInviteQrMode("direct");
+    setInviteCoverFailedUrls([]);
     const inviterName =
       userProfile?.real_name ||
       (userProfile?.display_name && userProfile.display_name !== "跑者" ? userProfile.display_name : "");
@@ -1028,8 +1032,10 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
       org_id: club.org_id,
       org_name: club.org_name,
       inviter_name: inviterName,
+      inviter_avatar: userProfile?.avatar_url || "",
       inviter_is_owner: inviterIsOwner,
       inviter_role: inviterIsOwner ? "owner" : currentRole,
+      qr_mode: "direct",
       qrcode_url: "",
       qrcode_base64: "",
       web_invite_url: fallbackUrl,
@@ -1054,10 +1060,36 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
     }
   }
 
+  function getActiveInviteQr(data: any, mode: "direct" | "require_code" = clubInviteQrMode) {
+    if (!data) return { url: "", base64: "" };
+    if (mode === "require_code") {
+      return {
+        url: data.public_qrcode_url || data.qrcode_url || "",
+        base64: data.public_qrcode_base64 || data.qrcode_base64 || "",
+      };
+    }
+    return {
+      url: data.direct_qrcode_url || data.qrcode_url || "",
+      base64: data.direct_qrcode_base64 || data.qrcode_base64 || "",
+    };
+  }
+
+  function buildActiveInvitePosterPayload() {
+    if (!clubInviteShareData) return null;
+    const activeQr = getActiveInviteQr(clubInviteShareData, clubInviteQrMode);
+    return {
+      ...clubInviteShareData,
+      qr_mode: clubInviteQrMode,
+      qrcode_url: activeQr.url,
+      qrcode_base64: activeQr.base64,
+    };
+  }
+
   async function handleCopyClubInvitePosterImage() {
     setGeneratingInvitePoster(true);
     try {
-      const canvas = await renderClubInvitePosterCanvas(clubInviteShareData);
+      const posterPayload = buildActiveInvitePosterPayload();
+      const canvas = await renderClubInvitePosterCanvas(posterPayload);
       if (!canvas) return;
       const blob: Blob | null = await new Promise((resolve) => canvas.toBlob((b) => resolve(b), "image/png"));
       if (blob && typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
@@ -1080,37 +1112,12 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
   async function handleDownloadClubInvitePoster() {
     setGeneratingInvitePoster(true);
     try {
-      const canvas = await renderClubInvitePosterCanvas(clubInviteShareData);
+      const posterPayload = buildActiveInvitePosterPayload();
+      const canvas = await renderClubInvitePosterCanvas(posterPayload);
       if (!canvas) return;
       downloadCanvasAsPng(canvas, `${clubInviteShareData?.name || "跑团"}_微信入团邀请函.png`);
     } finally {
       setGeneratingInvitePoster(false);
-    }
-  }
-
-  async function handleNativeShareClubInvite() {
-    if (!clubInviteShareData) return;
-    const nav: any = typeof navigator !== "undefined" ? navigator : null;
-    if (nav?.share) {
-      try {
-        await nav.share({
-          title: clubInviteShareData.inviter_is_owner
-            ? clubInviteShareData.inviter_name
-              ? `团长【${clubInviteShareData.inviter_name}】诚邀加入【${clubInviteShareData.name}】跑团`
-              : `团长诚邀加入【${clubInviteShareData.name}】跑团`
-            : `诚邀加入【${clubInviteShareData.name}】跑团`,
-          text: clubInviteShareData.share_text,
-          url: clubInviteShareData.web_invite_url,
-        });
-        return;
-      } catch {
-        // user cancelled or unsupported
-      }
-    }
-    if (navigator.clipboard) {
-      await navigator.clipboard.writeText(clubInviteShareData.share_text || "");
-      setCopiedInviteFlag("text");
-      setTimeout(() => setCopiedInviteFlag(""), 3000);
     }
   }
 
@@ -11454,7 +11461,7 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                   </h3>
                 </div>
                 <p className="text-xs text-zinc-400 mt-1">
-                  支持一键复制高清邀请海报（直接在电脑/手机微信聊天窗口粘贴发送），或复制微信邀请文案与直达链接
+                  可切换「专属免码二维码」或「无邀请码跑团二维码」，一键复制高清海报发到微信聊天窗口
                 </p>
               </div>
               <button
@@ -11473,55 +11480,119 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                   <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FC4C02]/15 border border-[#FC4C02]/40 text-[#ff7a45] text-[11px] font-bold">
                     💌 万跑团 · 官方入团邀请卡
                   </div>
-                  <div>
-                    <p className="text-sm font-black text-white">
-                      {clubInviteShareData.inviter_is_owner
-                        ? clubInviteShareData.inviter_name
-                          ? `👋 团长【${clubInviteShareData.inviter_name}】诚邀您入团`
-                          : "👋 跑团团长诚邀您入团"
-                        : clubInviteShareData.inviter_name
-                        ? `👋 跑友【${clubInviteShareData.inviter_name}】诚邀您入团`
-                        : "👋 诚邀您加入我们的跑团"}
-                    </p>
-                    <p className="text-[11px] text-zinc-400 mt-0.5">
-                      科学耐力训练 · 佳明/高驰数据直连 · 点击或扫码直接进跑团
-                    </p>
+                  <div className="flex items-center gap-3">
+                    <div className="w-11 h-11 rounded-full overflow-hidden border-2 border-[#FC4C02]/60 bg-[#FC4C02]/15 flex items-center justify-center shrink-0">
+                      {clubInviteShareData.inviter_avatar &&
+                      !inviteCoverFailedUrls.includes(clubInviteShareData.inviter_avatar) ? (
+                        <img
+                          src={clubInviteShareData.inviter_avatar}
+                          alt={clubInviteShareData.inviter_name || "邀请人头像"}
+                          onError={() =>
+                            setInviteCoverFailedUrls((prev) =>
+                              prev.includes(clubInviteShareData.inviter_avatar)
+                                ? prev
+                                : [...prev, clubInviteShareData.inviter_avatar]
+                            )
+                          }
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <span className="text-sm font-black text-[#ff7a45]">
+                          {(
+                            clubInviteShareData.inviter_name ||
+                            (clubInviteShareData.inviter_is_owner ? "长" : "跑")
+                          )
+                            .trim()
+                            .slice(0, 1)
+                            .toUpperCase()}
+                        </span>
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm font-black text-white truncate">
+                        {clubInviteShareData.inviter_is_owner
+                          ? clubInviteShareData.inviter_name
+                            ? `👋 团长【${clubInviteShareData.inviter_name}】诚邀您入团`
+                            : "👋 跑团团长诚邀您入团"
+                          : clubInviteShareData.inviter_name
+                          ? `👋 跑友【${clubInviteShareData.inviter_name}】诚邀您入团`
+                          : "👋 诚邀您加入我们的跑团"}
+                      </p>
+                      <p className="text-[11px] text-zinc-400 mt-0.5">
+                        {clubInviteQrMode === "require_code"
+                          ? "科学耐力训练 · 佳明/高驰数据直连 · 扫码后输入邀请码入团"
+                          : "科学耐力训练 · 佳明/高驰数据直连 · 扫码或长按直接进跑团"}
+                      </p>
+                    </div>
                   </div>
 
                   <div className="bg-[#18181c] border border-white/10 rounded-2xl overflow-hidden">
-                    {/* Synthesized Hero Cover / Photo Collage Banner */}
-                    {(clubInviteShareData.hero_cover_url || (clubInviteShareData.photos || []).length > 0) && (
-                      <div className="relative h-32 w-full bg-zinc-900 overflow-hidden">
-                        <img
-                          src={clubInviteShareData.hero_cover_url || clubInviteShareData.photos?.[0]?.photo_url}
-                          alt={clubInviteShareData.name}
-                          className="w-full h-full object-cover"
-                        />
-                        <div className="absolute inset-0 bg-gradient-to-t from-[#18181c] via-black/30 to-transparent" />
-                        {(clubInviteShareData.photos || []).length > 1 && (
-                          <div className="absolute bottom-2 right-2 flex items-center gap-1">
-                            {clubInviteShareData.photos.slice(0, 3).map((p: any, idx: number) => (
-                              <img
-                                key={p.id || idx}
-                                src={p.photo_url}
-                                alt={p.caption || "跑团实拍"}
-                                className="w-8 h-8 rounded-lg object-cover border border-white/40 shadow"
-                              />
-                            ))}
-                            {(clubInviteShareData.photo_count || clubInviteShareData.photos.length) > 3 && (
-                              <span className="px-1.5 py-0.5 rounded bg-black/75 text-white text-[10px] font-bold">
-                                📸 {clubInviteShareData.photo_count || clubInviteShareData.photos.length}张
-                              </span>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    )}
+                    {/* Synthesized Hero Cover / Photo Collage Banner (skips broken/404 cover gracefully) */}
+                    {(() => {
+                      const coverCandidates = Array.from(
+                        new Set(
+                          [
+                            clubInviteShareData.hero_cover_url,
+                            ...((clubInviteShareData.photos || []).map((p: any) => p?.photo_url) || []),
+                          ].filter((u): u is string => typeof u === "string" && u.trim().length > 0)
+                        )
+                      );
+                      const activeCoverUrl =
+                        coverCandidates.find((u) => !inviteCoverFailedUrls.includes(u)) || "";
+                      if (!activeCoverUrl) return null;
+                      const visibleThumbs = (clubInviteShareData.photos || []).filter(
+                        (p: any) => p?.photo_url && !inviteCoverFailedUrls.includes(p.photo_url)
+                      );
+                      return (
+                        <div className="relative h-32 w-full bg-zinc-900 overflow-hidden">
+                          <img
+                            src={activeCoverUrl}
+                            alt={clubInviteShareData.name}
+                            onError={() =>
+                              setInviteCoverFailedUrls((prev) =>
+                                prev.includes(activeCoverUrl) ? prev : [...prev, activeCoverUrl]
+                              )
+                            }
+                            className="w-full h-full object-cover"
+                          />
+                          <div className="absolute inset-0 bg-gradient-to-t from-[#18181c] via-black/30 to-transparent" />
+                          {visibleThumbs.length > 1 && (
+                            <div className="absolute bottom-2 right-2 flex items-center gap-1">
+                              {visibleThumbs.slice(0, 3).map((p: any, idx: number) => (
+                                <img
+                                  key={p.id || idx}
+                                  src={p.photo_url}
+                                  alt={p.caption || "跑团实拍"}
+                                  onError={() =>
+                                    setInviteCoverFailedUrls((prev) =>
+                                      prev.includes(p.photo_url) ? prev : [...prev, p.photo_url]
+                                    )
+                                  }
+                                  className="w-8 h-8 rounded-lg object-cover border border-white/40 shadow"
+                                />
+                              ))}
+                              {(clubInviteShareData.photo_count || visibleThumbs.length) > 3 && (
+                                <span className="px-1.5 py-0.5 rounded bg-black/75 text-white text-[10px] font-bold">
+                                  📸 {clubInviteShareData.photo_count || visibleThumbs.length}张
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
 
                     <div className="p-4 space-y-3">
                       <div className="flex items-center gap-3">
                         <img
-                          src={clubInviteShareData.logo_url || clubInviteShareData.hero_cover_url || "/logo.png"}
+                          src={
+                            clubInviteShareData.logo_url ||
+                            (clubInviteShareData.hero_cover_url &&
+                            !inviteCoverFailedUrls.includes(clubInviteShareData.hero_cover_url)
+                              ? clubInviteShareData.hero_cover_url
+                              : clubInviteShareData.photos?.[0]?.photo_url) ||
+                            "/logo.png"
+                          }
                           alt={clubInviteShareData.name}
                           className="w-12 h-12 rounded-xl object-cover border border-[#FC4C02]/40 shrink-0"
                         />
@@ -11590,13 +11661,27 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                         </div>
                       )}
 
-                      <div className="bg-[#FC4C02]/10 border border-[#FC4C02]/35 rounded-xl p-3 flex items-center justify-between">
+                      <div
+                        className={`rounded-xl p-3 flex items-center justify-between border ${
+                          clubInviteQrMode === "require_code"
+                            ? "bg-amber-500/10 border-amber-500/35"
+                            : "bg-[#FC4C02]/10 border-[#FC4C02]/35"
+                        }`}
+                      >
                         <div>
-                          <div className="text-[10px] font-bold text-orange-300">
-                            ✨ 受邀直通 · 一键加入跑团
+                          <div
+                            className={`text-[10px] font-bold ${
+                              clubInviteQrMode === "require_code" ? "text-amber-300" : "text-orange-300"
+                            }`}
+                          >
+                            {clubInviteQrMode === "require_code"
+                              ? "🔐 跑团公开二维码 · 扫码需输入邀请码"
+                              : "✨ 受邀直通 · 一键加入跑团"}
                           </div>
                           <div className="text-xs font-bold text-white mt-0.5">
-                            微信扫码或点击邀请链接即可直接加入【{clubInviteShareData.name}】
+                            {clubInviteQrMode === "require_code"
+                              ? `微信扫码进入【${clubInviteShareData.name}】，输入邀请码即可加入`
+                              : `微信扫码或长按识别即可直接加入【${clubInviteShareData.name}】`}
                           </div>
                         </div>
                       </div>
@@ -11605,50 +11690,108 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                 </div>
 
                 {/* Mini Program QR Code Footer */}
-                <div className="bg-[#18181c] border border-white/10 rounded-2xl p-3.5 flex items-center justify-between gap-3">
-                  <div className="space-y-1 min-w-0">
-                    <div className="text-xs font-black text-[#FC4C02]">
-                      📱 微信扫码或长按识别入团
+                {(() => {
+                  const activeQr = getActiveInviteQr(clubInviteShareData, clubInviteQrMode);
+                  const activeQrSrc = activeQr.base64
+                    ? activeQr.base64.startsWith("data:")
+                      ? activeQr.base64
+                      : `data:image/jpeg;base64,${activeQr.base64}`
+                    : activeQr.url;
+                  return (
+                    <div className="bg-[#18181c] border border-white/10 rounded-2xl p-3.5 flex items-center justify-between gap-3">
+                      <div className="space-y-1 min-w-0">
+                        <div
+                          className={`text-xs font-black ${
+                            clubInviteQrMode === "require_code" ? "text-amber-400" : "text-[#FC4C02]"
+                          }`}
+                        >
+                          {clubInviteQrMode === "require_code"
+                            ? "🔐 微信扫码或长按识别 · 输码入团"
+                            : "📱 微信扫码或长按识别入团"}
+                        </div>
+                        <div className="text-xs font-bold text-white">打开「万跑团」小程序</div>
+                        <div className="text-[10px] text-zinc-400">
+                          {clubInviteQrMode === "require_code"
+                            ? "进入受邀跑团主页 · 输入邀请码加入"
+                            : "直达受邀跑团主页 · 一键加入"}
+                        </div>
+                      </div>
+                      <div className="w-20 h-20 rounded-xl bg-white p-1.5 shrink-0 flex items-center justify-center">
+                        {loadingClubInviteShare && !activeQrSrc ? (
+                          <span className="text-[10px] text-zinc-500 text-center">生成小程序码...</span>
+                        ) : activeQrSrc ? (
+                          <img src={activeQrSrc} alt="微信小程序入团码" className="w-full h-full object-contain" />
+                        ) : (
+                          <span className="text-[10px] text-zinc-500 text-center">小程序码</span>
+                        )}
+                      </div>
                     </div>
-                    <div className="text-xs font-bold text-white">
-                      打开「万跑团」小程序
-                    </div>
-                    <div className="text-[10px] text-zinc-400">
-                      直达受邀跑团主页 · 一键加入
-                    </div>
-                  </div>
-                  <div className="w-20 h-20 rounded-xl bg-white p-1.5 shrink-0 flex items-center justify-center">
-                    {loadingClubInviteShare && !clubInviteShareData.qrcode_base64 && !clubInviteShareData.qrcode_url ? (
-                      <span className="text-[10px] text-zinc-500 text-center">生成小程序码...</span>
-                    ) : clubInviteShareData.qrcode_base64 || clubInviteShareData.qrcode_url ? (
-                      <img
-                        src={
-                          clubInviteShareData.qrcode_base64
-                            ? clubInviteShareData.qrcode_base64.startsWith("data:")
-                              ? clubInviteShareData.qrcode_base64
-                              : `data:image/jpeg;base64,${clubInviteShareData.qrcode_base64}`
-                            : clubInviteShareData.qrcode_url
-                        }
-                        alt="微信小程序入团码"
-                        className="w-full h-full object-contain"
-                      />
-                    ) : (
-                      <span className="text-[10px] text-zinc-500 text-center">小程序码</span>
-                    )}
-                  </div>
-                </div>
+                  );
+                })()}
               </div>
 
-              {/* Right: Forwarding Actions for WeChat Contacts */}
+              {/* Right: QR Mode Selector + Poster Copy/Download */}
               <div className="md:col-span-6 flex flex-col justify-between space-y-4">
                 <div className="space-y-4">
-                  {/* Action 1: Poster Image Copy/Download */}
+                  {/* QR Mode Selector */}
+                  <div className="bg-white/[0.03] border border-white/10 rounded-2xl p-4 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-xs font-black text-white">选择邀请二维码类型</h4>
+                      <span className="text-[10px] text-zinc-400">海报二维码实时切换</span>
+                    </div>
+                    <div className="grid grid-cols-1 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setClubInviteQrMode("direct")}
+                        className={`text-left rounded-xl p-3 border transition ${
+                          clubInviteQrMode === "direct"
+                            ? "bg-emerald-500/15 border-emerald-400/60"
+                            : "bg-white/[0.02] border-white/10 hover:border-white/25"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-black text-white">✨ 专属二维码（免邀请码）</span>
+                          {clubInviteQrMode === "direct" && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-500/25 text-emerald-300">
+                              当前选中
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-zinc-400 mt-1">
+                          含您的邀请标识，好友扫码打开小程序即可免邀请码直接入团。
+                        </p>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setClubInviteQrMode("require_code")}
+                        className={`text-left rounded-xl p-3 border transition ${
+                          clubInviteQrMode === "require_code"
+                            ? "bg-amber-500/15 border-amber-400/60"
+                            : "bg-white/[0.02] border-white/10 hover:border-white/25"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-black text-white">🔐 无邀请码跑团二维码（需输邀请码）</span>
+                          {clubInviteQrMode === "require_code" && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-500/25 text-amber-300">
+                              当前选中
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-zinc-400 mt-1">
+                          仅绑定跑团名片，适合公众号/招新海报张贴，扫码入团需手动输入邀请码。
+                        </p>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Poster Image Copy/Download */}
                   <div className="bg-white/[0.03] border border-white/10 rounded-2xl p-4 space-y-3">
                     <div className="flex items-center justify-between">
-                      <h4 className="text-xs font-black text-emerald-300">
-                        方式一：发送邀请海报图片给微信好友（推荐）
-                      </h4>
-                      <span className="text-[10px] text-zinc-400">含专属小程序码</span>
+                      <h4 className="text-xs font-black text-emerald-300">发送邀请海报图片给微信好友</h4>
+                      <span className="text-[10px] text-zinc-400">
+                        {clubInviteQrMode === "require_code" ? "含公开输码小程序码" : "含专属免码小程序码"}
+                      </span>
                     </div>
                     <p className="text-[11px] text-zinc-400 leading-relaxed">
                       点击下方「复制海报图片」后，直接切到电脑或手机微信聊天窗口按{" "}
@@ -11678,61 +11821,10 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                       </button>
                     </div>
                   </div>
-
-                  {/* Action 2: WeChat Text + Direct Link Copy */}
-                  <div className="bg-white/[0.03] border border-white/10 rounded-2xl p-4 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <h4 className="text-xs font-black text-amber-300">
-                        方式二：复制微信邀请文案与直达链接
-                      </h4>
-                      <span className="text-[10px] text-zinc-400">支持微信直接点击</span>
-                    </div>
-                    <textarea
-                      readOnly
-                      rows={6}
-                      value={clubInviteShareData.share_text || ""}
-                      className="w-full bg-[#18181c] border border-white/10 rounded-xl p-3 text-xs text-zinc-200 leading-relaxed focus:outline-none resize-none"
-                    />
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          navigator.clipboard?.writeText(clubInviteShareData.share_text || "");
-                          setCopiedInviteFlag("text");
-                          setTimeout(() => setCopiedInviteFlag(""), 3000);
-                        }}
-                        className="flex-1 py-2.5 px-3 rounded-xl bg-[#FC4C02] hover:bg-[#ff6426] text-white text-xs font-black transition shadow-lg shadow-[#FC4C02]/20"
-                      >
-                        {copiedInviteFlag === "text"
-                          ? "✅ 邀请文案已复制！去微信粘贴发送"
-                          : "📋 一键复制微信邀请文案"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          navigator.clipboard?.writeText(clubInviteShareData.web_invite_url || "");
-                          setCopiedInviteFlag("link");
-                          setTimeout(() => setCopiedInviteFlag(""), 2500);
-                        }}
-                        className="py-2.5 px-3 rounded-xl bg-white/10 hover:bg-white/15 text-zinc-200 text-xs font-bold transition"
-                      >
-                        {copiedInviteFlag === "link" ? "✅ 链接已复制" : "🔗 仅复制链接"}
-                      </button>
-                      {typeof navigator !== "undefined" && typeof (navigator as any).share === "function" && (
-                        <button
-                          type="button"
-                          onClick={handleNativeShareClubInvite}
-                          className="py-2.5 px-3 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 text-xs font-bold transition"
-                        >
-                          📲 系统分享转发微信
-                        </button>
-                      )}
-                    </div>
-                  </div>
                 </div>
 
                 <div className="text-[11px] text-zinc-500 bg-white/[0.02] border border-white/5 rounded-xl p-3">
-                  💡 提示：微信好友收到链接或海报后，既可在微信内长按识别二维码直接打开小程序一键入团，也可在网页端直接点击「立即加入跑团」。
+                  💡 提示：微信好友长按识别海报上的小程序码即可直接打开「万跑团」小程序，专属二维码可免邀请码直通入团，公开二维码则需验证跑团邀请码。
                 </div>
               </div>
             </div>
@@ -11795,14 +11887,31 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                         className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
                       />
                       <div className="absolute inset-0 bg-gradient-to-t from-[#1c1c22] via-black/30 to-transparent" />
-                      <div className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-full bg-black/70 text-orange-300 text-[11px] font-bold">
-                        {receivedInviteData.inviter_is_owner
-                          ? receivedInviteData.inviter_name
-                            ? `👋 团长【${receivedInviteData.inviter_name}】诚邀加入`
-                            : "👋 跑团团长诚邀加入"
-                          : receivedInviteData.inviter_name
-                          ? `👋 跑友【${receivedInviteData.inviter_name}】诚邀加入`
-                          : "👋 诚邀您加入跑团"}
+                      <div className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-full bg-black/70 text-orange-300 text-[11px] font-bold inline-flex items-center gap-1.5">
+                        {receivedInviteData.inviter_avatar &&
+                        !inviteCoverFailedUrls.includes(receivedInviteData.inviter_avatar) && (
+                          <img
+                            src={receivedInviteData.inviter_avatar}
+                            alt={receivedInviteData.inviter_name || "邀请人头像"}
+                            onError={() =>
+                              setInviteCoverFailedUrls((prev) =>
+                                prev.includes(receivedInviteData.inviter_avatar)
+                                  ? prev
+                                  : [...prev, receivedInviteData.inviter_avatar]
+                              )
+                            }
+                            className="w-5 h-5 rounded-full object-cover border border-white/50 shrink-0"
+                          />
+                        )}
+                        <span>
+                          {receivedInviteData.inviter_is_owner
+                            ? receivedInviteData.inviter_name
+                              ? `👋 团长【${receivedInviteData.inviter_name}】诚邀加入`
+                              : "👋 跑团团长诚邀加入"
+                            : receivedInviteData.inviter_name
+                            ? `👋 跑友【${receivedInviteData.inviter_name}】诚邀加入`
+                            : "👋 诚邀您加入跑团"}
+                        </span>
                       </div>
                       {(receivedInviteData.club.photos || []).length > 1 && (
                         <div className="absolute bottom-2 right-2.5 flex items-center gap-1">
@@ -11821,14 +11930,31 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
 
                   <div className="p-4 space-y-3">
                     {!(receivedInviteData.club.hero_cover_url || (receivedInviteData.club.photos || []).length > 0) && (
-                      <div className="inline-flex items-center px-2.5 py-1 rounded-full bg-[#FC4C02]/15 border border-[#FC4C02]/35 text-orange-300 text-[11px] font-bold">
-                        {receivedInviteData.inviter_is_owner
-                          ? receivedInviteData.inviter_name
-                            ? `👋 团长【${receivedInviteData.inviter_name}】诚邀加入`
-                            : "👋 跑团团长诚邀加入"
-                          : receivedInviteData.inviter_name
-                          ? `👋 跑友【${receivedInviteData.inviter_name}】诚邀加入`
-                          : "👋 诚邀您加入跑团"}
+                      <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#FC4C02]/15 border border-[#FC4C02]/35 text-orange-300 text-[11px] font-bold">
+                        {receivedInviteData.inviter_avatar &&
+                        !inviteCoverFailedUrls.includes(receivedInviteData.inviter_avatar) && (
+                          <img
+                            src={receivedInviteData.inviter_avatar}
+                            alt={receivedInviteData.inviter_name || "邀请人头像"}
+                            onError={() =>
+                              setInviteCoverFailedUrls((prev) =>
+                                prev.includes(receivedInviteData.inviter_avatar)
+                                  ? prev
+                                  : [...prev, receivedInviteData.inviter_avatar]
+                              )
+                            }
+                            className="w-5 h-5 rounded-full object-cover border border-orange-300/50 shrink-0"
+                          />
+                        )}
+                        <span>
+                          {receivedInviteData.inviter_is_owner
+                            ? receivedInviteData.inviter_name
+                              ? `👋 团长【${receivedInviteData.inviter_name}】诚邀加入`
+                              : "👋 跑团团长诚邀加入"
+                            : receivedInviteData.inviter_name
+                            ? `👋 跑友【${receivedInviteData.inviter_name}】诚邀加入`
+                            : "👋 诚邀您加入跑团"}
+                        </span>
                       </div>
                     )}
                     <div className="flex items-center gap-3.5">

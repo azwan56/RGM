@@ -691,6 +691,7 @@ def _generate_club_invite_wxacode(
     invite_code: str = "",
     inviter_uid: Optional[str] = None,
     env_version: str = "release",
+    require_code: bool = False,
 ) -> Dict[str, str]:
     """Generates and caches an official WeChat Mini Program QR code (wxacode) for club invitation."""
     import base64
@@ -700,12 +701,16 @@ def _generate_club_invite_wxacode(
     safe_club = "".join(c for c in (club_id or "") if c.isalnum() or c in ("_", "-"))[:24]
     safe_uid = "".join(c for c in (inviter_uid or "web") if c.isalnum() or c in ("_", "-"))[:20]
     safe_code = "".join(c for c in (invite_code or "") if c.isalnum())[:12]
-    filename = f"wxacode_club_inv_{eff_env}_{safe_club}_{safe_code}_{safe_uid}.jpg"
+    if require_code:
+        filename = f"wxacode_club_pub_{eff_env}_{safe_club}.jpg"
+        qr_path = f"pages/team/team?club_id={club_id}&action=join_club&require_code=1"
+    else:
+        filename = f"wxacode_club_inv_{eff_env}_{safe_club}_{safe_code}_{safe_uid}.jpg"
+        qr_path = f"pages/team/team?club_id={club_id}&action=join_club&invite_code={invite_code}&inviter_uid={inviter_uid or ''}"
+
     avatar_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "avatars")
     os.makedirs(avatar_dir, exist_ok=True)
     file_path = os.path.join(avatar_dir, filename)
-
-    qr_path = f"pages/team/team?club_id={club_id}&action=join_club&invite_code={invite_code}&inviter_uid={inviter_uid or ''}"
 
     if not os.path.exists(file_path) or os.path.getsize(file_path) < 500:
         try:
@@ -714,15 +719,20 @@ def _generate_club_invite_wxacode(
                 width=280,
                 env_version=eff_env,
             )
-            if not img_bytes and (safe_code or inviter_uid):
-                scene_parts = []
-                if safe_code:
-                    scene_parts.append(f"c={safe_code[:12]}")
-                if inviter_uid:
-                    clean_inv = "".join(c for c in inviter_uid if c.isalnum() or c in ("_", "-"))
-                    if clean_inv:
-                        scene_parts.append(f"u={clean_inv[:16]}")
-                fallback_scene = "&".join(scene_parts)[:32]
+            if not img_bytes:
+                fallback_scene = ""
+                if require_code:
+                    if safe_club:
+                        fallback_scene = f"rc={safe_club[:28]}"[:32]
+                elif safe_code or inviter_uid:
+                    scene_parts = []
+                    if safe_code:
+                        scene_parts.append(f"c={safe_code[:12]}")
+                    if inviter_uid:
+                        clean_inv = "".join(c for c in inviter_uid if c.isalnum() or c in ("_", "-"))
+                        if clean_inv:
+                            scene_parts.append(f"u={clean_inv[:16]}")
+                    fallback_scene = "&".join(scene_parts)[:32]
                 if fallback_scene:
                     img_bytes = wechat_client.get_wxacode_unlimit(
                         scene=fallback_scene,
@@ -779,7 +789,8 @@ def get_club_invite_info(
     club_id: str,
     invite_code: Optional[str] = None,
     user_id: Optional[str] = None,
-    inviter_uid: Optional[str] = None
+    inviter_uid: Optional[str] = None,
+    require_code: Optional[int] = 0,
 ):
     """
     Returns public/safe preview info for an invited club, validating invite code and member status if provided.
@@ -810,21 +821,24 @@ def get_club_invite_info(
 
     clean_code = (invite_code or "").strip().upper()
     club_code = (club.get("invite_code") or "").strip().upper()
+    is_require_code = bool(require_code)
     is_code_valid = False
     if club.get("join_mode") == "free":
         is_code_valid = True
     elif clean_code and clean_code == club_code:
         is_code_valid = True
-    elif inviter_uid and LocalStore.is_active_club_inviter(club_id, inviter_uid):
-        # 由跑团有效成员发出的邀请卡片 / 小程序码 → 免邀请码一键入团
+    elif (not is_require_code) and inviter_uid and LocalStore.is_active_club_inviter(club_id, inviter_uid):
+        # 由跑团有效成员发出的邀请卡片 / 专属小程序码 → 免邀请码一键入团
         is_code_valid = True
 
     inviter_name = ""
+    inviter_avatar = ""
     if inviter_uid:
         inv_p = LocalStore.get_profile(inviter_uid) or {}
         inviter_name = (inv_p.get("real_name") or inv_p.get("display_name") or "").strip()
         if inviter_name in ("跑者", "微信用户", "微信跑者"):
             inviter_name = ""
+        inviter_avatar = (inv_p.get("avatar_url") or "").strip()
 
     inviter_is_owner = LocalStore.is_club_owner(club_id, inviter_uid) if inviter_uid else False
     inviter_role = (
@@ -835,9 +849,10 @@ def get_club_invite_info(
 
     qr_info = _generate_club_invite_wxacode(
         club_id=club["id"],
-        invite_code=clean_code or (club_code if is_code_valid else ""),
-        inviter_uid=inviter_uid,
+        invite_code="" if is_require_code else (clean_code or (club_code if is_code_valid else "")),
+        inviter_uid=None if is_require_code else inviter_uid,
         env_version="release",
+        require_code=is_require_code,
     )
 
     card_summary = LocalStore.get_club_invite_card_summary(club["id"], viewer_uid=user_id)
@@ -858,6 +873,7 @@ def get_club_invite_info(
         "showcase_summary": card_summary,
         "inviter_uid": inviter_uid or "",
         "inviter_name": inviter_name,
+        "inviter_avatar": inviter_avatar,
         "inviter_is_owner": inviter_is_owner,
         "inviter_role": inviter_role,
         "is_club_member": is_club_member,
@@ -865,6 +881,7 @@ def get_club_invite_info(
         "org_status": org_status,
         "is_code_valid": is_code_valid,
         "one_click_join": is_code_valid,
+        "require_code": is_require_code,
         "profile_deadline_days": LocalStore.ORG_PROFILE_DEADLINE_DAYS if org_id else None,
         "qrcode_url": qr_info["qrcode_url"],
         "qrcode_base64": qr_info["qrcode_base64"],
@@ -876,6 +893,7 @@ def get_club_share_info(
     club_id: str,
     user_id: Optional[str] = None,
     env_version: Optional[str] = "release",
+    qr_mode: Optional[str] = "direct",
 ):
     """
     Returns share parameters including invite_code, official WeChat Mini Program QR code (wxacode),
@@ -906,19 +924,33 @@ def get_club_share_info(
         else ""
     )
 
+    eff_qr_mode = "require_code" if (qr_mode or "").strip().lower() == "require_code" else "direct"
+
     inviter_name = ""
+    inviter_avatar = ""
     if user_id:
         inv_p = LocalStore.get_profile(user_id) or {}
         inviter_name = (inv_p.get("real_name") or inv_p.get("display_name") or "").strip()
         if inviter_name in ("跑者", "微信用户", "微信跑者"):
             inviter_name = ""
+        inviter_avatar = (inv_p.get("avatar_url") or "").strip()
 
-    qr_info = _generate_club_invite_wxacode(
+    # Keep direct_qr_info first so existing unlimit-fallback mocks observe the direct scene call first
+    direct_qr_info = _generate_club_invite_wxacode(
         club_id=club["id"],
         invite_code=invite_code,
         inviter_uid=user_id,
         env_version=env_version or "release",
+        require_code=False,
     )
+    public_qr_info = _generate_club_invite_wxacode(
+        club_id=club["id"],
+        invite_code="",
+        inviter_uid=None,
+        env_version=env_version or "release",
+        require_code=True,
+    )
+    active_qr_info = public_qr_info if eff_qr_mode == "require_code" else direct_qr_info
 
     card_summary = LocalStore.get_club_invite_card_summary(club["id"], viewer_uid=user_id)
     landmarks = card_summary.get("home_landmarks") or []
@@ -958,10 +990,16 @@ def get_club_share_info(
         "org_name": org_name,
         "inviter_uid": user_id or "",
         "inviter_name": inviter_name,
+        "inviter_avatar": inviter_avatar,
         "inviter_is_owner": is_owner,
         "inviter_role": inviter_role,
-        "qrcode_url": qr_info["qrcode_url"],
-        "qrcode_base64": qr_info["qrcode_base64"],
+        "qr_mode": eff_qr_mode,
+        "qrcode_url": active_qr_info["qrcode_url"],
+        "qrcode_base64": active_qr_info["qrcode_base64"],
+        "direct_qrcode_url": direct_qr_info["qrcode_url"],
+        "direct_qrcode_base64": direct_qr_info["qrcode_base64"],
+        "public_qrcode_url": public_qr_info["qrcode_url"],
+        "public_qrcode_base64": public_qr_info["qrcode_base64"],
         "web_invite_url": web_invite_url,
         "share_text": share_text,
         "showcase_summary": card_summary,
