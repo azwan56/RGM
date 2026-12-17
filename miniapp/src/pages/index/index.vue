@@ -2834,6 +2834,9 @@ async function saveQuickProfile(e?: any) {
 
 const deviceConnectedText = computed(() => {
   const u = dashboardData.value?.user || user.value;
+  if (u?.garmin_connected && u?.garmin_needs_reauth && (!u?.coros_connected || u?.coros_needs_reauth)) {
+    return "佳明需重验";
+  }
   if (u?.coros_connected && u?.coros_needs_reauth && !u?.garmin_connected) {
     return "高驰待短信验证";
   }
@@ -3486,6 +3489,8 @@ async function loadDashboard() {
         if (data.user.display_name) user.value.display_name = data.user.display_name;
         if (data.user.coros_connected !== undefined) user.value.coros_connected = data.user.coros_connected;
         if (data.user.garmin_connected !== undefined) user.value.garmin_connected = data.user.garmin_connected;
+        if (data.user.garmin_needs_reauth !== undefined) user.value.garmin_needs_reauth = data.user.garmin_needs_reauth;
+        if (data.user.garmin_auth_error !== undefined) user.value.garmin_auth_error = data.user.garmin_auth_error;
         if (data.user.apple_watch_connected !== undefined) user.value.apple_watch_connected = data.user.apple_watch_connected;
         if (data.user.huawei_connected !== undefined) user.value.huawei_connected = data.user.huawei_connected;
         if (data.user.huawei_account !== undefined) user.value.huawei_account = data.user.huawei_account;

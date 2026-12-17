@@ -836,16 +836,40 @@ export default function DashboardPage() {
           </div>
 
           <div className="flex items-center gap-2 flex-wrap shrink-0">
-            {dashboardData?.user?.garmin_connected && (
-              <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/15 border border-emerald-500/25 text-emerald-300">
-                ⌚ Garmin 已同步
-              </span>
-            )}
-            {dashboardData?.user?.coros_connected && (
-              <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-indigo-500/15 border border-indigo-500/25 text-indigo-300">
-                ⌚ COROS 已同步
-              </span>
-            )}
+            {dashboardData?.user?.garmin_connected &&
+              (dashboardData?.user?.garmin_needs_reauth ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModalBrand("garmin");
+                    setGarminModalOpen(true);
+                  }}
+                  className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-500/15 border border-amber-500/40 text-amber-400 hover:bg-amber-500/25 transition cursor-pointer"
+                >
+                  ⚠️ Garmin 需重新验证
+                </button>
+              ) : (
+                <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/15 border border-emerald-500/25 text-emerald-300">
+                  ⌚ Garmin 已同步
+                </span>
+              ))}
+            {dashboardData?.user?.coros_connected &&
+              (dashboardData?.user?.coros_needs_reauth ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModalBrand("coros");
+                    setGarminModalOpen(true);
+                  }}
+                  className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-500/15 border border-amber-500/40 text-amber-400 hover:bg-amber-500/25 transition cursor-pointer"
+                >
+                  ⚠️ COROS 需重新验证
+                </button>
+              ) : (
+                <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-indigo-500/15 border border-indigo-500/25 text-indigo-300">
+                  ⌚ COROS 已同步
+                </span>
+              ))}
             {userOrgs?.some((o) => o.role === "owner" || o.role === "admin") && (
               <button
                 onClick={handlePreviewReminderModal}
@@ -1277,6 +1301,20 @@ export default function DashboardPage() {
                 </div>
               </div>
             </div>
+
+            {(dashboardData?.user?.garmin_needs_reauth || dashboardData?.user?.coros_needs_reauth) && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setModalBrand(dashboardData?.user?.garmin_needs_reauth ? "garmin" : "coros");
+                  setGarminModalOpen(true);
+                }}
+                className="w-full text-left px-2.5 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/35 text-[11px] font-bold text-amber-400 hover:bg-amber-500/15 transition truncate"
+              >
+                ⚠️ {dashboardData?.user?.garmin_needs_reauth ? "佳明" : "高驰"}同步已中断，点击重新验证手表 ›
+              </button>
+            )}
 
             <div className="flex items-center justify-between text-[11px] font-bold text-[var(--rgm-text-2)] tabular-nums">
               <span>CTL {scienceData?.current_ctl ?? 0}</span>
@@ -2212,6 +2250,53 @@ export default function DashboardPage() {
                         <div className="text-[10px] text-zinc-500 mt-0.5">自主神经平稳</div>
                       </div>
                     </div>
+
+                    {dashboardData?.user?.garmin_needs_reauth || dashboardData?.user?.coros_needs_reauth ? (
+                      <div className="rounded-2xl bg-amber-500/10 border border-amber-500/35 p-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+                        <div className="space-y-0.5 min-w-0">
+                          <div className="text-xs font-black text-amber-400">
+                            ⚠️{" "}
+                            {dashboardData?.user?.garmin_needs_reauth
+                              ? `佳明同步${
+                                  dashboardData?.user?.garmin_last_sync_at
+                                    ? `已于 ${String(dashboardData.user.garmin_last_sync_at).slice(5, 10)} `
+                                    : "已"
+                                }中断，账号授权需重新验证`
+                              : `高驰同步${
+                                  dashboardData?.user?.coros_last_sync_at
+                                    ? `已于 ${String(dashboardData.user.coros_last_sync_at).slice(5, 10)} `
+                                    : "已"
+                                }中断，账号需短信重新验证`}
+                          </div>
+                          {(dashboardData?.user?.garmin_auth_error || todayHealth?.recovery_data_warning) && (
+                            <p className="text-[11px] text-[var(--rgm-text-muted)] leading-relaxed">
+                              {dashboardData?.user?.garmin_needs_reauth
+                                ? dashboardData?.user?.garmin_auth_error || todayHealth?.recovery_data_warning
+                                : todayHealth?.recovery_data_warning}
+                            </p>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const targetBrand = dashboardData?.user?.garmin_needs_reauth ? "garmin" : "coros";
+                            setActiveModule(null);
+                            setModalBrand(targetBrand);
+                            setGarminModalOpen(true);
+                          }}
+                          className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-black text-xs font-black transition shrink-0 self-start sm:self-auto"
+                        >
+                          重新验证手表账号 ›
+                        </button>
+                      </div>
+                    ) : todayHealth?.body_battery_max == null &&
+                      todayHealth?.hrv_ms == null &&
+                      todayHealth?.resting_heart_rate == null &&
+                      todayHealth?.recovery_data_warning ? (
+                      <div className="rounded-xl bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] px-3 py-2 text-[11px] text-[var(--rgm-text-muted)] leading-relaxed">
+                        ℹ️ {todayHealth.recovery_data_warning}
+                      </div>
+                    ) : null}
 
                     <div className="pt-1 space-y-2.5">
                       <div className="flex items-center justify-between gap-2 text-xs">

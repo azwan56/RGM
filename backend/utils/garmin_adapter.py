@@ -798,7 +798,7 @@ class GarminAdapter:
             blocked_at = float(data.get("blocked_at") or 0.0)
             if reason in ("needs_mfa", "bad_credentials", "phone_verification"):
                 return data
-            if reason == "rate_limit" and (time.time() - blocked_at < 1800):
+            if reason in ("rate_limit", "waf_blocked") and (time.time() - blocked_at < 1800):
                 return data
             if reason == "locked" and (time.time() - blocked_at < 6 * 3600):
                 return data
@@ -838,6 +838,61 @@ class GarminAdapter:
                     pass
 
     @staticmethod
+    def get_cached_auth_state(email: str, domain: str = "garmin.com") -> Dict[str, Any]:
+        """Inspect cached Garmin auth block status without performing network requests."""
+        clean_email = (email or "").strip()
+        empty_state = {
+            "needs_reauth": False,
+            "is_blocked": False,
+            "reason": "",
+            "error": "",
+            "blocked_at": None,
+        }
+        if not clean_email:
+            return empty_state
+        dom = (domain or "garmin.com").lower().strip()
+        is_cn = ("garmin.cn" in dom or dom == "cn")
+        safe_email = clean_email.replace("@", "_at_").replace(".", "_")
+        token_path = os.path.join(TOKEN_DIR, f"tokens_{safe_email}_{'cn' if is_cn else 'global'}.json")
+        blocked_path = f"{token_path}.blocked.json"
+        if not os.path.exists(blocked_path):
+            return empty_state
+        try:
+            with open(blocked_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            reason = str(data.get("reason") or "")
+            blocked_at = float(data.get("blocked_at") or 0.0)
+            error_msg = str(data.get("error") or "")
+            if reason in ("needs_mfa", "bad_credentials", "phone_verification"):
+                return {
+                    "needs_reauth": True,
+                    "is_blocked": True,
+                    "reason": reason,
+                    "error": error_msg,
+                    "blocked_at": blocked_at,
+                }
+            if reason == "locked" and (time.time() - blocked_at < 6 * 3600):
+                return {
+                    "needs_reauth": True,
+                    "is_blocked": True,
+                    "reason": reason,
+                    "error": error_msg,
+                    "blocked_at": blocked_at,
+                }
+            if reason in ("rate_limit", "waf_blocked") and (time.time() - blocked_at < 1800):
+                return {
+                    "needs_reauth": False,
+                    "is_blocked": True,
+                    "reason": reason,
+                    "error": error_msg,
+                    "blocked_at": blocked_at,
+                }
+            os.remove(blocked_path)
+        except Exception:
+            pass
+        return empty_state
+
+    @staticmethod
     def _classify_block_reason(err_str: str) -> Optional[str]:
         low = (err_str or "").lower()
         if any(k in low for k in ("429", "rate limit", "too many", "短时间", "多次登录", "过于频繁", "风控")):
@@ -851,7 +906,9 @@ class GarminAdapter:
             or "cn_verification_phone_number_needed" in low
         ):
             return "phone_verification"
-        if any(k in low for k in ("401", "403", "unauthorized", "invalid username or password", "social profile", "reset_password", "password_change_required")):
+        if "403" in low or "portal login failed" in low:
+            return "waf_blocked"
+        if any(k in low for k in ("401", "unauthorized", "invalid username or password", "social profile", "reset_password", "password_change_required")):
             return "bad_credentials"
         return None
 
@@ -1184,12 +1241,15 @@ class GarminAdapter:
                 logger.error(f"[garmin] Alternate region (is_cn={alt_is_cn}) also failed for {self.email}: {err2}")
                 self.client = None
                 # Prefer primary region's error context, unless alternate hit explicit rate-limit
-                if self._classify_block_reason(err2) == "rate_limit" and self._classify_block_reason(err1) != "rate_limit":
+                r1 = self._classify_block_reason(err1)
+                r2 = self._classify_block_reason(err2)
+                if r2 == "rate_limit" and r1 != "rate_limit":
                     self.last_error = self._format_error(err2, alt_domain)
+                    reason = "rate_limit"
                 else:
                     self.last_error = self._format_error(err1, self.domain)
+                    reason = r1 or r2
                 self._login_failed = True
-                reason = self._classify_block_reason(err1) or self._classify_block_reason(err2)
                 if reason:
                     self.auth_blocked = True
                     self._save_auth_blocked(reason, self.last_error)

@@ -615,4 +615,70 @@ def test_garmin_adapter_global_uses_cloud_run_relay_while_cn_stays_direct(monkey
         remove_cached_garmin_tokens(email_cn)
 
 
+def test_403_waf_classified_as_temporary_cooldown_and_cached_auth_state(auth_sync_env):
+    """HTTP 403 / portal login failed triggers temporary waf_blocked cooldown, not permanent bad_credentials, and dashboard exposes garmin_needs_reauth."""
+    import json
+    client, LocalStore, _auth_router = auth_sync_env
+    ts = int(time.time() * 1000)
+    email = f"waf_check_{ts}@example.com"
+    uid = f"u_garmin_waf_{ts}"
+
+    try:
+        # 1. Classification checks
+        assert GarminAdapter._classify_block_reason("HTTP 403 Forbidden") == "waf_blocked"
+        assert GarminAdapter._classify_block_reason("Portal login failed on Edge") == "waf_blocked"
+        assert GarminAdapter._classify_block_reason("401 Unauthorized") == "bad_credentials"
+
+        # 2. Cached auth state checks: fresh waf_blocked -> is_blocked=True, needs_reauth=False
+        adapter = GarminAdapter(email, "secret", domain="garmin.com")
+        adapter._save_auth_blocked("waf_blocked", "HTTP 403 WAF")
+        st_waf = GarminAdapter.get_cached_auth_state(email, "garmin.com")
+        assert st_waf["is_blocked"] is True
+        assert st_waf["needs_reauth"] is False
+        assert st_waf["reason"] == "waf_blocked"
+
+        # Expired waf_blocked (>1800s ago) auto-clears
+        with open(adapter.auth_blocked_path, "r+", encoding="utf-8") as f:
+            raw = json.load(f)
+            raw["blocked_at"] = time.time() - 2000
+            f.seek(0)
+            json.dump(raw, f)
+            f.truncate()
+        st_expired = GarminAdapter.get_cached_auth_state(email, "garmin.com")
+        assert st_expired["is_blocked"] is False
+        assert st_expired["needs_reauth"] is False
+        assert not os.path.exists(adapter.auth_blocked_path)
+
+        # Persistent bad_credentials -> needs_reauth=True & dashboard surfaces warning
+        adapter._save_auth_blocked("bad_credentials", "佳明账号或密码错误")
+        st_bad = GarminAdapter.get_cached_auth_state(email, "garmin.com")
+        assert st_bad["is_blocked"] is True
+        assert st_bad["needs_reauth"] is True
+        assert st_bad["reason"] == "bad_credentials"
+
+        LocalStore.upsert_profile(uid, {
+            "display_name": "WAF检查跑友",
+            "garmin_connected": 1,
+            "garmin_email": email,
+            "garmin_domain": "garmin.com",
+            "garmin_last_sync_at": "2026-12-08T04:39:34Z",
+        })
+        import jwt as pyjwt
+        from config import settings
+        token = pyjwt.encode(
+            {"sub": uid, "uid": uid, "aud": "authenticated", "exp": int(time.time()) + 3600},
+            settings.SUPABASE_JWT_SECRET,
+            algorithm="HS256",
+        )
+        res = client.get(f"/api/miniapp/dashboard/{uid}", headers={"Authorization": f"Bearer {token}"})
+        assert res.status_code == 200
+        body = res.json()
+        assert body["user"]["garmin_needs_reauth"] is True
+        assert body["user"]["garmin_auth_reason"] == "bad_credentials"
+        assert "佳明同步已中断" in (body["today_health"].get("recovery_data_warning") or "")
+        assert body["today_health"].get("sync_auth_blocked") is True
+    finally:
+        remove_cached_garmin_tokens(email)
+
+
 

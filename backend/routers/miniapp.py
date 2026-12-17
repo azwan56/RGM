@@ -312,6 +312,38 @@ def get_miniapp_dashboard_data(
             health_rows_14d=health_bundle.get("rows_14d"),
             has_older_health_history=health_bundle.get("has_older_history"),
         )
+        garmin_auth_state = (
+            GarminAdapter.get_cached_auth_state(
+                profile.get("garmin_email") or profile.get("email") or "",
+                profile.get("garmin_domain") or "garmin.com",
+            )
+            if profile.get("garmin_connected")
+            else {}
+        )
+        garmin_needs_reauth = bool(garmin_auth_state.get("needs_reauth"))
+        coros_auth_state = (
+            CorosAdapter.get_cached_auth_state(
+                profile.get("coros_account") or "",
+                profile.get("coros_domain") or "teamcnapi.coros.com",
+            )
+            if profile.get("coros_connected") and profile.get("coros_account")
+            else {}
+        )
+        coros_needs_reauth = bool(coros_auth_state.get("needs_reauth"))
+
+        sync_reauth_warning = None
+        if garmin_needs_reauth and (device_brand == "garmin" or not coros_needs_reauth):
+            last_sync_date = str(profile.get("garmin_last_sync_at") or "")[:10]
+            date_note = f"（最近同步 {last_sync_date}）" if len(last_sync_date) == 10 else ""
+            sync_reauth_warning = (
+                f"佳明同步已中断{date_note}：登录授权已失效，请前往【手表绑定】重新验证佳明账号，验证后将自动补齐近期生理数据。"
+            )
+        elif coros_needs_reauth and device_brand == "coros":
+            last_sync_date = str(profile.get("coros_last_sync_at") or "")[:10]
+            date_note = f"（最近同步 {last_sync_date}）" if len(last_sync_date) == 10 else ""
+            sync_reauth_warning = (
+                f"高驰同步已中断{date_note}：登录授权需短信重新验证，请前往【手表绑定】重新验证高驰账号。"
+            )
         if health_data:
             is_rec_ok = bool(recovery_avail.get("recovery_data_available"))
             sleep_hours = health_data.get("sleep_duration_hours") if is_rec_ok else None
@@ -372,7 +404,8 @@ def get_miniapp_dashboard_data(
                 "night_wear_missing": bool(recovery_avail.get("night_wear_missing")),
                 "missing_recovery_fields": recovery_avail.get("missing_recovery_fields", []),
                 "recovery_status_label": recovery_avail.get("recovery_status_label", ""),
-                "recovery_data_warning": recovery_avail.get("user_warning") if not is_rec_ok else None,
+                "recovery_data_warning": (sync_reauth_warning or recovery_avail.get("user_warning")) if not is_rec_ok else None,
+                "sync_auth_blocked": bool(sync_reauth_warning and not is_rec_ok),
             }
         else:
             today_health = {
@@ -403,7 +436,8 @@ def get_miniapp_dashboard_data(
                 "night_wear_missing": bool(recovery_avail.get("night_wear_missing")),
                 "missing_recovery_fields": recovery_avail.get("missing_recovery_fields", []),
                 "recovery_status_label": recovery_avail.get("recovery_status_label", ""),
-                "recovery_data_warning": recovery_avail.get("user_warning"),
+                "recovery_data_warning": sync_reauth_warning or recovery_avail.get("user_warning"),
+                "sync_auth_blocked": bool(sync_reauth_warning),
             }
 
         # 6. Compute Fitness & Form (CTL, ATL, TSB) via unified MetricsDomainService
@@ -523,16 +557,14 @@ def get_miniapp_dashboard_data(
                 "garmin_email": profile.get("garmin_email"),
                 "garmin_last_sync_at": profile.get("garmin_last_sync_at"),
                 "garmin_domain": profile.get("garmin_domain") or "garmin.com",
+                "garmin_needs_reauth": garmin_needs_reauth,
+                "garmin_auth_reason": garmin_auth_state.get("reason") or "",
+                "garmin_auth_error": garmin_auth_state.get("error") or "",
                 "coros_connected": bool(profile.get("coros_connected")),
                 "coros_account": profile.get("coros_account"),
                 "coros_domain": profile.get("coros_domain") or "teamcnapi.coros.com",
                 "coros_last_sync_at": profile.get("coros_last_sync_at"),
-                "coros_needs_reauth": bool(
-                    CorosAdapter.get_cached_auth_state(
-                        profile.get("coros_account") or "",
-                        profile.get("coros_domain") or "teamcnapi.coros.com",
-                    ).get("needs_reauth")
-                ) if profile.get("coros_connected") and profile.get("coros_account") else False,
+                "coros_needs_reauth": coros_needs_reauth,
                 "apple_watch_connected": bool(profile.get("apple_watch_connected")),
                 "huawei_connected": bool(profile.get("huawei_connected")),
                 "huawei_account": profile.get("huawei_account"),
