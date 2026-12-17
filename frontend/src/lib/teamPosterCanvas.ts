@@ -147,9 +147,27 @@ export function downloadCanvasAsPng(canvas: HTMLCanvasElement, filename: string)
 
 export async function renderClubInvitePosterCanvas(d: any): Promise<HTMLCanvasElement | null> {
   if (!d) return null;
+
+  // Optional Hero Cover / Showcase Photo at top of card (sequentially falls back if hero 404s)
+  const coverCandidates = Array.from(
+    new Set(
+      [
+        d.hero_cover_url,
+        ...(Array.isArray(d.photos) ? d.photos.map((p: any) => p?.photo_url) : []),
+      ].filter((u): u is string => typeof u === "string" && u.trim().length > 0)
+    )
+  ).slice(0, 3);
+  let coverImg: HTMLImageElement | null = null;
+  for (const candidate of coverCandidates) {
+    coverImg = await loadCanvasImage(candidate);
+    if (coverImg) break;
+  }
+
+  const coverH = 260;
+  const extraH = coverImg ? 40 : 0;
   const canvas = document.createElement("canvas");
   const W = 750;
-  const H = 1120;
+  const H = 1120 + extraH;
   canvas.width = W;
   canvas.height = H;
   const ctx = canvas.getContext("2d");
@@ -237,22 +255,8 @@ export async function renderClubInvitePosterCanvas(d: any): Promise<HTMLCanvasEl
   );
 
   // Main Card Body
-  drawRoundedRectWeb(ctx, 40, 178, W - 80, 678, 28, "#171923", "rgba(255, 255, 255, 0.12)");
+  drawRoundedRectWeb(ctx, 40, 178, W - 80, 678 + extraH, 28, "#171923", "rgba(255, 255, 255, 0.12)");
 
-  // Optional Hero Cover / Showcase Photo at top of card (sequentially falls back if hero 404s)
-  const coverCandidates = Array.from(
-    new Set(
-      [
-        d.hero_cover_url,
-        ...(Array.isArray(d.photos) ? d.photos.map((p: any) => p?.photo_url) : []),
-      ].filter((u): u is string => typeof u === "string" && u.trim().length > 0)
-    )
-  ).slice(0, 3);
-  let coverImg: HTMLImageElement | null = null;
-  for (const candidate of coverCandidates) {
-    coverImg = await loadCanvasImage(candidate);
-    if (coverImg) break;
-  }
   let contentStartY = 236;
   if (coverImg) {
     ctx.save();
@@ -260,39 +264,21 @@ export async function renderClubInvitePosterCanvas(d: any): Promise<HTMLCanvasEl
     ctx.moveTo(40 + 28, 178);
     ctx.lineTo(W - 40 - 28, 178);
     ctx.arcTo(W - 40, 178, W - 40, 178 + 28, 28);
-    ctx.lineTo(W - 40, 178 + 180);
-    ctx.lineTo(40, 178 + 180);
+    ctx.lineTo(W - 40, 178 + coverH);
+    ctx.lineTo(40, 178 + coverH);
     ctx.lineTo(40, 178 + 28);
     ctx.arcTo(40, 178, 40 + 28, 178, 28);
     ctx.closePath();
     ctx.clip();
-    const coverIw = coverImg.naturalWidth || coverImg.width;
-    const coverIh = coverImg.naturalHeight || coverImg.height;
-    const coverRatio = coverIw / Math.max(1, coverIh);
-    if (coverRatio >= 1.25) {
-      drawImageCover(ctx, coverImg, 40, 178, W - 80, 180);
-      const ov = ctx.createLinearGradient(0, 178, 0, 358);
-      ov.addColorStop(0, "rgba(0,0,0,0.15)");
-      ov.addColorStop(1, "rgba(23,25,35,0.95)");
-      ctx.fillStyle = ov;
-      ctx.fillRect(40, 178, W - 80, 180);
-    } else {
-      // Portrait or square cover/logo: blur-filled backdrop + undistorted centered contain
-      ctx.save();
-      ctx.filter = "blur(18px)";
-      drawImageCover(ctx, coverImg, 24, 162, W - 48, 212);
-      ctx.restore();
-      ctx.fillStyle = "rgba(14, 16, 24, 0.72)";
-      ctx.fillRect(40, 178, W - 80, 180);
-      drawImageContain(ctx, coverImg, 40 + 24, 178 + 12, W - 80 - 48, 180 - 24);
-      const ov = ctx.createLinearGradient(0, 318, 0, 358);
-      ov.addColorStop(0, "rgba(23,25,35,0)");
-      ov.addColorStop(1, "rgba(23,25,35,0.92)");
-      ctx.fillStyle = ov;
-      ctx.fillRect(40, 318, W - 80, 40);
-    }
+    drawImageCover(ctx, coverImg, 40, 178, W - 80, coverH);
+    const ov = ctx.createLinearGradient(0, 178, 0, 178 + coverH);
+    ov.addColorStop(0, "rgba(0,0,0,0.12)");
+    ov.addColorStop(0.65, "rgba(23,25,35,0.22)");
+    ov.addColorStop(1, "rgba(23,25,35,0.96)");
+    ctx.fillStyle = ov;
+    ctx.fillRect(40, 178, W - 80, coverH);
     ctx.restore();
-    contentStartY = 382;
+    contentStartY = 178 + coverH + 24;
   }
 
   ctx.font = "900 38px sans-serif";
@@ -352,7 +338,7 @@ export async function renderClubInvitePosterCanvas(d: any): Promise<HTMLCanvasEl
   });
 
   // Direct Join vs Require-Code Banner Box
-  const codeBoxY = 678;
+  const codeBoxY = coverImg ? 716 : 678;
   drawRoundedRectWeb(
     ctx,
     72,
@@ -397,7 +383,7 @@ export async function renderClubInvitePosterCanvas(d: any): Promise<HTMLCanvasEl
     codeBoxY + 130
   );
 
-  const fY = 882;
+  const fY = 882 + extraH;
   drawRoundedRectWeb(ctx, 40, fY, W - 80, 190, 26, "#121520", "rgba(255, 255, 255, 0.12)");
 
   ctx.font = "bold 20px sans-serif";
