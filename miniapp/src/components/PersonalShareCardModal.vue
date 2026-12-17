@@ -117,19 +117,19 @@
               <text>{{
                 cardStyle === "zine"
                   ? revivingPhoto
-                    ? "📰 正在生成志画..."
+                    ? "📰 正在应用滤镜..."
                     : zinePhotoPath
-                    ? "🔄 重新生成志画"
-                    : "📰 转为极简志画"
+                    ? "🔄 重新应用滤镜"
+                    : "📰 应用孔版滤镜"
                   : revivingPhoto
-                  ? "🎨 正在绘制水彩..."
+                  ? "🎨 正在应用滤镜..."
                   : revivedPhotoPath
-                  ? "🔄 重新绘制水彩"
-                  : "🎨 转为水彩手绘"
+                  ? "🔄 重新应用滤镜"
+                  : "🎨 应用水彩滤镜"
               }}</text>
             </button>
             <button v-if="cardStyle === 'zine' ? zinePhotoPath : revivedPhotoPath" class="psc-photo-btn ghost" @click="toggleUseStyledPhoto">
-              {{ cardStyle === "zine" ? (useZinePhoto ? "看原图" : "看志画") : useRevivedPhoto ? "看原图" : "看手绘" }}
+              {{ cardStyle === "zine" ? (useZinePhoto ? "看原图" : "看滤镜") : useRevivedPhoto ? "看原图" : "看滤镜" }}
             </button>
           </view>
 
@@ -205,8 +205,8 @@
             <view class="psc-revival-hint">
               {{
                 cardStyle === "zine"
-                  ? "📰 极简志画模版采用复古植物纤维手工纸感与左下角彩色孔版拼贴构图，数据、随笔与落款轻盈分布于四周留白处，图文完全分离。"
-                  : "🎨 纸感手绘模版自动保持白纸留白与图文分离，主要数据与教练手写评语排版在插画上下空白纸面，绝不遮挡画面。"
+                  ? "📰 孔版滤镜模版采用传统像素色彩滤镜与复古纸纹拼贴排版（纯数字滤镜，非AI生成），数据与随笔分布于四周留白处，图文完全分离。"
+                  : "🎨 水彩滤镜模版采用传统像素色彩滤镜与留白纸感排版（纯数字滤镜，非AI生成），跑步数据与文案排版在照片上下空白处，绝不遮挡画面。"
               }}
             </view>
           </view>
@@ -418,8 +418,8 @@ type PosterStyleKey = "revival" | "zine" | "neon";
 type FontStyleKey = "handwriting" | "athletic" | "bold";
 
 const cardStyleOptions: Array<{ key: PosterStyleKey; label: string }> = [
-  { key: "revival", label: "🎨 纸感手绘" },
-  { key: "zine", label: "📰 极简志画" },
+  { key: "revival", label: "🎨 水彩滤镜" },
+  { key: "zine", label: "📰 孔版滤镜" },
   { key: "neon", label: "⚡ 赛博黑金" },
 ];
 const fontStyleOptions: Array<{ key: FontStyleKey; label: string }> = [
@@ -803,6 +803,7 @@ async function performStyleRedrawRequest(b64: string, targetStyle?: "revival" | 
     const res: any = await request("/api/miniapp/revive-photo", "POST", {
       image_base64: b64,
       style: effStyle,
+      local_filter_only: true,
     });
     if (res?.success && res?.image_base64) {
       const localPath = await writeBase64ToLocalFile(res.image_base64, effStyle === "zine" ? "psc_zine" : "psc_revived");
@@ -828,15 +829,15 @@ async function performStyleRedrawRequest(b64: string, targetStyle?: "revival" | 
       }
       renderPosterCanvas();
       uni.showToast({
-        title: effStyle === "zine" ? "✨ 极简志画已完成" : "✨ 水彩手绘已完成",
+        title: effStyle === "zine" ? "✨ 孔版滤镜已应用" : "✨ 水彩滤镜已应用",
         icon: "success",
       });
     } else {
-      uni.showToast({ title: effStyle === "zine" ? "志画绘制失败，请重试" : "水彩绘制失败，请重试", icon: "none" });
+      uni.showToast({ title: "滤镜处理失败，请重试", icon: "none" });
     }
   } catch (e) {
     console.error("handleStyleRedraw error:", e);
-    uni.showToast({ title: effStyle === "zine" ? "志画绘制失败，请重试" : "水彩绘制失败，请重试", icon: "none" });
+    uni.showToast({ title: "滤镜处理失败，请重试", icon: "none" });
   } finally {
     revivingPhoto.value = false;
   }

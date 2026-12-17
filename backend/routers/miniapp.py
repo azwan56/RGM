@@ -1211,6 +1211,7 @@ class FaceFocusDetectRequest(BaseModel):
 class RevivePhotoRequest(BaseModel):
     image_base64: str
     style: str = "revival"
+    local_filter_only: bool = False
 
 
 class RenderRevivalPosterRequest(BaseModel):
@@ -2294,71 +2295,72 @@ def revive_photo_endpoint(req: RevivePhotoRequest) -> Dict[str, Any]:
     dashscope_prompt = PHOTO_ZINE_NO_TEXT_PROMPT if is_zine else PHOTO_REVIVAL_NO_TEXT_PROMPT
 
     # 1. Primary: Volcano Ark Doubao Seedream (shared VOLC_API_KEY)
-    volc_key = (getattr(settings, "VOLC_API_KEY", "") or "").strip()
-    volc_model = (getattr(settings, "VOLC_IMAGE_MODEL", "") or "").strip()
-    if volc_key:
-        try:
-            seedream_bytes, used_model = _call_seedream_photo_revival(
-                norm_bytes,
-                api_key=volc_key,
-                preferred_model=volc_model,
-                prompt_override=seedream_prompt,
-            )
-            if seedream_bytes:
-                paper_bytes = (
-                    _mount_on_zine_paper_canvas(seedream_bytes, size=1024)
-                    if is_zine
-                    else _mount_on_paper_canvas(seedream_bytes, size=1024, add_halftone_dots=False)
+    if not req.local_filter_only:
+        volc_key = (getattr(settings, "VOLC_API_KEY", "") or "").strip()
+        volc_model = (getattr(settings, "VOLC_IMAGE_MODEL", "") or "").strip()
+        if volc_key:
+            try:
+                seedream_bytes, used_model = _call_seedream_photo_revival(
+                    norm_bytes,
+                    api_key=volc_key,
+                    preferred_model=volc_model,
+                    prompt_override=seedream_prompt,
                 )
-                return {
-                    "success": True,
-                    "style": "zine" if is_zine else "revival",
-                    "engine": "seedream",
-                    "model": used_model,
-                    "image_base64": base64.b64encode(paper_bytes).decode("ascii"),
-                }
-        except Exception as e:
-            logger.warning(f"[miniapp] Seedream photo ({style_key}) fallback to DashScope/local: {e}")
-
-    # 2. Secondary: DashScope Wanx2.1 ImageEdit
-    prepared_sq_bytes = _prepare_revival_input_square(norm_bytes, focus=focus, size=768)
-    dashscope_key = (getattr(settings, "DASHSCOPE_API_KEY", "") or "").strip()
-    if dashscope_key:
-        try:
-            import dashscope
-            from dashscope import ImageSynthesis
-
-            dashscope.api_key = dashscope_key
-            prep_b64 = base64.b64encode(prepared_sq_bytes).decode("ascii")
-            resp = ImageSynthesis.call(
-                model="wanx2.1-imageedit",
-                function="stylization_all",
-                base_image_url=f"data:image/jpeg;base64,{prep_b64}",
-                prompt=dashscope_prompt,
-                n=1,
-                watermark=False,
-            )
-            results = getattr(getattr(resp, "output", None), "results", None) or []
-            img_url = ""
-            if results and isinstance(results, list):
-                first = results[0]
-                img_url = first.get("url", "") if isinstance(first, dict) else getattr(first, "url", "")
-            if img_url:
-                dl = ext_req.get(img_url, timeout=20)
-                if dl.status_code == 200 and dl.content and len(dl.content) > 1000:
+                if seedream_bytes:
                     paper_bytes = (
-                        _mount_on_zine_paper_canvas(dl.content, size=768)
+                        _mount_on_zine_paper_canvas(seedream_bytes, size=1024)
                         if is_zine
-                        else _mount_on_paper_canvas(dl.content, size=768, add_halftone_dots=True)
+                        else _mount_on_paper_canvas(seedream_bytes, size=1024, add_halftone_dots=False)
                     )
                     return {
                         "success": True,
                         "style": "zine" if is_zine else "revival",
-                        "engine": "dashscope",
+                        "engine": "seedream",
+                        "model": used_model,
                         "image_base64": base64.b64encode(paper_bytes).decode("ascii"),
                     }
-        except Exception as e:
-            logger.warning(f"[miniapp] DashScope photo ({style_key}) fallback to local engine: {e}")
+            except Exception as e:
+                logger.warning(f"[miniapp] Seedream photo ({style_key}) fallback to DashScope/local: {e}")
+
+        # 2. Secondary: DashScope Wanx2.1 ImageEdit
+        prepared_sq_bytes = _prepare_revival_input_square(norm_bytes, focus=focus, size=768)
+        dashscope_key = (getattr(settings, "DASHSCOPE_API_KEY", "") or "").strip()
+        if dashscope_key:
+            try:
+                import dashscope
+                from dashscope import ImageSynthesis
+
+                dashscope.api_key = dashscope_key
+                prep_b64 = base64.b64encode(prepared_sq_bytes).decode("ascii")
+                resp = ImageSynthesis.call(
+                    model="wanx2.1-imageedit",
+                    function="stylization_all",
+                    base_image_url=f"data:image/jpeg;base64,{prep_b64}",
+                    prompt=dashscope_prompt,
+                    n=1,
+                    watermark=False,
+                )
+                results = getattr(getattr(resp, "output", None), "results", None) or []
+                img_url = ""
+                if results and isinstance(results, list):
+                    first = results[0]
+                    img_url = first.get("url", "") if isinstance(first, dict) else getattr(first, "url", "")
+                if img_url:
+                    dl = ext_req.get(img_url, timeout=20)
+                    if dl.status_code == 200 and dl.content and len(dl.content) > 1000:
+                        paper_bytes = (
+                            _mount_on_zine_paper_canvas(dl.content, size=768)
+                            if is_zine
+                            else _mount_on_paper_canvas(dl.content, size=768, add_halftone_dots=True)
+                        )
+                        return {
+                            "success": True,
+                            "style": "zine" if is_zine else "revival",
+                            "engine": "dashscope",
+                            "image_base64": base64.b64encode(paper_bytes).decode("ascii"),
+                        }
+            except Exception as e:
+                logger.warning(f"[miniapp] DashScope photo ({style_key}) fallback to local engine: {e}")
 
     # 3. Tertiary: Offline Pillow + NumPy stylized vignette engine
     local_bytes = (

@@ -362,3 +362,32 @@ def test_render_zine_poster_respects_font_style():
     for a, b in pairs:
         diff_pixels = int((np.max(np.abs(rendered[a][:900] - rendered[b][:900]), axis=2) > 35).sum())
         assert diff_pixels > 5000, f"Expected distinct typography between {a} and {b}, got {diff_pixels}"
+
+
+def test_revive_photo_local_filter_only_skips_ai_models():
+    """Verifies local_filter_only=True bypasses all generative AI APIs (Seedream & DashScope) and uses deterministic Pillow/NumPy filters."""
+    b64_in = _sample_runner_jpeg_b64()
+    token = _make_jwt()
+
+    with patch.object(settings, "VOLC_API_KEY", "test-volc-key"), \
+         patch.object(settings, "DASHSCOPE_API_KEY", "test-ds-key"), \
+         patch("requests.post", side_effect=AssertionError("requests.post must not be called in local_filter_only mode")), \
+         patch("dashscope.ImageSynthesis.call", side_effect=AssertionError("ImageSynthesis.call must not be called in local_filter_only mode")):
+        for style_key, expected_engine in (("revival", "watercolor_local"), ("zine", "zine_local")):
+            res = client.post(
+                "/api/miniapp/revive-photo",
+                json={
+                    "image_base64": b64_in,
+                    "style": style_key,
+                    "local_filter_only": True,
+                },
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            assert res.status_code == 200
+            payload = res.json()
+            assert payload["success"] is True
+            assert payload["style"] == style_key
+            assert payload["engine"] == expected_engine
+            out_bytes = base64.b64decode(payload["image_base64"])
+            with Image.open(io.BytesIO(out_bytes)) as out_im:
+                assert out_im.size[0] >= 500 and out_im.size[1] >= 500
