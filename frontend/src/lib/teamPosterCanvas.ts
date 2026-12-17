@@ -3,6 +3,18 @@
  * Extracted from TeamView.tsx to keep presentation components concise and testable.
  */
 
+export function toPosterImageDataUrl(raw?: string | null): string {
+  if (typeof raw !== "string") return "";
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (trimmed.startsWith("data:")) return trimmed;
+  let mime = "image/jpeg";
+  if (trimmed.startsWith("iVBORw0KGgo")) mime = "image/png";
+  else if (trimmed.startsWith("UklGR")) mime = "image/webp";
+  else if (trimmed.startsWith("R0lGOD")) mime = "image/gif";
+  return `data:${mime};base64,${trimmed}`;
+}
+
 function appendCorsParam(src: string): string {
   if (!src || src.startsWith("data:") || src.startsWith("blob:")) return src;
   return `${src}${src.includes("?") ? "&" : "?"}cors=1`;
@@ -200,7 +212,15 @@ export async function renderClubInvitePosterCanvas(d: any): Promise<HTMLCanvasEl
   const avatarSize = 56;
   const avatarCx = avatarX + avatarSize / 2;
   const avatarCy = avatarY + avatarSize / 2;
-  const avatarImg = d.inviter_avatar ? await loadCanvasImage(d.inviter_avatar) : null;
+  const avatarCandidates = [
+    toPosterImageDataUrl(d.inviter_avatar_base64),
+    typeof d.inviter_avatar === "string" ? d.inviter_avatar.trim() : "",
+  ].filter((u, idx, arr) => u.length > 0 && arr.indexOf(u) === idx);
+  let avatarImg: HTMLImageElement | null = null;
+  for (const candidate of avatarCandidates) {
+    avatarImg = await loadCanvasImage(candidate);
+    if (avatarImg) break;
+  }
 
   ctx.save();
   ctx.beginPath();

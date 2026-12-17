@@ -43,6 +43,7 @@ import {
   filterAndSortCoachStudents,
   renderClubInvitePosterCanvas,
   renderClubReportPosterCanvas,
+  toPosterImageDataUrl,
 } from "@/lib/teamPosterCanvas";
 import {
   Users,
@@ -1048,6 +1049,7 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
       org_name: club.org_name,
       inviter_name: inviterName,
       inviter_avatar: userProfile?.avatar_url || "",
+      inviter_avatar_base64: "",
       inviter_is_owner: inviterIsOwner,
       inviter_role: inviterIsOwner ? "owner" : currentRole,
       qr_mode: "direct",
@@ -11497,31 +11499,43 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
                   </div>
                   <div className="flex items-center gap-3">
                     <div className="w-11 h-11 rounded-full overflow-hidden border-2 border-[#FC4C02]/60 bg-[#FC4C02]/15 flex items-center justify-center shrink-0">
-                      {clubInviteShareData.inviter_avatar &&
-                      !inviteCoverFailedUrls.includes(clubInviteShareData.inviter_avatar) ? (
-                        <img
-                          src={clubInviteShareData.inviter_avatar}
-                          alt={clubInviteShareData.inviter_name || "邀请人头像"}
-                          onError={() =>
-                            setInviteCoverFailedUrls((prev) =>
-                              prev.includes(clubInviteShareData.inviter_avatar)
-                                ? prev
-                                : [...prev, clubInviteShareData.inviter_avatar]
+                      {(() => {
+                        const avatarDataUrl = toPosterImageDataUrl(clubInviteShareData.inviter_avatar_base64);
+                        const avatarUrl =
+                          typeof clubInviteShareData.inviter_avatar === "string"
+                            ? clubInviteShareData.inviter_avatar.trim()
+                            : "";
+                        const useDataUrl =
+                          Boolean(avatarDataUrl) && !inviteCoverFailedUrls.includes("__inviter_avatar_b64__");
+                        const avatarSrc = useDataUrl
+                          ? avatarDataUrl
+                          : avatarUrl && !inviteCoverFailedUrls.includes(avatarUrl)
+                          ? avatarUrl
+                          : "";
+                        const failKey = useDataUrl ? "__inviter_avatar_b64__" : avatarUrl;
+                        return avatarSrc ? (
+                          <img
+                            src={avatarSrc}
+                            alt={clubInviteShareData.inviter_name || "邀请人头像"}
+                            onError={() =>
+                              setInviteCoverFailedUrls((prev) =>
+                                !failKey || prev.includes(failKey) ? prev : [...prev, failKey]
+                              )
+                            }
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <span className="text-sm font-black text-[#ff7a45]">
+                            {(
+                              clubInviteShareData.inviter_name ||
+                              (clubInviteShareData.inviter_is_owner ? "长" : "跑")
                             )
-                          }
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <span className="text-sm font-black text-[#ff7a45]">
-                          {(
-                            clubInviteShareData.inviter_name ||
-                            (clubInviteShareData.inviter_is_owner ? "长" : "跑")
-                          )
-                            .trim()
-                            .slice(0, 1)
-                            .toUpperCase()}
-                        </span>
-                      )}
+                              .trim()
+                              .slice(0, 1)
+                              .toUpperCase()}
+                          </span>
+                        );
+                      })()}
                     </div>
                     <div className="min-w-0">
                       <p className="text-sm font-black text-white truncate">

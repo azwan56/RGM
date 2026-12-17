@@ -280,7 +280,11 @@ def sync_single_user(uid: str, start_date: Optional[str] = None) -> Dict[str, An
                     garmin_adapter = GarminAdapter(email=email, password=pwd, domain=domain)
                     try:
                         g_info = garmin_adapter.fetch_user_profile_info()
-                        if g_info.get("avatar_url") and not profile_updates.get("avatar_url"):
+                        if (
+                            g_info.get("avatar_url")
+                            and not profile_updates.get("avatar_url")
+                            and not (user.get("avatar_url") or "").strip()
+                        ):
                             profile_updates["avatar_url"] = g_info["avatar_url"]
                         if g_info.get("display_name") and not user.get("display_name"):
                             profile_updates["display_name"] = g_info["display_name"]

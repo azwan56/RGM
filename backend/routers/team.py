@@ -7,6 +7,7 @@ import os
 import json
 import time
 import hashlib
+import threading
 from datetime import datetime, date
 from config import settings
 from db import supabase_admin
@@ -686,6 +687,110 @@ def join_club_by_invite(req: JoinClubRequest):
     }
 
 
+_POSTER_IMG_FAIL_CACHE: Dict[str, float] = {}
+_POSTER_IMG_FAIL_TTL_SEC = 600.0
+_POSTER_IMG_LOCAL_HOSTS = ("", "rgm.vanpower.net", "localhost", "127.0.0.1", "testserver")
+
+
+def _is_valid_raster_image(raw: bytes) -> bool:
+    try:
+        validate_uploaded_image_bytes(raw)
+        return True
+    except HTTPException:
+        return False
+
+
+def _resolve_poster_image_b64(
+    img_url: Optional[str],
+    *,
+    timeout: float = 6.0,
+    max_bytes: int = 2 * 1024 * 1024,
+    raster_only: bool = False,
+) -> str:
+    """Resolves a local avatar/race-photo or safe external image into base64 with disk caching."""
+    import base64
+    from urllib.parse import urlparse
+
+    if not img_url:
+        return ""
+    u = img_url.strip()
+    if not u:
+        return ""
+
+    data_root = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data")
+    avatar_dir = os.path.join(data_root, "avatars")
+    race_photos_dir = os.path.join(data_root, "race_photos")
+    os.makedirs(avatar_dir, exist_ok=True)
+
+    parsed = urlparse(u)
+    host = (parsed.hostname or "").strip().lower()
+    path = parsed.path or ""
+    if host in _POSTER_IMG_LOCAL_HOSTS:
+        local_dir = None
+        if "/api/avatars/" in path:
+            local_dir = avatar_dir
+        elif "/api/race-photos/" in path:
+            local_dir = race_photos_dir
+        if local_dir is not None:
+            fname = os.path.basename(path)
+            if fname and fname not in (".", ".."):
+                local_p = os.path.join(local_dir, fname)
+                if os.path.isfile(local_p):
+                    size = os.path.getsize(local_p)
+                    if 200 < size <= max_bytes:
+                        with open(local_p, "rb") as f:
+                            raw = f.read()
+                        if not raster_only or _is_valid_raster_image(raw):
+                            return base64.b64encode(raw).decode("ascii")
+        return ""
+
+    if parsed.scheme not in ("http", "https"):
+        return ""
+
+    cache_name = f"poster_cache_{hashlib.md5(u.encode('utf-8')).hexdigest()[:16]}.jpg"
+    cache_p = os.path.join(avatar_dir, cache_name)
+    if os.path.isfile(cache_p):
+        size = os.path.getsize(cache_p)
+        if size > max_bytes:
+            return ""
+        if size > 200:
+            with open(cache_p, "rb") as f:
+                raw = f.read()
+            if not raster_only or _is_valid_raster_image(raw):
+                return base64.b64encode(raw).decode("ascii")
+
+    now = time.monotonic()
+    if _POSTER_IMG_FAIL_CACHE.get(u, 0.0) > now:
+        return ""
+
+    if not is_safe_external_url(u):
+        return ""
+
+    img_data = safe_fetch_external_bytes(u, max_bytes=max_bytes, timeout=timeout)
+    if img_data and len(img_data) > 200 and _is_valid_raster_image(img_data):
+        tmp_p = f"{cache_p}.tmp.{os.getpid()}.{threading.get_ident()}"
+        try:
+            with open(tmp_p, "wb") as f:
+                f.write(img_data)
+            os.replace(tmp_p, cache_p)
+        except Exception:
+            try:
+                if os.path.exists(tmp_p):
+                    os.remove(tmp_p)
+            except Exception:
+                pass
+        return base64.b64encode(img_data).decode("ascii")
+
+    if len(_POSTER_IMG_FAIL_CACHE) >= 512:
+        stale = [k for k, exp in _POSTER_IMG_FAIL_CACHE.items() if exp <= now]
+        for k in stale:
+            _POSTER_IMG_FAIL_CACHE.pop(k, None)
+        if len(_POSTER_IMG_FAIL_CACHE) >= 512:
+            _POSTER_IMG_FAIL_CACHE.clear()
+    _POSTER_IMG_FAIL_CACHE[u] = now + _POSTER_IMG_FAIL_TTL_SEC
+    return ""
+
+
 def _generate_club_invite_wxacode(
     club_id: str,
     invite_code: str = "",
@@ -932,12 +1037,23 @@ def get_club_share_info(
 
     inviter_name = ""
     inviter_avatar = ""
+    inviter_avatar_base64 = ""
     if user_id:
         inv_p = LocalStore.get_profile(user_id) or {}
         inviter_name = (inv_p.get("real_name") or inv_p.get("display_name") or "").strip()
         if inviter_name in ("跑者", "微信用户", "微信跑者"):
             inviter_name = ""
         inviter_avatar = (inv_p.get("avatar_url") or "").strip()
+        if inviter_avatar:
+            try:
+                inviter_avatar_base64 = _resolve_poster_image_b64(
+                    inviter_avatar,
+                    timeout=3.0,
+                    max_bytes=2 * 1024 * 1024,
+                    raster_only=True,
+                )
+            except Exception as av_err:
+                logger.warning(f"[team] Resolve inviter avatar failed for {user_id}: {av_err}")
 
     # Keep direct_qr_info first so existing unlimit-fallback mocks observe the direct scene call first
     direct_qr_info = _generate_club_invite_wxacode(
@@ -995,6 +1111,7 @@ def get_club_share_info(
         "inviter_uid": user_id or "",
         "inviter_name": inviter_name,
         "inviter_avatar": inviter_avatar,
+        "inviter_avatar_base64": inviter_avatar_base64,
         "inviter_is_owner": is_owner,
         "inviter_role": inviter_role,
         "qr_mode": eff_qr_mode,
@@ -1762,39 +1879,7 @@ def get_club_event_qrcode_endpoint(club_id: str, event_id: str, env_version: Opt
         with open(file_path, "rb") as f:
             qrcode_b64 = base64.b64encode(f.read()).decode("ascii")
 
-    race_photos_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "race_photos")
-
-    def _resolve_img_b64(img_url: Optional[str]) -> str:
-        if not img_url:
-            return ""
-        u = img_url.strip()
-        if "/api/avatars/" in u:
-            fname = os.path.basename(u.split("?")[0])
-            local_p = os.path.join(avatar_dir, fname)
-            if os.path.exists(local_p) and os.path.getsize(local_p) > 200:
-                with open(local_p, "rb") as f:
-                    return base64.b64encode(f.read()).decode("ascii")
-        if "/api/race-photos/" in u:
-            fname = os.path.basename(u.split("?")[0])
-            local_rp = os.path.join(race_photos_dir, fname)
-            if os.path.exists(local_rp) and os.path.getsize(local_rp) > 200:
-                with open(local_rp, "rb") as f:
-                    return base64.b64encode(f.read()).decode("ascii")
-        if u.startswith("http") and is_safe_external_url(u):
-            cache_name = f"poster_cache_{hashlib.md5(u.encode('utf-8')).hexdigest()[:16]}.jpg"
-            cache_p = os.path.join(avatar_dir, cache_name)
-            if not os.path.exists(cache_p) or os.path.getsize(cache_p) < 200:
-                img_data = safe_fetch_external_bytes(u, timeout=6.0)
-                if img_data and len(img_data) > 200:
-                    try:
-                        with open(cache_p, "wb") as f:
-                            f.write(img_data)
-                    except Exception:
-                        pass
-            if os.path.exists(cache_p) and os.path.getsize(cache_p) > 200:
-                with open(cache_p, "rb") as f:
-                    return base64.b64encode(f.read()).decode("ascii")
-        return ""
+    _resolve_img_b64 = _resolve_poster_image_b64
 
     cover_b64 = ""
     logo_b64 = ""
