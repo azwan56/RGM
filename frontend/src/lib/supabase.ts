@@ -54,6 +54,7 @@ const customAuth = {
         email,
         password,
         display_name: options?.data?.display_name || email.split("@")[0],
+        invite_code: options?.data?.invite_code || undefined,
       });
       const session = {
         access_token: res.data.token,

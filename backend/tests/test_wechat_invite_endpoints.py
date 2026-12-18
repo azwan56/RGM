@@ -98,10 +98,16 @@ def test_club_and_org_wechat_invite_flows():
     # Owner adds member into club
     LocalStore.join_club_by_id(user_member, club_id, invite_code=club_code)
 
-    # 6. Test Club Share info for existing member
+    # 6. Test Club Share info: owner sees invite_code & can_invite_new_users=True; regular member hides invite_code when paused
+    res_owner_share = client.get(f"/api/team/{club_id}/share-info?user_id={user_owner}")
+    assert res_owner_share.status_code == 200
+    assert res_owner_share.json()["invite_code"] == club_code
+    assert res_owner_share.json()["can_invite_new_users"] is True
+
     res_club_share = client.get(f"/api/team/{club_id}/share-info?user_id={user_member}")
     assert res_club_share.status_code == 200
-    assert res_club_share.json()["invite_code"] == club_code
+    assert res_club_share.json()["invite_code"] == ""
+    assert res_club_share.json()["can_invite_new_users"] is False
 
     # 7. Test Club Invite preview info for guest
     res_club_invite = client.get(f"/api/team/{club_id}/invite-info?invite_code={club_code}&user_id={user_guest}")

@@ -743,7 +743,7 @@ import {
   API_BASE_URL,
   request,
   getStoredUser,
-  wechatLogin,
+  silentCheckExistingWechatUser,
   setActiveClubId,
   resolveAssetUrl,
 } from "../../utils/api";
@@ -909,13 +909,13 @@ async function ensureUser(): Promise<string> {
   const existing = getUid();
   if (existing && existing !== "runner_001") return existing;
   try {
-    const res = await wechatLogin();
-    if (res?.user?.id) {
-      user.value = res.user;
-      return res.user.id;
+    const u = await silentCheckExistingWechatUser();
+    if (u?.id) {
+      user.value = u;
+      return u.id;
     }
   } catch {}
-  uni.showToast({ title: "请先完成微信登录", icon: "none" });
+  uni.showToast({ title: "请先凭团长/教练邀请登录", icon: "none" });
   return "";
 }
 

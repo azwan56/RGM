@@ -10491,6 +10491,246 @@ class LocalStore:
             return row is not None
 
     @staticmethod
+    def get_leader_primary_club(uid: Optional[str]) -> Optional[Dict[str, Any]]:
+        """Returns the primary open club where `uid` serves as owner (preferred) or coach."""
+        if not uid:
+            return None
+        raw_uid = str(uid).strip()
+        canon_uid = LocalStore.resolve_user_id(raw_uid)
+        with sqlite3.connect(DB_PATH) as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute(
+                """
+                SELECT c.*, 0 AS role_prio, COALESCE(c.created_at, '') AS sort_ts
+                FROM clubs c
+                WHERE (c.owner_id = ? OR c.owner_id = ?)
+                  AND COALESCE(c.status, 'active') IN ('active', '')
+                UNION ALL
+                SELECT c.*, CASE WHEN m.role = 'owner' THEN 0 ELSE 1 END AS role_prio,
+                       COALESCE(m.joined_at, c.created_at, '') AS sort_ts
+                FROM club_memberships m
+                JOIN clubs c ON c.id = m.club_id
+                WHERE (m.user_id = ? OR m.user_id = ?)
+                  AND m.status = 'active'
+                  AND m.role IN ('owner', 'coach')
+                  AND COALESCE(c.status, 'active') IN ('active', '')
+                ORDER BY role_prio ASC, sort_ts DESC
+                """,
+                (raw_uid, canon_uid, raw_uid, canon_uid),
+            ).fetchall()
+            for r in rows:
+                club_dict = dict(r)
+                try:
+                    LocalStore._assert_club_open(club_dict)
+                    return club_dict
+                except ValueError:
+                    continue
+        return None
+
+    @staticmethod
+    def validate_leader_invite_for_registration(
+        inviter_uid: Optional[str] = None,
+        invite_club_id: Optional[str] = None,
+        invite_code: Optional[str] = None,
+        invite_org_id: Optional[str] = None,
+        invite_event_id: Optional[str] = None,
+        targeted_invite_token: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Validates whether a brand-new user has a legitimate Club Owner/Coach invitation
+        (or valid club invite code distributed by a leader) and resolves the club to auto-join.
+        """
+        clean_inviter = (inviter_uid or "").strip() or None
+        clean_club_id = (invite_club_id or "").strip() or None
+        clean_code = (invite_code or "").strip().upper() or None
+        clean_org_id = (invite_org_id or "").strip() or None
+        clean_event_id = (invite_event_id or "").strip() or None
+        clean_tok = (targeted_invite_token or "").strip() or None
+
+        def _is_leader(club: Dict[str, Any], uid: Optional[str]) -> bool:
+            if not uid or not club:
+                return False
+            cid = club.get("id")
+            if not cid:
+                return False
+            if LocalStore.is_club_owner_or_coach(cid, uid):
+                return True
+            if club.get("org_id") and LocalStore.is_org_organizer(club["org_id"], uid):
+                return True
+            return LocalStore.is_super_admin(uid)
+
+        # 1. Targeted golden invite token
+        if clean_tok:
+            with sqlite3.connect(DB_PATH) as conn:
+                conn.row_factory = sqlite3.Row
+                trow = conn.execute(
+                    "SELECT * FROM club_targeted_invites WHERE invite_token = ? LIMIT 1",
+                    (clean_tok,),
+                ).fetchone()
+            if trow:
+                tdict = dict(trow)
+                if tdict.get("status") in ("sent", "viewed"):
+                    club = LocalStore.get_club(tdict.get("club_id") or "")
+                    inv_id = tdict.get("inviter_id")
+                    if club:
+                        try:
+                            LocalStore._assert_club_open(club)
+                            if _is_leader(club, inv_id):
+                                return {
+                                    "allowed": True,
+                                    "club_id": club["id"],
+                                    "club_name": club["name"],
+                                    "invite_code": club.get("invite_code") or "",
+                                    "inviter_uid": inv_id,
+                                    "source": "targeted_invite",
+                                }
+                        except ValueError:
+                            pass
+
+        # 2. Explicit club/org invite code (from require_code QR or manual entry)
+        if clean_code:
+            club = LocalStore._fetch_club_row("UPPER(invite_code) = ?", clean_code)
+            if club:
+                if clean_club_id and club["id"] != clean_club_id:
+                    return {
+                        "allowed": False,
+                        "detail": "跑团邀请码无效或与目标跑团不匹配，请向跑团团长/教练核实后再试。",
+                    }
+                try:
+                    LocalStore._assert_club_open(club)
+                except ValueError as err:
+                    return {"allowed": False, "detail": str(err)}
+                resolved_inviter = clean_inviter if _is_leader(club, clean_inviter) else None
+                return {
+                    "allowed": True,
+                    "club_id": club["id"],
+                    "club_name": club["name"],
+                    "invite_code": clean_code,
+                    "inviter_uid": resolved_inviter,
+                    "source": "invite_code",
+                }
+            # Fallback: organization invite code
+            with sqlite3.connect(DB_PATH) as conn:
+                conn.row_factory = sqlite3.Row
+                orow = conn.execute(
+                    "SELECT * FROM organizations WHERE UPPER(invite_code) = ? LIMIT 1",
+                    (clean_code,),
+                ).fetchone()
+                if orow:
+                    org_dict = dict(orow)
+                    sub_row = conn.execute(
+                        "SELECT id, name, invite_code FROM clubs WHERE org_id = ? AND COALESCE(status, 'active') IN ('active', '') ORDER BY is_org_official DESC, created_at ASC LIMIT 1",
+                        (org_dict["id"],),
+                    ).fetchone()
+                    return {
+                        "allowed": True,
+                        "club_id": sub_row["id"] if sub_row else None,
+                        "club_name": sub_row["name"] if sub_row else org_dict["name"],
+                        "org_id": org_dict["id"],
+                        "invite_code": clean_code,
+                        "inviter_uid": clean_inviter,
+                        "source": "org_invite_code",
+                    }
+            return {
+                "allowed": False,
+                "detail": "跑团邀请码无效或跑团已关闭，请向跑团团长/教练核实后再试。",
+            }
+
+        # 3. Leader group-run event invite
+        if clean_event_id:
+            with sqlite3.connect(DB_PATH) as conn:
+                conn.row_factory = sqlite3.Row
+                erow = conn.execute(
+                    "SELECT club_id FROM club_events WHERE id = ? LIMIT 1",
+                    (clean_event_id,),
+                ).fetchone()
+            ev_club_id = (erow["club_id"] if erow else None) or clean_club_id
+            if ev_club_id:
+                club = LocalStore.get_club(ev_club_id)
+                if club:
+                    try:
+                        LocalStore._assert_club_open(club)
+                        if _is_leader(club, clean_inviter):
+                            return {
+                                "allowed": True,
+                                "club_id": club["id"],
+                                "club_name": club["name"],
+                                "invite_code": club.get("invite_code") or "",
+                                "inviter_uid": clean_inviter,
+                                "source": "leader_event_invite",
+                            }
+                    except ValueError as err:
+                        return {"allowed": False, "detail": str(err)}
+
+        # 4. Direct club invite card / QR from club leader
+        if clean_club_id:
+            club = LocalStore.get_club(clean_club_id)
+            if club:
+                try:
+                    LocalStore._assert_club_open(club)
+                except ValueError as err:
+                    return {"allowed": False, "detail": str(err)}
+                if _is_leader(club, clean_inviter):
+                    return {
+                        "allowed": True,
+                        "club_id": club["id"],
+                        "club_name": club["name"],
+                        "invite_code": club.get("invite_code") or "",
+                        "inviter_uid": clean_inviter,
+                        "source": "leader_club_invite",
+                    }
+                return {
+                    "allowed": False,
+                    "detail": "当前仅支持跑团团长或教练直接邀请新跑者入团，请向团长/教练索取邀请码或专属邀请卡。",
+                }
+
+        # 5. Organization invite from org organizer / super admin
+        if clean_org_id:
+            org = LocalStore.get_organization(clean_org_id)
+            if org and clean_inviter and (
+                LocalStore.is_org_organizer(clean_org_id, clean_inviter)
+                or LocalStore.is_super_admin(clean_inviter)
+            ):
+                with sqlite3.connect(DB_PATH) as conn:
+                    conn.row_factory = sqlite3.Row
+                    sub_row = conn.execute(
+                        "SELECT id, name, invite_code FROM clubs WHERE org_id = ? AND COALESCE(status, 'active') IN ('active', '') ORDER BY is_org_official DESC, created_at ASC LIMIT 1",
+                        (clean_org_id,),
+                    ).fetchone()
+                return {
+                    "allowed": True,
+                    "club_id": sub_row["id"] if sub_row else None,
+                    "club_name": sub_row["name"] if sub_row else org["name"],
+                    "org_id": clean_org_id,
+                    "invite_code": sub_row["invite_code"] if sub_row else "",
+                    "inviter_uid": clean_inviter,
+                    "source": "org_leader_invite",
+                }
+
+        # 6. Inviter UID alone (e.g. leader shared a miniapp card)
+        if clean_inviter:
+            leader_club = LocalStore.get_leader_primary_club(clean_inviter)
+            if leader_club:
+                return {
+                    "allowed": True,
+                    "club_id": leader_club["id"],
+                    "club_name": leader_club["name"],
+                    "invite_code": leader_club.get("invite_code") or "",
+                    "inviter_uid": clean_inviter,
+                    "source": "leader_inviter_uid",
+                }
+            return {
+                "allowed": False,
+                "detail": "当前已暂停自由跑者自主注册，仅支持通过跑团团长或教练的邀请进入万跑团并加入跑团。",
+            }
+
+        # 7. Uninvited direct entry
+        return {
+            "allowed": False,
+            "detail": "当前已暂停自由跑者自主注册，请通过跑团团长或教练的专属邀请卡或跑团邀请码进入万跑团并加入跑团。",
+        }
+
+    @staticmethod
     def _generate_team_canova_critique(
         club_name: str,
         period_type: str,

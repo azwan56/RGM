@@ -42,6 +42,8 @@ export interface UserProfile {
   looking_for_buddy?: boolean;
   allow_buddy_search_scope?: string;
   allow_club_search_scope?: string;
+  joined_club_id?: string | null;
+  joined_club_name?: string;
 }
 
 export function getToken(): string {
@@ -223,7 +225,7 @@ export async function request<T = any>(
           const prevUid = storedUid;
           clearSession();
           if (!_retried401 && !url.includes("/api/auth/wechat/miniapp-login")) {
-            wechatLogin()
+            silentCheckExistingWechatUser()
               .then((u) => {
                 if (u && getToken()) {
                   if (prevUid && u.id && u.id !== prevUid) {
@@ -242,7 +244,7 @@ export async function request<T = any>(
               .catch(() => reject(new Error("Unauthorized")));
             return;
           }
-          uni.showToast({ title: "登录已失效，正在重新登录", icon: "none" });
+          uni.showToast({ title: "登录已失效，请重新登录", icon: "none" });
           reject(new Error("Unauthorized"));
         } else {
           let rawErr = (res.data as any)?.detail || (res.data as any)?.message || (res.data as any)?.error;
@@ -267,6 +269,8 @@ export async function request<T = any>(
           const err = new Error(errMsg);
           (err as any).data = res.data;
           (err as any).statusCode = res.statusCode;
+          (err as any).code = (res.data as any)?.code || "";
+          (err as any).detail = (res.data as any)?.detail || errMsg;
           if (_apiTelemetryReporter) {
             try {
               _apiTelemetryReporter(url, method, `${res.statusCode}: ${errMsg.slice(0, 60)}`, elapsedMs);
@@ -310,6 +314,29 @@ export async function request<T = any>(
   return execPromise;
 }
 
+export interface PendingInviteContext {
+  inviter_uid?: string;
+  invite_club_id?: string;
+  invite_code?: string;
+  invite_org_id?: string;
+  invite_event_id?: string;
+  targeted_invite_token?: string;
+  require_code?: boolean;
+  updated_at?: number;
+}
+
+const PENDING_INVITE_CTX_KEY = "rgm_pending_invite_ctx";
+const PENDING_INVITE_TTL_MS = 24 * 60 * 60 * 1000;
+let _lastAuthBlockedMessage = "";
+
+export function getLastAuthBlockedMessage(): string {
+  return _lastAuthBlockedMessage;
+}
+
+export function clearLastAuthBlockedMessage() {
+  _lastAuthBlockedMessage = "";
+}
+
 export function getPendingInviterUid(): string {
   return uni.getStorageSync("rgm_pending_inviter_uid") || "";
 }
@@ -320,20 +347,83 @@ export function setPendingInviterUid(inviterUid?: string) {
   const current = getStoredUser();
   if (current && current.id === clean) return;
   uni.setStorageSync("rgm_pending_inviter_uid", clean);
+  setPendingInviteContext({ inviter_uid: clean });
 }
 
 export function clearPendingInviterUid() {
   uni.removeStorageSync("rgm_pending_inviter_uid");
 }
 
+export function getPendingInviteContext(): PendingInviteContext | null {
+  try {
+    const raw = uni.getStorageSync(PENDING_INVITE_CTX_KEY);
+    if (raw) {
+      const parsed: PendingInviteContext = typeof raw === "string" ? JSON.parse(raw) : raw;
+      if (parsed && typeof parsed === "object") {
+        if (parsed.updated_at && Date.now() - parsed.updated_at > PENDING_INVITE_TTL_MS) {
+          uni.removeStorageSync(PENDING_INVITE_CTX_KEY);
+        } else {
+          return parsed;
+        }
+      }
+    }
+  } catch (_) {}
+  const inv = getPendingInviterUid();
+  return inv ? { inviter_uid: inv } : null;
+}
+
+export function setPendingInviteContext(partial: Partial<PendingInviteContext>) {
+  if (!partial) return;
+  const current = getStoredUser();
+  const prev = getPendingInviteContext() || {};
+  const next: PendingInviteContext = { ...prev };
+  if (partial.inviter_uid !== undefined) {
+    const cleanInv = String(partial.inviter_uid || "").trim();
+    if (cleanInv && (!current || current.id !== cleanInv)) {
+      next.inviter_uid = cleanInv;
+      uni.setStorageSync("rgm_pending_inviter_uid", cleanInv);
+    }
+  }
+  if (partial.invite_club_id !== undefined && String(partial.invite_club_id || "").trim()) {
+    next.invite_club_id = String(partial.invite_club_id).trim();
+  }
+  if (partial.invite_code !== undefined && String(partial.invite_code || "").trim()) {
+    next.invite_code = String(partial.invite_code).trim().toUpperCase();
+  }
+  if (partial.invite_org_id !== undefined && String(partial.invite_org_id || "").trim()) {
+    next.invite_org_id = String(partial.invite_org_id).trim();
+  }
+  if (partial.invite_event_id !== undefined && String(partial.invite_event_id || "").trim()) {
+    next.invite_event_id = String(partial.invite_event_id).trim();
+  }
+  if (partial.targeted_invite_token !== undefined && String(partial.targeted_invite_token || "").trim()) {
+    next.targeted_invite_token = String(partial.targeted_invite_token).trim();
+  }
+  if (partial.require_code !== undefined) {
+    next.require_code = Boolean(partial.require_code);
+  }
+  next.updated_at = Date.now();
+  try {
+    uni.setStorageSync(PENDING_INVITE_CTX_KEY, JSON.stringify(next));
+  } catch (_) {}
+}
+
+export function clearPendingInviteContext() {
+  uni.removeStorageSync(PENDING_INVITE_CTX_KEY);
+  uni.removeStorageSync("rgm_pending_inviter_uid");
+}
+
 let _inflightWechatLogin: Promise<UserProfile | null> | null = null;
 
 /**
- * Executes WeChat wx.login and syncs unique user with backend.
- * Features dual wx/uni compatibility, single-flight deduplication across concurrent cold-start callers,
- * and seamless local device fallback so UI never hangs.
+ * Executes WeChat wx.login and syncs user with backend.
+ * When solo registration is paused (403 INVITE_ONLY_REGISTRATION), never fabricates a guest profile;
+ * resolves null and surfaces the policy message cleanly.
  */
-export async function wechatLogin(forceNew = false): Promise<UserProfile | null> {
+export async function wechatLogin(
+  forceNew = false,
+  inviteOverrides?: Partial<PendingInviteContext>
+): Promise<UserProfile | null> {
   if (!forceNew && _inflightWechatLogin) {
     return _inflightWechatLogin;
   }
@@ -345,24 +435,14 @@ export async function wechatLogin(forceNew = false): Promise<UserProfile | null>
       uni.setStorageSync("rgm_client_uuid", clientUuid);
     }
 
-    const fallbackUser = (): UserProfile => {
+    const storedExistingUser = (): UserProfile | null => {
       if (!forceNew) {
         const existing = getStoredUser();
-        if (existing && existing.id) {
+        if (existing && existing.id && existing.id !== "runner_001") {
           return existing;
         }
       }
-      const uid = `u_wx_${clientUuid.substring(0, 8)}`;
-      const profile: UserProfile = {
-        id: uid,
-        display_name: `微信跑者_${clientUuid.substring(2, 6)}`,
-        avatar_url: "",
-        garmin_connected: false,
-        garmin_email: "",
-        garmin_domain: "garmin.cn",
-      };
-      // Transient in-memory guest fallback only; never poison persistent storage with "local_token"
-      return profile;
+      return null;
     };
 
     const safeResolve = (user: UserProfile | null) => {
@@ -374,21 +454,43 @@ export async function wechatLogin(forceNew = false): Promise<UserProfile | null>
 
     // Hard safety timer: guarantee resolution within 15 seconds on weak outdoor mobile networks
     const safetyTimer = setTimeout(() => {
-      console.warn("[wechatLogin] Safety timeout hit, resolving transient fallback user");
-      safeResolve(fallbackUser());
+      console.warn("[wechatLogin] Safety timeout hit");
+      safeResolve(storedExistingUser());
     }, 15000);
 
     const doBackendLogin = async (code: string) => {
       try {
-        const inviterUid = getPendingInviterUid();
+        clearLastAuthBlockedMessage();
+        const pendingCtx = getPendingInviteContext() || {};
+        const inviterUid = (inviteOverrides?.inviter_uid ?? pendingCtx.inviter_uid ?? getPendingInviterUid() ?? "").trim();
+        const inviteClubId = (inviteOverrides?.invite_club_id ?? pendingCtx.invite_club_id ?? "").trim();
+        const inviteCode = (inviteOverrides?.invite_code ?? pendingCtx.invite_code ?? "").trim().toUpperCase();
+        const inviteOrgId = (inviteOverrides?.invite_org_id ?? pendingCtx.invite_org_id ?? "").trim();
+        const inviteEventId = (inviteOverrides?.invite_event_id ?? pendingCtx.invite_event_id ?? "").trim();
+        const targetedToken = (inviteOverrides?.targeted_invite_token ?? pendingCtx.targeted_invite_token ?? "").trim();
+
         const data = await request("/api/auth/wechat/miniapp-login", "POST", {
           code: code,
           client_uuid: clientUuid,
           inviter_uid: inviterUid || undefined,
+          invite_club_id: inviteClubId || undefined,
+          invite_code: inviteCode || undefined,
+          invite_org_id: inviteOrgId || undefined,
+          invite_event_id: inviteEventId || undefined,
+          targeted_invite_token: targetedToken || undefined,
         });
-        if (inviterUid) clearPendingInviterUid();
+        if (data?.joined_club_id) {
+          try {
+            uni.setStorageSync("rgm_active_club_id", String(data.joined_club_id));
+          } catch (_) {}
+        }
+        clearPendingInviteContext();
 
-        const uid = data.uid || `user_${clientUuid.substring(0, 8)}`;
+        const uid = data.uid;
+        if (!uid) {
+          safeResolve(null);
+          return;
+        }
         const profile: UserProfile = {
           id: uid,
           display_name: data.display_name || "微信跑者",
@@ -406,6 +508,8 @@ export async function wechatLogin(forceNew = false): Promise<UserProfile | null>
           suunto_account: data.suunto_account || "",
           is_coach_or_owner: Boolean(data.is_coach_or_owner),
           is_admin: Boolean(data.is_admin),
+          joined_club_id: data.joined_club_id || null,
+          joined_club_name: data.joined_club_name || "",
         };
 
         if (data.token && data.token !== "local_token") {
@@ -414,9 +518,14 @@ export async function wechatLogin(forceNew = false): Promise<UserProfile | null>
         console.log("[wechatLogin] User session saved:", profile);
         safeResolve(profile);
       } catch (e: any) {
-        console.warn("[wechatLogin] Backend login network fallback:", e);
-        const fb = fallbackUser();
-        safeResolve(fb);
+        if (e?.statusCode === 403 || e?.code === "INVITE_ONLY_REGISTRATION") {
+          _lastAuthBlockedMessage = e?.detail || e?.message || "当前已暂停自由跑者自主注册，请通过跑团团长或教练邀请入团";
+          console.warn("[wechatLogin] Blocked by invite-only registration:", _lastAuthBlockedMessage);
+          safeResolve(null);
+          return;
+        }
+        console.warn("[wechatLogin] Backend login error:", e);
+        safeResolve(storedExistingUser());
       }
     };
 
@@ -428,7 +537,7 @@ export async function wechatLogin(forceNew = false): Promise<UserProfile | null>
         if (loginRes && loginRes.code) {
           doBackendLogin(loginRes.code);
         } else {
-          safeResolve(fallbackUser());
+          safeResolve(storedExistingUser());
         }
       },
       fail: (err: any) => {
@@ -439,13 +548,13 @@ export async function wechatLogin(forceNew = false): Promise<UserProfile | null>
               if (res && res.code) {
                 doBackendLogin(res.code);
               } else {
-                safeResolve(fallbackUser());
+                safeResolve(storedExistingUser());
               }
             },
-            fail: () => safeResolve(fallbackUser()),
+            fail: () => safeResolve(storedExistingUser()),
           });
         } else {
-          safeResolve(fallbackUser());
+          safeResolve(storedExistingUser());
         }
       },
     });
@@ -542,13 +651,25 @@ export async function authenticateWechatUser(options?: {
   nickName?: string;
   avatarUrl?: string;
   agreeTerms?: boolean;
+  inviterUid?: string;
+  inviteClubId?: string;
+  inviteCode?: string;
+  inviteOrgId?: string;
+  inviteEventId?: string;
+  targetedInviteToken?: string;
 }): Promise<UserProfile> {
   let clientUuid = uni.getStorageSync("rgm_client_uuid");
   if (!clientUuid) {
     clientUuid = "c_" + Math.random().toString(36).substring(2, 10) + Date.now().toString(36);
     uni.setStorageSync("rgm_client_uuid", clientUuid);
   }
-  const inviterUid = getPendingInviterUid();
+  const pendingCtx = getPendingInviteContext() || {};
+  const inviterUid = (options?.inviterUid ?? pendingCtx.inviter_uid ?? getPendingInviterUid() ?? "").trim();
+  const inviteClubId = (options?.inviteClubId ?? pendingCtx.invite_club_id ?? "").trim();
+  const inviteCode = (options?.inviteCode ?? pendingCtx.invite_code ?? "").trim().toUpperCase();
+  const inviteOrgId = (options?.inviteOrgId ?? pendingCtx.invite_org_id ?? "").trim();
+  const inviteEventId = (options?.inviteEventId ?? pendingCtx.invite_event_id ?? "").trim();
+  const targetedToken = (options?.targetedInviteToken ?? pendingCtx.targeted_invite_token ?? "").trim();
 
   return new Promise((resolve, reject) => {
     uni.login({
@@ -556,6 +677,7 @@ export async function authenticateWechatUser(options?: {
       timeout: 10000,
       success: async (loginRes: any) => {
         try {
+          clearLastAuthBlockedMessage();
           let data: any;
           // #ifdef APP-PLUS
           const authResult = loginRes?.authResult || {};
@@ -578,9 +700,19 @@ export async function authenticateWechatUser(options?: {
             nick_name: options?.nickName || undefined,
             avatar_url: options?.avatarUrl || undefined,
             inviter_uid: inviterUid || undefined,
+            invite_club_id: inviteClubId || undefined,
+            invite_code: inviteCode || undefined,
+            invite_org_id: inviteOrgId || undefined,
+            invite_event_id: inviteEventId || undefined,
+            targeted_invite_token: targetedToken || undefined,
           });
           // #endif
-          if (inviterUid) clearPendingInviterUid();
+          if (data?.joined_club_id) {
+            try {
+              uni.setStorageSync("rgm_active_club_id", String(data.joined_club_id));
+            } catch (_) {}
+          }
+          clearPendingInviteContext();
 
           const uid = data.uid || data.user?.id;
           const profile: UserProfile = {
@@ -600,24 +732,40 @@ export async function authenticateWechatUser(options?: {
             suunto_account: data.suunto_account || data.user?.suunto_account || "",
             is_coach_or_owner: Boolean(data.is_coach_or_owner || data.user?.is_coach_or_owner),
             is_admin: Boolean(data.is_admin || data.user?.is_admin),
+            joined_club_id: data.joined_club_id || null,
+            joined_club_name: data.joined_club_name || "",
           };
 
           setSession(data.token, profile);
           resolve(profile);
-        } catch (err) {
+        } catch (err: any) {
+          if (err?.statusCode === 403 || err?.code === "INVITE_ONLY_REGISTRATION") {
+            _lastAuthBlockedMessage = err?.detail || err?.message || "当前已暂停自由跑者自主注册，请通过跑团团长或教练邀请入团";
+          }
           reject(err);
         }
       },
       fail: async (err: any) => {
         try {
+          clearLastAuthBlockedMessage();
           const data = await request("/api/auth/wechat/miniapp-login", "POST", {
             code: "",
             client_uuid: clientUuid,
             nick_name: options?.nickName || undefined,
             avatar_url: options?.avatarUrl || undefined,
             inviter_uid: inviterUid || undefined,
+            invite_club_id: inviteClubId || undefined,
+            invite_code: inviteCode || undefined,
+            invite_org_id: inviteOrgId || undefined,
+            invite_event_id: inviteEventId || undefined,
+            targeted_invite_token: targetedToken || undefined,
           });
-          if (inviterUid) clearPendingInviterUid();
+          if (data?.joined_club_id) {
+            try {
+              uni.setStorageSync("rgm_active_club_id", String(data.joined_club_id));
+            } catch (_) {}
+          }
+          clearPendingInviteContext();
           const uid = data.uid || data.user?.id;
           const profile: UserProfile = {
             id: uid,
@@ -636,10 +784,15 @@ export async function authenticateWechatUser(options?: {
             suunto_account: data.suunto_account || data.user?.suunto_account || "",
             is_coach_or_owner: Boolean(data.is_coach_or_owner || data.user?.is_coach_or_owner),
             is_admin: Boolean(data.is_admin || data.user?.is_admin),
+            joined_club_id: data.joined_club_id || null,
+            joined_club_name: data.joined_club_name || "",
           };
           setSession(data.token, profile);
           resolve(profile);
-        } catch (e) {
+        } catch (e: any) {
+          if (e?.statusCode === 403 || e?.code === "INVITE_ONLY_REGISTRATION") {
+            _lastAuthBlockedMessage = e?.detail || e?.message || "当前已暂停自由跑者自主注册，请通过跑团团长或教练邀请入团";
+          }
           reject(e);
         }
       },
@@ -826,7 +979,10 @@ export async function confirmWebQrLogin(sceneId: string, displayName?: string, a
     });
   } catch (err: any) {
     if (String(err?.message || "").includes("Unauthorized")) {
-      const freshUser = await wechatLogin();
+      const freshUser = await silentCheckExistingWechatUser();
+      if (!freshUser) {
+        throw err;
+      }
       const retryCode = !getToken() ? await fetchWxCode() : "";
       return request("/api/auth/wechat/web-qr/confirm", "POST", {
         scene_id: sceneId,

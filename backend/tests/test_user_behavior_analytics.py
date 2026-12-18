@@ -460,9 +460,22 @@ def test_weekly_goal_lock_preserved_on_dashboard_and_independent_monthly_preserv
 
 
 def test_default_placeholder_nickname_is_upgraded_on_relogin():
-    fake_openid = f"o_test_nick_fix_{int(time.time() * 1000)}"
+    ts = int(time.time() * 1000)
+    owner_uid = f"u_nick_owner_{ts}"
+    LocalStore.upsert_profile(owner_uid, {"display_name": "测试团长"})
+    club = LocalStore.create_club(
+        owner_id=owner_uid,
+        name=f"昵称测试跑团_{ts}",
+        description="test",
+        city="上海",
+        join_mode="free",
+    )
+    fake_openid = f"o_test_nick_fix_{ts}"
     with patch("routers.auth.wechat_client.code_to_session", return_value={"openid": fake_openid}):
-        r1 = client.post("/api/auth/wechat/miniapp-login", json={"code": "mock_wx_code_1"})
+        r1 = client.post(
+            "/api/auth/wechat/miniapp-login",
+            json={"code": "mock_wx_code_1", "invite_club_id": club["id"], "inviter_uid": owner_uid},
+        )
         assert r1.status_code == 200
         u1 = r1.json()
         assert u1["display_name"].startswith("跑者_")

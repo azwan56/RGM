@@ -48,6 +48,7 @@ export default function AuthModal({ open, onClose, initialTab = "watch" }: AuthM
   const [isSignUp, setIsSignUp] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [inviteCode, setInviteCode] = useState("");
 
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
@@ -99,9 +100,11 @@ export default function AuthModal({ open, onClose, initialTab = "watch" }: AuthM
 
     try {
       if (isSignUp) {
+        const cleanCode = inviteCode.trim().toUpperCase();
         const { error } = await supabase.auth.signUp({
           email,
           password,
+          options: cleanCode ? { data: { invite_code: cleanCode } } : undefined,
         });
         if (error) throw error;
         onClose();
@@ -147,7 +150,7 @@ export default function AuthModal({ open, onClose, initialTab = "watch" }: AuthM
             {tab === "email" && isSignUp ? "注册万跑团账号" : "登录万跑团"}
           </h2>
           <p className="text-xs text-zinc-400 mt-1">
-            支持高驰手机号 / 佳明账号直接登录，与微信小程序数据实时互通
+            支持已入团跑友微信扫码、手表直连与微信小程序数据实时互通 · 新跑友需团长/教练邀请入团
           </p>
         </div>
 
@@ -391,6 +394,20 @@ export default function AuthModal({ open, onClose, initialTab = "watch" }: AuthM
                 />
               </div>
             </div>
+
+            {isSignUp && (
+              <div>
+                <label className="block text-xs font-medium text-zinc-400 mb-1.5">跑团邀请码（新跑友入团）</label>
+                <input
+                  type="text"
+                  maxLength={24}
+                  value={inviteCode}
+                  onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
+                  placeholder="输入团长/教练提供的跑团邀请码（可选）"
+                  className="w-full px-3.5 py-2.5 bg-white/5 border border-white/10 rounded-xl text-sm text-white placeholder:text-zinc-600 focus:outline-none focus:border-[#FC4C02] transition-all"
+                />
+              </div>
+            )}
 
             <button
               type="submit"

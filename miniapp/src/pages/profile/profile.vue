@@ -34,7 +34,7 @@
           <view class="p3-id-meta">
             <text class="p3-name">{{ profile?.display_name || user?.display_name || "微信跑者" }}</text>
             <text class="p3-sub-line">
-              {{ userClub?.name ? `${userClub.name}${userClubs.length > 1 ? ` 等${userClubs.length}团` : ''}` : '自由跑者 · 点击编辑名片' }}
+              {{ userClub?.name ? `${userClub.name}${userClubs.length > 1 ? ` 等${userClubs.length}团` : ''}` : '暂未入团 · 点击编辑名片' }}
             </text>
           </view>
           <text class="p3-edit-hint">编辑 ›</text>
@@ -2236,7 +2236,7 @@
                 :class="{ active: authTab === 'wechat' }"
                 @click="authTab = 'wechat'"
               >
-                <text>新跑者微信授权</text>
+                <text>受邀入团 / 微信登录</text>
               </view>
               <view
                 class="auth-tab-item"
@@ -2250,7 +2250,22 @@
             <!-- 模式 1: 微信独立授权登录 -->
             <view v-if="authTab === 'wechat'" class="auth-flow-box">
               <view class="auth-intro-box">
-                <text class="auth-intro-title">🛡️ 微信授权登录</text>
+                <text class="auth-intro-title">🔒 仅限跑团团长 / 教练受邀入团</text>
+                <text class="auth-intro-desc">
+                  当前已暂停自由跑者自主注册。新跑友请扫描跑团团长/教练专属邀请卡，或下方填入跑团邀请码完成注册并自动入团；老跑友可直接微信登录或切换手表账号登录。
+                </text>
+              </view>
+
+              <view class="nickname-input-box" style="margin-bottom: 20rpx;">
+                <text class="field-label">跑团邀请码（新跑友必填 · 向团长/教练索取）</text>
+                <input
+                  type="text"
+                  class="large-input"
+                  v-model="authInviteCode"
+                  maxlength="24"
+                  placeholder="输入跑团邀请码（老用户直接登录可留空）"
+                  placeholder-class="placeholder-style"
+                />
               </view>
 
               <!-- 微信原生头像与微信昵称快捷获取 -->
@@ -2301,7 +2316,7 @@
                 :loading="confirmingLogin"
                 @click="doConfirmLogin"
               >
-                🟢 授权并创建新跑者身份
+                🟢 微信登录 / 凭邀请码入团
               </button>
 
               <!-- #ifdef APP-PLUS -->
@@ -3376,6 +3391,8 @@ import {
   getStoredUser,
   clearSession,
   authenticateWechatUser,
+  silentCheckExistingWechatUser,
+  getPendingInviteContext,
   authenticateAppleUser,
   deviceLogin,
   uploadAvatarFile,
@@ -4038,6 +4055,7 @@ const deviceMfaCode = ref("");
 const deviceMfaHint = ref("");
 const runnerNickName = ref("");
 const runnerAvatar = ref("");
+const authInviteCode = ref("");
 const recentAccounts = ref<any[]>([]);
 const agreedTerms = ref(false);
 const confirmingLogin = ref(false);
@@ -4423,6 +4441,10 @@ function onNicknameInput(e: any) {
 }
 
 function openAuthModal() {
+  const ctx = getPendingInviteContext();
+  if (ctx?.invite_code && !authInviteCode.value.trim()) {
+    authInviteCode.value = String(ctx.invite_code).toUpperCase();
+  }
   showAuthModal.value = true;
 }
 
@@ -4459,16 +4481,24 @@ async function doConfirmLogin() {
   confirmingLogin.value = true;
   uni.showLoading({ title: "安全授权登录中...", mask: true });
   try {
+    const cleanCode = authInviteCode.value.trim().toUpperCase();
     const logged = await authenticateWechatUser({
       nickName: runnerNickName.value.trim() || undefined,
       avatarUrl: runnerAvatar.value.trim() || undefined,
       agreeTerms: true,
+      inviteCode: cleanCode || undefined,
     });
     user.value = logged;
     recordRecentUser(logged);
     showAuthModal.value = false;
     uni.hideLoading();
-    uni.showToast({ title: "微信登录成功 🎉", icon: "success", duration: 2000 });
+    uni.showToast({
+      title: logged?.joined_club_name
+        ? `已注册并加入【${logged.joined_club_name}】`
+        : "微信登录成功 🎉",
+      icon: "success",
+      duration: 2400,
+    });
 
     if (runnerAvatar.value && logged?.id && (runnerAvatar.value.startsWith("wxfile://") || runnerAvatar.value.includes("tmp"))) {
       uploadAvatarFile(logged.id, runnerAvatar.value).then((permUrl) => {
@@ -4484,9 +4514,11 @@ async function doConfirmLogin() {
     await loadProfileData();
   } catch (err: any) {
     uni.hideLoading();
+    const isInviteBlocked = err?.statusCode === 403 || err?.code === "INVITE_ONLY_REGISTRATION";
     uni.showModal({
-      title: "登录失败",
-      content: err.message || "微信授权失败，请稍后重试",
+      title: isInviteBlocked ? "需团长/教练邀请" : "登录失败",
+      content: err?.detail || err?.message || "微信授权失败，请稍后重试",
+      confirmText: "知道了",
       showCancel: false,
     });
   } finally {
@@ -4605,15 +4637,18 @@ async function loadProfileData() {
   user.value = getStoredUser();
   if (!user.value || !user.value.id) {
     try {
-      const logged = await authenticateWechatUser();
-      if (logged && logged.id) {
-        user.value = logged;
+      const existing = await silentCheckExistingWechatUser();
+      if (existing && existing.id) {
+        user.value = existing;
       }
     } catch (e) {
-      console.warn("Silent login fallback in profile:", e);
+      console.warn("Silent existing user check in profile:", e);
     }
   }
-  if (!user.value || !user.value.id) return;
+  if (!user.value || !user.value.id) {
+    openAuthModal();
+    return;
+  }
   const uid = user.value.id;
 
   try {

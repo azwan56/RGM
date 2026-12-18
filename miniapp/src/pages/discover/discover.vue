@@ -148,7 +148,7 @@
 import { computed, ref } from "vue";
 import { onLoad, onShow, onPullDownRefresh } from "@dcloudio/uni-app";
 import { currentTheme, themeClass, applySystemTheme } from "../../utils/theme";
-import { getStoredUser, request, resolveAssetUrl, wechatLogin } from "../../utils/api";
+import { getStoredUser, request, resolveAssetUrl, silentCheckExistingWechatUser } from "../../utils/api";
 
 const DEFAULT_CITIES = [
   "上海", "北京", "深圳", "广州", "杭州", "南京", "成都", "武汉",
@@ -237,8 +237,11 @@ async function loadCandidates() {
   loading.value = true;
   try {
     let u = getStoredUser();
-    if (!u) u = await wechatLogin();
-    if (!u?.id) return;
+    if (!u) u = await silentCheckExistingWechatUser();
+    if (!u?.id) {
+      uni.showToast({ title: "请先通过团长/教练邀请入团后使用", icon: "none" });
+      return;
+    }
     const qs: string[] = [`viewer_uid=${encodeURIComponent(u.id)}`, `scope=${scope.value}`, `limit=40`];
     if (ageGroup.value) qs.push(`age_group=${encodeURIComponent(ageGroup.value)}`);
     if (gender.value) qs.push(`gender=${encodeURIComponent(gender.value)}`);

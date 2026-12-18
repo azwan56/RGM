@@ -641,7 +641,7 @@
               :class="{ active: authTab === 'wechat' }"
               @click="authTab = 'wechat'"
             >
-              <text>新跑者微信授权</text>
+              <text>受邀入团 / 微信登录</text>
             </view>
             <view
               class="auth-tab-item"
@@ -655,10 +655,23 @@
           <!-- 模式 1: 微信授权登录 -->
           <view v-if="authTab === 'wechat'" class="auth-flow-box">
             <view class="auth-intro-box">
-              <text class="auth-intro-title">🛡️ 微信授权安全登录</text>
+              <text class="auth-intro-title">🔒 仅限跑团团长 / 教练受邀入团</text>
               <text class="auth-intro-desc">
-                系统将使用您当前的微信账号建立专属独立跑者档案。每个微信号独立隔离，绝不混淆他人数据。
+                当前已暂停自由跑者自主注册。新跑友请扫描跑团团长/教练专属邀请卡，或下方填入跑团邀请码完成注册并自动入团；老跑友可直接微信登录或切换手表账号登录。
               </text>
+            </view>
+
+            <!-- 跑团邀请码输入框（新跑友必填，老用户可留空） -->
+            <view class="nickname-input-box" style="margin-bottom: 20rpx;">
+              <text class="field-label">跑团邀请码（新跑友必填 · 向团长/教练索取）</text>
+              <input
+                type="text"
+                class="large-input"
+                v-model="authInviteCode"
+                maxlength="24"
+                placeholder="输入跑团邀请码（老用户直接登录可留空）"
+                placeholder-class="placeholder-style"
+              />
             </view>
 
             <!-- 微信原生头像与微信昵称快捷获取 -->
@@ -709,7 +722,7 @@
               :loading="confirmingLogin"
               @click="doConfirmLogin"
             >
-              🟢 微信一键授权安全登录
+              🟢 微信登录 / 凭邀请码入团
             </button>
           </view>
 
@@ -1357,6 +1370,8 @@ import {
   request,
   getStoredUser,
   authenticateWechatUser,
+  silentCheckExistingWechatUser,
+  getPendingInviteContext,
   deviceLogin,
   uploadAvatarFile,
   chooseAndImportTrackFile,
@@ -1688,6 +1703,7 @@ const deviceMfaCode = ref("");
 const deviceMfaHint = ref("");
 const runnerNickName = ref("");
 const runnerAvatar = ref("");
+const authInviteCode = ref("");
 const agreedTerms = ref(false);
 const confirmingLogin = ref(false);
 
@@ -3330,6 +3346,10 @@ function onNicknameInput(e: any) {
 }
 
 function openAuthModal() {
+  const ctx = getPendingInviteContext();
+  if (ctx?.invite_code && !authInviteCode.value.trim()) {
+    authInviteCode.value = String(ctx.invite_code).toUpperCase();
+  }
   showAuthModal.value = true;
 }
 
@@ -3367,16 +3387,24 @@ async function doConfirmLogin() {
   confirmingLogin.value = true;
   uni.showLoading({ title: "安全授权登录中...", mask: true });
   try {
+    const cleanCode = authInviteCode.value.trim().toUpperCase();
     const logged = await authenticateWechatUser({
       nickName: runnerNickName.value.trim() || undefined,
       avatarUrl: runnerAvatar.value.trim() || undefined,
       agreeTerms: true,
+      inviteCode: cleanCode || undefined,
     });
     user.value = logged;
     recordRecentUser(logged);
     showAuthModal.value = false;
     uni.hideLoading();
-    uni.showToast({ title: "微信登录成功 🎉", icon: "success", duration: 2000 });
+    uni.showToast({
+      title: logged?.joined_club_name
+        ? `已注册并加入【${logged.joined_club_name}】`
+        : "微信登录成功 🎉",
+      icon: "success",
+      duration: 2400,
+    });
 
     if (runnerAvatar.value && logged?.id && (runnerAvatar.value.startsWith("wxfile://") || runnerAvatar.value.includes("tmp"))) {
       uploadAvatarFile(logged.id, runnerAvatar.value).then((permUrl) => {
@@ -3392,9 +3420,11 @@ async function doConfirmLogin() {
     await loadDashboard();
   } catch (err: any) {
     uni.hideLoading();
+    const isInviteBlocked = err?.statusCode === 403 || err?.code === "INVITE_ONLY_REGISTRATION";
     uni.showModal({
-      title: "登录失败",
-      content: err.message || "微信授权失败，请稍后重试",
+      title: isInviteBlocked ? "需团长/教练邀请" : "登录失败",
+      content: err?.detail || err?.message || "微信授权失败，请稍后重试",
+      confirmText: "知道了",
       showCancel: false,
     });
   } finally {
@@ -3456,17 +3486,17 @@ async function loadDashboard() {
   user.value = getStoredUser();
   if (!user.value || !user.value.id) {
     try {
-      const logged = await authenticateWechatUser();
-      if (logged && logged.id) {
-        user.value = logged;
+      const existing = await silentCheckExistingWechatUser();
+      if (existing && existing.id) {
+        user.value = existing;
       }
     } catch (e) {
-      console.warn("Silent login fallback:", e);
+      console.warn("Silent existing user check:", e);
     }
   }
   if (!user.value || !user.value.id) {
     openAuthModal();
-    return;
+    return false;
   }
   const uid = user.value.id;
 

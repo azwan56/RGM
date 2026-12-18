@@ -25,9 +25,15 @@ _INSECURE_JWT_SECRETS = {
 }
 
 
+def is_solo_registration_paused() -> bool:
+    """Returns True when self-registration as a solo runner is paused (leader-invite only)."""
+    return os.getenv("RGM_PAUSE_SOLO_REGISTRATION", "1").strip().lower() not in ("0", "false", "no")
+
+
 class Settings:
     ENVIRONMENT: str = os.getenv("ENVIRONMENT", "development")
     PORT: int = int(os.getenv("PORT", "8000"))
+    PAUSE_SOLO_REGISTRATION: bool = is_solo_registration_paused()
     SECRET_KEY: str = os.getenv("SECRET_KEY", "rgm-cn-secret-encryption-key-32ch!")
     CORS_ORIGINS: str = os.getenv(
         "CORS_ORIGINS",

@@ -37,6 +37,7 @@ export default function AuthCockpitPanel({
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [inviteCode, setInviteCode] = useState("");
   const [isSignUp, setIsSignUp] = useState(false);
 
   const [loading, setLoading] = useState(false);
@@ -88,7 +89,12 @@ export default function AuthCockpitPanel({
     setErrorMsg("");
     try {
       if (isSignUp) {
-        const { error } = await supabase.auth.signUp({ email, password });
+        const cleanCode = inviteCode.trim().toUpperCase();
+        const { error } = await supabase.auth.signUp({
+          email,
+          password,
+          options: cleanCode ? { data: { invite_code: cleanCode } } : undefined,
+        });
         if (error) throw error;
       } else {
         const { error } = await supabase.auth.signInWithPassword({ email, password });
@@ -110,7 +116,7 @@ export default function AuthCockpitPanel({
             {tab === "email" && isSignUp ? "创建万跑团账号" : "登录万跑团工作台"}
           </h2>
           <p className="text-xs text-[var(--rgm-text-muted)]">
-            免注册 · 使用微信扫码或运动手表账号直连即刻同步
+            支持已入团跑友微信扫码、手表直连或邮箱登录 · 新跑友需团长/教练邀请入团
           </p>
         </div>
       )}
@@ -379,22 +385,38 @@ export default function AuthCockpitPanel({
             </div>
           </div>
 
-          <div>
-            <label className="text-xs text-[var(--rgm-text-2)] block mb-1.5 font-semibold">
-              密码
-            </label>
-            <div className="relative">
-              <Lock className="w-4 h-4 text-[var(--rgm-text-muted)] absolute left-3.5 top-3" />
+            <div>
+              <label className="text-xs text-[var(--rgm-text-2)] block mb-1.5 font-semibold">
+                密码
+              </label>
+              <div className="relative">
+                <Lock className="w-4 h-4 text-[var(--rgm-text-muted)] absolute left-3.5 top-3" />
+                <input
+                  type="password"
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder={isSignUp ? "至少 6 位字符" : "输入登录密码或手表密码"}
+                  className="w-full bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] rounded-xl pl-10 pr-3.5 py-2.5 text-sm text-[var(--rgm-text)] focus:outline-none focus:border-[#FC4C02]"
+                />
+              </div>
+            </div>
+
+          {isSignUp && (
+            <div>
+              <label className="text-xs text-[var(--rgm-text-2)] block mb-1.5 font-semibold">
+                跑团邀请码（新跑友入团）
+              </label>
               <input
-                type="password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder={isSignUp ? "至少 6 位字符" : "输入登录密码或手表密码"}
-                className="w-full bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] rounded-xl pl-10 pr-3.5 py-2.5 text-sm text-[var(--rgm-text)] focus:outline-none focus:border-[#FC4C02]"
+                type="text"
+                maxLength={24}
+                value={inviteCode}
+                onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
+                placeholder="输入团长/教练提供的跑团邀请码（可选）"
+                className="w-full bg-[var(--rgm-card-2)] border border-[var(--rgm-border)] rounded-xl px-3.5 py-2.5 text-sm text-[var(--rgm-text)] focus:outline-none focus:border-[#FC4C02]"
               />
             </div>
-          </div>
+          )}
 
           <button
             type="submit"

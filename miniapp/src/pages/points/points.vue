@@ -233,7 +233,7 @@ import { onLoad, onShow, onPullDownRefresh, onShareAppMessage } from "@dcloudio/
 import {
   request,
   getStoredUser,
-  wechatLogin,
+  silentCheckExistingWechatUser,
   resolveAssetUrl,
 } from "../../utils/api";
 import { themeClass, currentTheme, applySystemTheme } from "../../utils/theme";
@@ -327,10 +327,10 @@ async function resolveUid(): Promise<string> {
     return u.id;
   }
   try {
-    const res = await wechatLogin();
-    if (res?.user?.id) {
-      currentUid.value = res.user.id;
-      return res.user.id;
+    const existing = await silentCheckExistingWechatUser();
+    if (existing?.id) {
+      currentUid.value = existing.id;
+      return existing.id;
     }
   } catch {}
   return u?.id || "";

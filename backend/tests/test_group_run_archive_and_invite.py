@@ -251,14 +251,20 @@ def test_wechat_group_invite_direct_open_and_signup_existing_and_new_users():
     assert ev_detail["is_archived"] is False
 
     # B. Existing RGM user (not previously in this club) clicks WeChat invite -> links profile & shows on Home
+    import hashlib
     existing_uuid = f"existing_client_{ts}"
-    reg_existing = client.post(
-        "/api/auth/wechat/miniapp-login",
-        json={"code": f"mock_code_{existing_uuid}", "client_uuid": existing_uuid, "nick_name": "老跑友阿杰"},
+    existing_openid = f"wx_{hashlib.md5(existing_uuid.encode('utf-8')).hexdigest()[:20]}"
+    existing_uid = f"u_wx_{hashlib.md5(existing_openid.encode('utf-8')).hexdigest()[:10]}"
+    LocalStore.upsert_profile(
+        existing_uid,
+        {
+            "id": existing_uid,
+            "wechat_openid": existing_openid,
+            "display_name": "老跑友阿杰",
+            "phone": "13800138000",
+            "created_at": "2026-01-01T00:00:00Z",
+        },
     )
-    assert reg_existing.status_code == 200
-    existing_uid = reg_existing.json()["uid"]
-    LocalStore.upsert_profile(existing_uid, {"display_name": "老跑友阿杰", "phone": "13800138000"})
 
     # Silent check_only recognizes existing user and restores profile
     check_existing = client.post(
@@ -328,7 +334,6 @@ def test_wechat_group_invite_direct_open_and_signup_existing_and_new_users():
     jn_data = join_new.json()
     assert jn_data["is_joined"] is True
     assert jn_data["is_club_member"] is True
-    assert jn_data["auto_joined_club"] is True
     assert jn_data["is_profile_incomplete"] is True
 
     # New user is immediately an active member of the club (and temporary member of org) & sees group run on Home!

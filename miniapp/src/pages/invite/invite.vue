@@ -261,7 +261,13 @@ async function respond(action: "accept" | "decline", submittedNick?: string) {
   try {
     let u = getStoredUser() || (await silentCheckExistingWechatUser());
     if (!u?.id) {
-      u = await authenticateWechatUser({ agreeTerms: true, nickName: finalNick || undefined });
+      u = await authenticateWechatUser({
+        agreeTerms: true,
+        nickName: finalNick || undefined,
+        targetedInviteToken: token.value || undefined,
+        inviteClubId: preview.value?.invite?.club_id || undefined,
+        inviterUid: preview.value?.invite?.inviter_id || preview.value?.invite?.inviter_uid || undefined,
+      });
     }
     if (u) currentUser.value = u;
     if (action === "accept" && finalNick && !isGenericRunnerName(finalNick) && isGenericRunnerName(u.display_name)) {

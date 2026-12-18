@@ -391,8 +391,9 @@ import {
   request,
   resolveAssetUrl,
   setActiveClubId,
+  authenticateWechatUser,
   setSession,
-  wechatLogin,
+  silentCheckExistingWechatUser,
 } from "../../utils/api";
 
 const viewMode = ref<"plaza" | "studio" | "coach_studio">("plaza");
@@ -484,7 +485,7 @@ onShow(() => {
 
 onLoad(async (opts?: any) => {
   let u = getStoredUser();
-  if (!u) u = await wechatLogin();
+  if (!u) u = await silentCheckExistingWechatUser();
   if (opts?.mode === "studio" && opts?.club_id) {
     await openClubStudio(opts.club_id);
   } else if (opts?.mode === "coach_studio") {
@@ -604,10 +605,18 @@ async function handleJoinClubClick(rawClub: any) {
 
   let u = getStoredUser();
   if (!u?.id) {
-    u = await wechatLogin();
+    u = await silentCheckExistingWechatUser();
   }
   if (!u?.id) {
-    uni.showToast({ title: "请先登录后加入跑团", icon: "none" });
+    uni.showModal({
+      title: "需团长/教练邀请",
+      content: "当前已暂停自由跑者自主注册，请通过跑团团长/教练的邀请卡或凭跑团邀请码加入跑团。",
+      confirmText: "去首页",
+      cancelText: "取消",
+      success: (sm) => {
+        if (sm.confirm) uni.switchTab({ url: "/pages/index/index" });
+      },
+    });
     return;
   }
 
@@ -666,9 +675,19 @@ async function submitJoinClubModal(e?: any) {
 
 async function executeJoinClub(clubId: string, inviteCode?: string, displayName?: string): Promise<boolean> {
   let u = getStoredUser();
-  if (!u?.id) u = await wechatLogin();
+  if (!u?.id) u = await silentCheckExistingWechatUser();
+  if (!u?.id && inviteCode) {
+    try {
+      u = await authenticateWechatUser({
+        nickName: displayName || undefined,
+        agreeTerms: true,
+        inviteClubId: clubId,
+        inviteCode,
+      });
+    } catch (_) {}
+  }
   if (!u?.id) {
-    uni.showToast({ title: "登录中，请稍后重试", icon: "none" });
+    uni.showToast({ title: "请先凭团长/教练邀请入团", icon: "none" });
     return false;
   }
   joiningClubId.value = clubId;

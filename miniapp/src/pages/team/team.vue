@@ -1006,7 +1006,7 @@
         <view class="d1-hero-top">
           <view class="d1-hero-titles">
             <text class="d1-hero-title">跑团与训练伙伴</text>
-            <text class="d1-hero-sub">加入跑团与队友合练，或保持自由跑者独立训练</text>
+            <text class="d1-hero-sub">通过跑团团长/教练邀请码或专属邀请卡加入跑团，与队友科学合练</text>
           </view>
           <view class="t3-role-pill is-brand" @click="openCreateClubModal">
             <text class="t3-role-pill-txt">+ 自建跑团</text>
@@ -2440,7 +2440,7 @@
                       <text class="invite-inviter-fallback-txt">{{ (invitedByName || (invitedByIsOwner ? '长' : '跑')).slice(0, 1) }}</text>
                     </view>
                     <text class="invite-sched-txt">
-                      {{ invitedByIsOwner ? (invitedByName ? `👋 团长【${invitedByName}】诚邀您加入` : '👋 跑团团长诚邀您加入') : (invitedByName ? `👋 跑友【${invitedByName}】诚邀您加入` : '👋 诚邀您加入跑团') }}
+                      {{ invitedByIsOwner ? (invitedByName ? `👋 团长【${invitedByName}】诚邀您加入` : '👋 跑团团长诚邀您加入') : (invitedByIsCoach ? (invitedByName ? `👋 教练【${invitedByName}】诚邀您加入` : '👋 跑团教练诚邀您加入') : (invitedByName ? `👋 跑友【${invitedByName}】诚邀您加入` : '👋 诚邀您加入跑团')) }}
                     </text>
                   </view>
                   <text class="invite-club-name">{{ invitedClubInfo?.name }}</text>
@@ -2495,19 +2495,19 @@
 
             <!-- 受邀直通状态 / 需输邀请码输入区 -->
             <view v-if="invitedClubRequireCode" class="invite-code-req-box">
-              <text class="icr-label">🔐 请输入跑团邀请码</text>
+              <text class="icr-label">🔐 {{ !user?.id && !invitedCanRegisterNewUser ? '新跑友需输入跑团邀请码（仅限团长/教练邀请注册）' : '请输入跑团邀请码' }}</text>
               <input
                 class="icr-input"
                 name="club_invite_code"
                 v-model="invitedClubCode"
-                placeholder="输入跑团邀请码（向团长/队员索取）"
+                placeholder="输入跑团邀请码（向团长/教练索取）"
                 maxlength="24"
               />
             </view>
             <view v-else class="invite-status-strip">
               <text class="iss-icon">✓</text>
               <view class="iss-text-col">
-                <text class="iss-title">{{ invitedClubOneClick ? '受邀直达 · 一键入团' : '自由入团' }}</text>
+                <text class="iss-title">{{ invitedClubOneClick ? '团长/教练受邀直达 · 一键注册并入团' : '受邀入团' }}</text>
               </view>
             </view>
 
@@ -5402,8 +5402,10 @@ import {
   uploadAvatarFile,
   getStoredUser,
   checkAndAutoLogin,
-  wechatLogin,
+  silentCheckExistingWechatUser,
+  authenticateWechatUser,
   setPendingInviterUid,
+  setPendingInviteContext,
   UserProfile,
   getActiveClubId,
   setActiveClubId,
@@ -5451,6 +5453,8 @@ const invitedByUid = ref("");
 const invitedByName = ref("");
 const invitedByAvatar = ref("");
 const invitedByIsOwner = ref(false);
+const invitedByIsCoach = ref(false);
+const invitedCanRegisterNewUser = ref(true);
 const invitedClubOneClick = ref(false);
 const invitedClubRequireCode = ref(false);
 const invitedCoverError = ref(false);
@@ -6332,7 +6336,7 @@ const createClubForm = ref({
 async function fetchCreationEligibility() {
   let u = user.value || getStoredUser();
   if (!u) {
-    u = await wechatLogin();
+    u = await silentCheckExistingWechatUser();
     user.value = u;
   }
   const uid = u?.id;
@@ -7926,7 +7930,7 @@ const filteredMembers = computed(() => {
 async function loadClubData(preferredClubId?: string) {
   user.value = getStoredUser();
   if (!user.value) {
-    user.value = await checkAndAutoLogin();
+    user.value = await silentCheckExistingWechatUser();
   }
   if (!user.value || !user.value.id) return;
   const uid = user.value.id;
@@ -8156,14 +8160,38 @@ async function submitClubCodeJoin(e?: any) {
 async function handleJoinClubDirect(clubId: string, inviteCode?: string) {
   let u = user.value || getStoredUser();
   if (!u?.id) {
-    u = await wechatLogin();
+    u = await silentCheckExistingWechatUser();
+  }
+  if (!u?.id && inviteCode) {
+    try {
+      u = await authenticateWechatUser({
+        nickName: joinRunnerNickname.value.trim() || undefined,
+        avatarUrl: joinRunnerAvatar.value || undefined,
+        agreeTerms: true,
+        inviteClubId: clubId,
+        inviteCode,
+      });
+    } catch (authErr: any) {
+      uni.showModal({
+        title: "需团长/教练邀请",
+        content: authErr?.detail || authErr?.message || "当前仅限通过跑团团长/教练邀请入团",
+        confirmText: "知道了",
+        showCancel: false,
+      });
+      return;
+    }
   }
   if (u?.id) {
     user.value = u;
   }
   const uid = u?.id;
   if (!uid) {
-    uni.showToast({ title: "登录中，请稍后重试", icon: "none" });
+    uni.showModal({
+      title: "需团长/教练邀请",
+      content: "当前已暂停自由跑者自主注册，请通过跑团团长/教练邀请卡或输入跑团邀请码入团。",
+      confirmText: "知道了",
+      showCancel: false,
+    });
     return;
   }
   joiningClubId.value = clubId;
@@ -9787,6 +9815,8 @@ function closeClubInviteModal() {
   invitedByName.value = "";
   invitedByAvatar.value = "";
   invitedByIsOwner.value = false;
+  invitedByIsCoach.value = false;
+  invitedCanRegisterNewUser.value = true;
   invitedClubRequireCode.value = false;
   invitedCoverError.value = false;
   joinNickError.value = "";
@@ -9795,18 +9825,6 @@ function closeClubInviteModal() {
 
 async function handleAcceptClubInvite(e?: any) {
   if (!invitedClubInfo.value) return;
-  let u = user.value || getStoredUser() || checkAndAutoLogin();
-  if (!u?.id) {
-    u = await wechatLogin();
-  }
-  if (u?.id) {
-    user.value = u;
-  }
-  const uid = u?.id;
-  if (!uid) {
-    uni.showToast({ title: "登录中，请稍后重试", icon: "none" });
-    return;
-  }
   // 原生 <form @submit> 直接读取微信 type="nickname" 的值，彻底解决 iOS 未 blur 时 v-model 为空的问题
   const finalNick = extractSubmittedNickname(e);
   if (needsWechatNickname.value && isGenericRunnerName(finalNick)) {
@@ -9825,6 +9843,26 @@ async function handleAcceptClubInvite(e?: any) {
 
   acceptingClubInvite.value = true;
   try {
+    let u = user.value || getStoredUser() || (await silentCheckExistingWechatUser());
+    if (!u?.id) {
+      u = await authenticateWechatUser({
+        nickName: finalNick || undefined,
+        avatarUrl: joinRunnerAvatar.value || undefined,
+        agreeTerms: true,
+        inviteClubId: targetClub.id,
+        inviteCode: submittedCode || undefined,
+        inviterUid: invitedByUid.value || undefined,
+      });
+    }
+    if (u?.id) {
+      user.value = u;
+    }
+    const uid = u?.id;
+    if (!uid) {
+      uni.showToast({ title: "授权未完成，请重试", icon: "none" });
+      return;
+    }
+
     const res = await request("/api/team/join-club", "POST", {
       user_id: uid,
       club_id: targetClub.id,
@@ -9849,7 +9887,7 @@ async function handleAcceptClubInvite(e?: any) {
       }
     }
   } catch (e: any) {
-    const msg = e?.message || e?.data?.detail || e?.detail || "加入跑团失败";
+    const msg = e?.detail || e?.message || e?.data?.detail || "加入跑团失败";
     if (String(msg).includes("补填期限")) {
       closeClubInviteModal();
       uni.showModal({
@@ -9866,8 +9904,9 @@ async function handleAcceptClubInvite(e?: any) {
       });
     } else {
       uni.showModal({
-        title: "入团提示",
+        title: e?.code === "INVITE_ONLY_REGISTRATION" || e?.statusCode === 403 ? "需团长/教练邀请" : "入团提示",
         content: String(msg),
+        confirmText: "知道了",
         showCancel: false
       });
     }
@@ -9877,18 +9916,6 @@ async function handleAcceptClubInvite(e?: any) {
 }
 
 async function handleJoinClub(e?: any) {
-  let u = user.value || getStoredUser();
-  if (!u?.id) {
-    u = await wechatLogin();
-  }
-  if (u?.id) {
-    user.value = u;
-  }
-  const uid = u?.id;
-  if (!uid) {
-    uni.showToast({ title: "登录中，请稍后重试", icon: "none" });
-    return;
-  }
   const finalNick = extractSubmittedNickname(e);
   if (needsWechatNickname.value && isGenericRunnerName(finalNick)) {
     triggerJoinNickFocus("请点击上方昵称框，一键选用您的微信昵称（不能为默认代号）");
@@ -9901,11 +9928,29 @@ async function handleJoinClub(e?: any) {
     uni.showToast({ title: "请输入邀请码", icon: "none" });
     return;
   }
+  const cleanCode = inviteCodeInput.value.trim().toUpperCase();
   joiningClub.value = true;
   try {
+    let u = user.value || getStoredUser() || (await silentCheckExistingWechatUser());
+    if (!u?.id) {
+      u = await authenticateWechatUser({
+        nickName: finalNick || undefined,
+        avatarUrl: joinRunnerAvatar.value || undefined,
+        agreeTerms: true,
+        inviteCode: cleanCode,
+      });
+    }
+    if (u?.id) {
+      user.value = u;
+    }
+    const uid = u?.id;
+    if (!uid) {
+      uni.showToast({ title: "授权未完成，请重试", icon: "none" });
+      return;
+    }
     const res = await request("/api/team/join", "POST", {
       user_id: uid,
-      invite_code: inviteCodeInput.value.trim().toUpperCase(),
+      invite_code: cleanCode,
       display_name: finalNick || undefined,
       avatar_url: joinRunnerAvatar.value || undefined,
     });
@@ -11008,12 +11053,6 @@ onPullDownRefresh(async () => {
 
 async function handleInviteFromWeChat(options: any) {
   if (!options) return;
-  if (options.inviter_uid) {
-    setPendingInviterUid(options.inviter_uid);
-    if (!getStoredUser()) {
-      user.value = await wechatLogin();
-    }
-  }
   const action = options.action;
   const clubId = options.club_id;
   const orgId = options.org_id;
@@ -11022,13 +11061,29 @@ async function handleInviteFromWeChat(options: any) {
     String(options.require_code || "").trim() === "1" ||
     String(options.require_code || "").trim().toLowerCase() === "true";
   invitedByUid.value = String(options.inviter_uid || "").trim();
+  setPendingInviteContext({
+    inviter_uid: invitedByUid.value || undefined,
+    invite_club_id: clubId || undefined,
+    invite_code: code || undefined,
+    invite_org_id: orgId || undefined,
+    require_code: requireCode,
+  });
   const invParam = invitedByUid.value ? `&inviter_uid=${encodeURIComponent(invitedByUid.value)}` : "";
   const rcParam = requireCode ? "&require_code=1" : "";
 
   // 0. Mentorship Invite (微信卡片师徒一键结对)
   if (action === "bind_mentor" && options.mentor_uid) {
-    const u = user.value || getStoredUser() || (await wechatLogin());
-    const uid = u?.id || "";
+    const u = user.value || getStoredUser() || (await silentCheckExistingWechatUser());
+    if (!u?.id) {
+      uni.showModal({
+        title: "需团长/教练邀请",
+        content: "当前已暂停自由跑者自主注册，请先通过跑团团长/教练的邀请加入跑团后，再接收师徒结对邀请。",
+        confirmText: "知道了",
+        showCancel: false,
+      });
+      return;
+    }
+    const uid = u.id;
     const invUid = String(options.mentor_uid || "").trim();
     const invName = decodeURIComponent(String(options.mentor_name || "跑友"));
     const invRole = String(options.mentor_role || "mentor");
@@ -11057,18 +11112,19 @@ async function handleInviteFromWeChat(options: any) {
     return;
   }
 
-  // 1. Club Invite (跑团受邀入团：点击微信邀请卡或扫码后，若具备免码直入资格则直接入团并进入跑团)
+  // 1. Club Invite (跑团受邀入团：支持未登录新用户公开预览邀请卡，选择微信昵称后一步注册并入团)
   //    注意：教练罗盘跳转报告时会带 ?action=report&club_id=，不能被当成入团邀请
   if (action === "join_club" || (clubId && !orgId && !action)) {
     uni.showLoading({ title: "正在为您直连跑团...", mask: true });
     try {
-      const u = user.value || getStoredUser() || (await wechatLogin());
+      const u = user.value || getStoredUser() || (await silentCheckExistingWechatUser());
       if (u?.id) {
         user.value = u;
       }
       const uid = u?.id || "";
+      const uidParam = uid ? `&user_id=${encodeURIComponent(uid)}` : "";
       const res = await request(
-        `/api/team/${encodeURIComponent(clubId)}/invite-info?invite_code=${encodeURIComponent(code)}&user_id=${encodeURIComponent(uid)}${invParam}${rcParam}`
+        `/api/team/${encodeURIComponent(clubId)}/invite-info?invite_code=${encodeURIComponent(code)}${uidParam}${invParam}${rcParam}`
       );
       uni.hideLoading();
       if (res?.is_club_member) {
@@ -11076,22 +11132,26 @@ async function handleInviteFromWeChat(options: any) {
         setActiveClubId(clubId);
         await loadClubData(clubId);
       } else if (res?.club) {
-        const canDirectJoin = Boolean(res.one_click_join ?? res.is_code_valid);
+        const canRegisterNew = Boolean(res.can_register_new_user ?? true);
+        const canDirectJoin = Boolean(res.one_click_join ?? res.is_code_valid) && (Boolean(uid) || canRegisterNew);
         invitedClubInfo.value = res.club;
         invitedClubCode.value = code;
         invitedByName.value = res.inviter_name || "";
         invitedByAvatar.value = res.inviter_avatar || "";
         invitedByIsOwner.value = Boolean(res.inviter_is_owner);
+        invitedByIsCoach.value = Boolean(res.inviter_is_coach);
+        invitedCanRegisterNewUser.value = canRegisterNew;
         invitedClubOneClick.value = canDirectJoin;
         invitedCoverError.value = false;
         invitedClubRequireCode.value =
-          !canDirectJoin &&
-          (requireCode || Boolean(res.require_code) || res.club?.join_mode === "invite");
+          (!uid && !canRegisterNew) ||
+          (!canDirectJoin &&
+            (requireCode || Boolean(res.require_code) || res.club?.join_mode === "invite"));
         invitedClubIsOrgMember.value = Boolean(res.is_org_member && res.org_status !== "expired");
         invitedClubDeadlineDays.value = res.profile_deadline_days || 14;
 
-        // 已设置过真实昵称的跑友点击有效邀请卡直接秒进跑团；
-        // 新跑友（默认代号“跑者_xxxx”）弹出置顶微信昵称卡，选完昵称点「确认加入」一次生效，避免团内出现“跑者_xxxx”
+        // 老用户且已有真实昵称点击有效邀请卡直接秒进跑团；
+        // 新跑友或需输邀请码时弹出邀请卡，填好微信昵称与邀请码后一步完成注册并入团
         if (canDirectJoin && uid && !needsWechatNickname.value) {
           try {
             const joinRes = await request("/api/team/join-club", "POST", {
@@ -11136,14 +11196,16 @@ async function handleInviteFromWeChat(options: any) {
     return;
   }
 
-  // 2. Organization Invite (高校戈友大群受邀入会：免邀请码、资料可稍后补填)
+  // 2. Organization Invite (高校戈友大群受邀入会)
   if (action === "join_org" || (orgId && action !== "join_club")) {
     uni.showLoading({ title: "正在读取大群邀请...", mask: true });
     try {
-      const u = user.value || getStoredUser() || (await wechatLogin());
+      const u = user.value || getStoredUser() || (await silentCheckExistingWechatUser());
+      if (u?.id) user.value = u;
       const uid = u?.id || "";
+      const uidParam = uid ? `&user_id=${encodeURIComponent(uid)}` : "";
       const res = await request(
-        `/api/org/${encodeURIComponent(orgId)}/invite-info?invite_code=${encodeURIComponent(code)}&user_id=${encodeURIComponent(uid)}${invParam}`
+        `/api/org/${encodeURIComponent(orgId)}/invite-info?invite_code=${encodeURIComponent(code)}${uidParam}${invParam}`
       );
       uni.hideLoading();
       if (res?.is_member && res?.member_status !== "expired") {
@@ -11166,11 +11228,12 @@ async function handleInviteFromWeChat(options: any) {
   if (code) {
     uni.showLoading({ title: "正在加载跑团邀请...", mask: true });
     try {
-      const u = user.value || getStoredUser() || (await wechatLogin());
+      const u = user.value || getStoredUser() || (await silentCheckExistingWechatUser());
       if (u?.id) user.value = u;
       const uid = u?.id || "";
+      const uidParam = uid ? `&user_id=${encodeURIComponent(uid)}` : "";
       const res = await request(
-        `/api/team/invite-by-code?invite_code=${encodeURIComponent(code)}&user_id=${encodeURIComponent(uid)}${invParam}`
+        `/api/team/invite-by-code?invite_code=${encodeURIComponent(code)}${uidParam}${invParam}`
       );
       uni.hideLoading();
       if (res?.is_club_member && res?.club?.id) {
@@ -11186,6 +11249,8 @@ async function handleInviteFromWeChat(options: any) {
         invitedByName.value = res.inviter_name || "";
         invitedByAvatar.value = res.inviter_avatar || "";
         invitedByIsOwner.value = Boolean(res.inviter_is_owner);
+        invitedByIsCoach.value = Boolean(res.inviter_is_coach);
+        invitedCanRegisterNewUser.value = Boolean(res.can_register_new_user ?? true);
         invitedClubOneClick.value = canDirectJoin;
         invitedClubRequireCode.value = false;
         invitedClubIsOrgMember.value = Boolean(res.is_org_member && res.org_status !== "expired");

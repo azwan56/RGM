@@ -259,7 +259,7 @@ import { initShareMenu, getUnifiedShareAppMessage, getUnifiedShareTimeline } fro
 import {
   getStoredUser,
   setPendingInviterUid,
-  wechatLogin,
+  silentCheckExistingWechatUser,
   scanWebQrLogin,
   confirmWebQrLogin,
   type UserProfile,
@@ -285,7 +285,11 @@ onLoad(async (options?: any) => {
     try {
       let u = getStoredUser();
       if (!u) {
-        u = await wechatLogin();
+        u = await silentCheckExistingWechatUser();
+      }
+      if (!u?.id) {
+        webLoginError.value = "当前已暂停自由跑者自主注册，请先通过跑团团长或教练的邀请卡加入跑团后再扫码登录网页端。";
+        return;
       }
       webLoginUser.value = u;
       await scanWebQrLogin(rawScene, u?.display_name, u?.avatar_url);
@@ -301,7 +305,7 @@ onLoad(async (options?: any) => {
   if (options?.inviter_uid) {
     setPendingInviterUid(options.inviter_uid);
     if (!getStoredUser()) {
-      await wechatLogin();
+      await silentCheckExistingWechatUser();
     }
   }
 });
@@ -313,8 +317,12 @@ async function handleConfirmWebQrLogin() {
   try {
     let u = webLoginUser.value || getStoredUser();
     if (!u) {
-      u = await wechatLogin();
+      u = await silentCheckExistingWechatUser();
       webLoginUser.value = u;
+    }
+    if (!u?.id) {
+      webLoginError.value = "当前已暂停自由跑者自主注册，请先通过跑团团长或教练邀请入团或绑定已有手表账号。";
+      return;
     }
     await confirmWebQrLogin(webLoginScene.value, u?.display_name, u?.avatar_url);
     webLoginConfirmed.value = true;
@@ -343,7 +351,7 @@ onShareTimeline(() => {
 async function goToHome() {
   trackClick("share_cta_home", "邀请落地页点击进入首页");
   if (!getStoredUser()) {
-    await wechatLogin();
+    await silentCheckExistingWechatUser();
   }
   uni.switchTab({
     url: "/pages/index/index",

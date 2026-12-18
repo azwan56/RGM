@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { onLaunch, onShow, onHide } from "@dcloudio/uni-app";
-import { checkAndAutoLogin, setPendingInviterUid, wechatLogin } from "./utils/api";
+import {
+  checkAndAutoLogin,
+  setPendingInviteContext,
+  silentCheckExistingWechatUser,
+} from "./utils/api";
 import { installPrivacyListener } from "./utils/privacy";
 import { initTheme, currentTheme, applySystemTheme } from "./utils/theme";
 import { onTelemetryAppLaunch, onTelemetryAppShow, onTelemetryAppHide } from "./utils/telemetry";
@@ -61,6 +65,40 @@ function routeWebQrSceneIfNeeded(options?: any) {
   } catch (_) {}
 }
 
+function captureLaunchInviteContext(options?: any) {
+  const q = options?.query || {};
+  const partial: any = {};
+  if (q.inviter_uid) partial.inviter_uid = q.inviter_uid;
+  if (q.club_id) partial.invite_club_id = q.club_id;
+  if (q.invite_code) partial.invite_code = q.invite_code;
+  if (q.org_id) partial.invite_org_id = q.org_id;
+  if (q.event_id) partial.invite_event_id = q.event_id;
+  if (q.token) partial.targeted_invite_token = q.token;
+  if (q.require_code === "1" || q.require_code === "true") partial.require_code = true;
+  if (q.scene) {
+    try {
+      const rawScene = decodeURIComponent(String(q.scene));
+      rawScene.split("&").forEach((pair) => {
+        const idx = pair.indexOf("=");
+        if (idx <= 0) return;
+        const k = pair.slice(0, idx).trim();
+        const v = pair.slice(idx + 1).trim();
+        if (!v) return;
+        if (k === "c" || k === "code" || k === "invite_code") partial.invite_code = v;
+        else if (k === "inv" || k === "u" || k === "inviter_uid") partial.inviter_uid = v;
+        else if (k === "rc") {
+          partial.invite_club_id = v;
+          partial.require_code = true;
+        } else if (k === "e" || k === "event_id") partial.invite_event_id = v;
+        else if (k === "club_id") partial.invite_club_id = v;
+      });
+    } catch (_) {}
+  }
+  if (Object.keys(partial).length > 0) {
+    setPendingInviteContext(partial);
+  }
+}
+
 onLaunch((options?: any) => {
   console.log("RGM MiniApp Launched", options);
   onTelemetryAppLaunch(options);
@@ -69,13 +107,9 @@ onLaunch((options?: any) => {
   // 微信隐私保护指引：全局只注册一次，按当前页面分发到 <PrivacyPopup>
   installPrivacyListener();
   routeWebQrSceneIfNeeded(options);
-  const inviterUid = options?.query?.inviter_uid;
-  if (inviterUid) {
-    setPendingInviterUid(inviterUid);
-  }
-  const existingUser = checkAndAutoLogin();
-  if (!existingUser && inviterUid) {
-    wechatLogin();
+  captureLaunchInviteContext(options);
+  if (!checkAndAutoLogin()) {
+    silentCheckExistingWechatUser();
   }
 });
 
@@ -85,12 +119,9 @@ onShow((options?: any) => {
   applySystemTheme(currentTheme.value);
   checkMiniProgramUpdate();
   routeWebQrSceneIfNeeded(options);
-  const inviterUid = options?.query?.inviter_uid;
-  if (inviterUid) {
-    setPendingInviterUid(inviterUid);
-    if (!checkAndAutoLogin()) {
-      wechatLogin();
-    }
+  captureLaunchInviteContext(options);
+  if (!checkAndAutoLogin()) {
+    silentCheckExistingWechatUser();
   }
 });
 

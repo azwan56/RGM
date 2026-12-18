@@ -7,7 +7,8 @@ from utils.local_store import LocalStore
 client = TestClient(app)
 
 
-def test_self_service_club_creation_requires_three_watch_bound_referrals():
+def test_self_service_club_creation_requires_three_watch_bound_referrals(monkeypatch):
+    monkeypatch.setenv("RGM_PAUSE_SOLO_REGISTRATION", "0")
     ts = int(time.time() * 1000)
     inviter_uid = f"u_inviter_{ts}"
     LocalStore.upsert_profile(inviter_uid, {

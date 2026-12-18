@@ -768,7 +768,7 @@ import { onLoad, onShow } from "@dcloudio/uni-app";
 import {
   request,
   getStoredUser,
-  authenticateWechatUser,
+  silentCheckExistingWechatUser,
   bindHealthWatch,
   chooseAndImportTrackFile,
   chooseAndImportScreenshot,
@@ -1696,16 +1696,20 @@ async function loadUserData() {
   user.value = getStoredUser();
   if (!user.value || !user.value.id) {
     try {
-      const logged = await authenticateWechatUser();
-      if (logged && logged.id) {
-        user.value = logged;
+      const existing = await silentCheckExistingWechatUser();
+      if (existing && existing.id) {
+        user.value = existing;
       }
     } catch (e) {
-      console.warn("Silent login fallback in onboarding:", e);
+      console.warn("Silent existing user check in onboarding:", e);
     }
   }
   const uid = user.value?.id;
-  if (!uid) return;
+  if (!uid) {
+    uni.showToast({ title: "请先通过团长/教练邀请入团", icon: "none" });
+    setTimeout(() => goToHome(), 1000);
+    return;
+  }
 
   try {
     const [profileRes, clubsRes, st] = await Promise.all([

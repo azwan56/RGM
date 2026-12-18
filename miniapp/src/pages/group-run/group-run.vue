@@ -1088,6 +1088,7 @@ import {
   authenticateWechatUser,
   silentCheckExistingWechatUser,
   setPendingInviterUid,
+  setPendingInviteContext,
   setActiveClubId,
   formatBeijingTime,
 } from "../../utils/api";
@@ -1121,12 +1122,32 @@ function getViewerUid(): string {
   return "";
 }
 
-/** 报名/互动操作时确保获取真实微信用户身份：老用户自动关联既有资料，新用户一键开通账号 */
+/** 报名/互动操作时确保获取真实微信用户身份：老用户自动关联，新用户需具备团长/教练邀请或有效跑团邀请码 */
 async function resolveCurrentUid(): Promise<string> {
   const existingUid = getViewerUid();
   if (existingUid) return existingUid;
-  const authUser = await authenticateWechatUser();
-  return authUser.id;
+  const effClubId =
+    clubId.value && clubId.value !== "auto"
+      ? clubId.value
+      : event.value?.club_id || undefined;
+  try {
+    const authUser = await authenticateWechatUser({
+      inviteClubId: effClubId,
+      inviteEventId: eventId.value || event.value?.id || undefined,
+      inviterUid: inviterUid.value || undefined,
+    });
+    return authUser.id;
+  } catch (err: any) {
+    if (err?.statusCode === 403 || err?.code === "INVITE_ONLY_REGISTRATION") {
+      uni.showModal({
+        title: "需团长/教练邀请",
+        content: err?.detail || err?.message || "当前已暂停自由跑者自主注册，请通过跑团团长/教练邀请入团。",
+        confirmText: "知道了",
+        showCancel: false,
+      });
+    }
+    throw err;
+  }
 }
 
 const clubId = ref("");
@@ -2740,8 +2761,12 @@ onLoad((query: any) => {
       clubId.value = "auto";
     }
   }
-  if (inviterUid.value) {
-    setPendingInviterUid(inviterUid.value);
+  if (inviterUid.value || eventId.value || (clubId.value && clubId.value !== "auto")) {
+    setPendingInviteContext({
+      inviter_uid: inviterUid.value || undefined,
+      invite_club_id: clubId.value && clubId.value !== "auto" ? clubId.value : undefined,
+      invite_event_id: eventId.value || undefined,
+    });
   }
   if (query?.stage === "pre" || query?.stage === "post") stageFromQuery.value = query.stage;
 

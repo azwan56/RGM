@@ -11490,6 +11490,13 @@ export default function TeamView({ coachWorkbenchMode = false }: { coachWorkbenc
               </button>
             </div>
 
+            {clubInviteShareData?.solo_registration_paused &&
+              clubInviteShareData?.can_invite_new_users === false && (
+                <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200 leading-relaxed">
+                  当前仅限跑团团长/教练邀请新跑者注册入团；您的分享链接仅支持已注册跑友加入本团。
+                </div>
+              )}
+
             <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-stretch">
               {/* Left: Live Visual Invite Poster Card (Synthesizes Club Main Info, Stats & Photos) */}
               <div className="md:col-span-6 bg-gradient-to-b from-[#18181c] via-[#121215] to-[#18181c] border border-white/15 rounded-2xl p-5 flex flex-col justify-between space-y-4 shadow-xl relative overflow-hidden">

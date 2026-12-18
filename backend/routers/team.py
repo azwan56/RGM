@@ -9,7 +9,7 @@ import time
 import hashlib
 import threading
 from datetime import datetime, date
-from config import settings
+from config import settings, is_solo_registration_paused
 from db import supabase_admin
 from utils.local_store import LocalStore
 from utils.security import is_safe_external_url, safe_fetch_external_bytes, validate_uploaded_image_bytes, is_strict_auth_mode
@@ -946,10 +946,27 @@ def get_club_invite_info(
         inviter_avatar = (inv_p.get("avatar_url") or "").strip()
 
     inviter_is_owner = LocalStore.is_club_owner(club_id, inviter_uid) if inviter_uid else False
+    inviter_is_coach = (
+        (not inviter_is_owner)
+        and bool(inviter_uid and LocalStore.is_club_coach(club_id, inviter_uid))
+    )
+    inviter_is_org_admin = bool(inviter_uid and org_id and LocalStore.is_org_organizer(org_id, inviter_uid))
+    inviter_is_leader = bool(
+        inviter_is_owner
+        or inviter_is_coach
+        or inviter_is_org_admin
+        or (inviter_uid and LocalStore.is_super_admin(inviter_uid))
+    )
     inviter_role = (
         "owner"
         if inviter_is_owner
-        else ("coach" if (inviter_uid and LocalStore.is_club_coach(club_id, inviter_uid)) else ("member" if inviter_uid else ""))
+        else ("coach" if inviter_is_coach else ("member" if inviter_uid else ""))
+    )
+    solo_paused = is_solo_registration_paused()
+    can_register_new_user = (
+        (not solo_paused)
+        or ((not is_require_code) and inviter_is_leader)
+        or (bool(clean_code) and clean_code == club_code)
     )
 
     eff_require_code = bool(
@@ -984,6 +1001,8 @@ def get_club_invite_info(
         "inviter_name": inviter_name,
         "inviter_avatar": inviter_avatar,
         "inviter_is_owner": inviter_is_owner,
+        "inviter_is_coach": inviter_is_coach,
+        "inviter_is_leader": inviter_is_leader,
         "inviter_role": inviter_role,
         "is_club_member": is_club_member,
         "is_org_member": is_org_member,
@@ -991,6 +1010,8 @@ def get_club_invite_info(
         "is_code_valid": is_code_valid,
         "one_click_join": is_code_valid,
         "require_code": eff_require_code,
+        "can_register_new_user": can_register_new_user,
+        "solo_registration_paused": solo_paused,
         "profile_deadline_days": LocalStore.ORG_PROFILE_DEADLINE_DAYS if org_id else None,
         "qrcode_url": qr_info["qrcode_url"],
         "qrcode_base64": qr_info["qrcode_base64"],
@@ -1026,12 +1047,24 @@ def get_club_share_info(
         if org:
             org_name = org.get("name")
 
-    # Internal code for wxacode binary QR fallback & API compatibility (not displayed in invitation copy/links)
-    invite_code = (
-        club.get("invite_code", "")
-        if (is_member or is_owner or is_org_admin or club.get("join_mode") == "free")
-        else ""
+    is_leader = bool(
+        is_owner
+        or is_coach
+        or is_org_admin
+        or (user_id and LocalStore.is_super_admin(user_id))
     )
+    solo_paused = is_solo_registration_paused()
+    can_invite_new_users = (not solo_paused) or is_leader
+
+    # Internal code for wxacode binary QR fallback & API compatibility (never leak code via regular member when paused)
+    if solo_paused and not is_leader:
+        invite_code = ""
+    else:
+        invite_code = (
+            club.get("invite_code", "")
+            if (is_member or is_owner or is_coach or is_org_admin or club.get("join_mode") == "free")
+            else ""
+        )
 
     eff_qr_mode = "require_code" if (qr_mode or "").strip().lower() == "require_code" else "direct"
 
@@ -1084,6 +1117,8 @@ def get_club_share_info(
 
     if is_owner:
         inviter_prefix = f"团长【{inviter_name}】" if inviter_name else "跑团团长"
+    elif is_coach:
+        inviter_prefix = f"教练【{inviter_name}】" if inviter_name else "跑团教练"
     else:
         inviter_prefix = f"【{inviter_name}】" if inviter_name else "跑友"
     org_line = f"\n🏛️ 所属大群：{org_name}" if org_name else ""
@@ -1113,7 +1148,16 @@ def get_club_share_info(
         "inviter_avatar": inviter_avatar,
         "inviter_avatar_base64": inviter_avatar_base64,
         "inviter_is_owner": is_owner,
+        "inviter_is_coach": is_coach,
+        "inviter_is_leader": is_leader,
         "inviter_role": inviter_role,
+        "can_invite_new_users": can_invite_new_users,
+        "solo_registration_paused": solo_paused,
+        "invite_restriction_notice": (
+            ""
+            if can_invite_new_users
+            else "当前仅限跑团团长/教练邀请新跑者注册入团；普通队员分享仅支持已注册跑友入团"
+        ),
         "qr_mode": eff_qr_mode,
         "qrcode_url": active_qr_info["qrcode_url"],
         "qrcode_base64": active_qr_info["qrcode_base64"],

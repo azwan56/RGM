@@ -188,10 +188,10 @@ export default function WeChatQrLoginPanel({ onSuccess }: WeChatQrLoginPanelProp
         )}
       </div>
 
-      <div className="flex items-start gap-2 p-2.5 bg-white/[0.03] rounded-xl border border-white/5 text-[11px] text-zinc-400 leading-relaxed">
-        <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+      <div className="flex items-start gap-2 p-2.5 bg-[var(--rgm-card-2)] rounded-xl border border-[var(--rgm-border)] text-[11px] text-[var(--rgm-text-2)] leading-relaxed">
+        <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
         <span>
-          扫码后在「万跑团」小程序内点击「确认授权」或「立即进入小程序」，即可自动登录网页端并同步跑团、课表与跑步记录。
+          已有账号扫码后在「万跑团」小程序点击「确认授权」即可登录网页端；当前已暂停自由跑者自主注册，新跑友需先通过跑团团长或教练邀请入团。
         </span>
       </div>
     </div>

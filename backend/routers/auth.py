@@ -1,11 +1,12 @@
 from fastapi import APIRouter, HTTPException, BackgroundTasks, Request, Header
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from typing import Optional, Dict, Any, Tuple
 import os
 import hashlib
 import hmac
 import logging
-from config import settings
+from config import settings, is_solo_registration_paused
 from db import supabase_admin
 from utils.encryption import encrypt_string, decrypt_string
 from utils.garmin_adapter import GarminAdapter, HAS_GARMINCONNECT, remove_cached_garmin_tokens
@@ -26,6 +27,11 @@ class WeChatMiniAppLoginRequest(BaseModel):
     avatar_url: Optional[str] = None
     inviter_uid: Optional[str] = None
     check_only: Optional[bool] = False
+    invite_club_id: Optional[str] = None
+    invite_code: Optional[str] = None
+    invite_org_id: Optional[str] = None
+    invite_event_id: Optional[str] = None
+    targeted_invite_token: Optional[str] = None
 
 class WeChatAppLoginRequest(BaseModel):
     code: Optional[str] = None
@@ -53,6 +59,7 @@ class EmailSignUpRequest(BaseModel):
     email: str
     password: str
     display_name: Optional[str] = None
+    invite_code: Optional[str] = None
 
 class EmailLoginRequest(BaseModel):
     email: str
@@ -259,6 +266,22 @@ def _verify_watch_bind_caller(http_req: Optional[Request], target_uid: Optional[
 
 # ── Endpoints ─────────────────────────────────────────────────────────────────
 
+@router.get("/registration-policy")
+def get_registration_policy():
+    """Returns current public registration policy for MiniProgram and Web login UI."""
+    paused = is_solo_registration_paused()
+    return {
+        "solo_registration_paused": paused,
+        "invite_only": paused,
+        "policy_title": "当前仅限跑团团长 / 教练受邀入团" if paused else "开放注册中",
+        "policy_message": (
+            "已暂停自由跑者自主注册，请通过跑团团长或教练的邀请卡/邀请码进入万跑团并加入跑团。"
+            if paused
+            else ""
+        ),
+    }
+
+
 @router.post("/email/signup")
 def email_signup(request: EmailSignUpRequest, http_req: Request = None):
     """
@@ -284,6 +307,13 @@ def email_signup(request: EmailSignUpRequest, http_req: Request = None):
     if len(request.password) < 6:
         raise HTTPException(status_code=400, detail="密码长度不能少于 6 位")
 
+    clean_invite_code = (request.invite_code or "").strip().upper()
+    invite_check = None
+    if clean_invite_code:
+        invite_check = LocalStore.validate_leader_invite_for_registration(invite_code=clean_invite_code)
+        if not invite_check.get("allowed"):
+            raise HTTPException(status_code=400, detail=invite_check.get("detail") or "无效的跑团邀请码")
+
     uid = "u_" + hashlib.md5(email.encode("utf-8")).hexdigest()[:12]
     display_name = (request.display_name or email.split("@")[0]).strip()
 
@@ -305,6 +335,24 @@ def email_signup(request: EmailSignUpRequest, http_req: Request = None):
         "garmin_connected": 0,
         "created_at": datetime.utcnow().isoformat() + "Z",
     })
+
+    joined_club_id = None
+    joined_club_name = ""
+    if invite_check and invite_check.get("club_id"):
+        try:
+            jres = LocalStore.join_club_by_id(
+                user_id=uid,
+                club_id=invite_check["club_id"],
+                privacy_consent=True,
+                invite_code=clean_invite_code,
+                inviter_uid=invite_check.get("inviter_uid"),
+                via_invite=True,
+            )
+            if jres:
+                joined_club_id = invite_check["club_id"]
+                joined_club_name = invite_check.get("club_name") or jres.get("name") or ""
+        except Exception as e:
+            logger.warning(f"[email_signup] Auto-join club failed for {uid}: {e}")
 
     if supabase_admin:
         try:
@@ -336,6 +384,8 @@ def email_signup(request: EmailSignUpRequest, http_req: Request = None):
             "garmin_connected": False,
             "is_coach_or_owner": LocalStore.is_user_coach_or_owner(uid),
             "is_admin": LocalStore.is_super_admin(uid),
+            "joined_club_id": joined_club_id,
+            "joined_club_name": joined_club_name,
         },
         "message": "注册成功"
     }
@@ -543,6 +593,9 @@ def wechat_miniapp_login(request: WeChatMiniAppLoginRequest):
         profile_data = LocalStore.get_profile_by_openid(openid)
     is_new_user = False
     referral_recorded = False
+    solo_paused = is_solo_registration_paused()
+    joined_club_id = None
+    joined_club_name = ""
     if profile_data:
         user_id = profile_data["id"]
         update_dict = {}
@@ -595,7 +648,38 @@ def wechat_miniapp_login(request: WeChatMiniAppLoginRequest):
                 "is_new_user": True,
                 "uid": None,
                 "token": None,
+                "solo_registration_paused": solo_paused,
             }
+
+        has_invite_context = any([
+            request.inviter_uid,
+            request.invite_club_id,
+            request.invite_code,
+            request.invite_org_id,
+            request.invite_event_id,
+            request.targeted_invite_token,
+        ])
+        invite_check = None
+        if solo_paused or has_invite_context:
+            invite_check = LocalStore.validate_leader_invite_for_registration(
+                inviter_uid=request.inviter_uid,
+                invite_club_id=request.invite_club_id,
+                invite_code=request.invite_code,
+                invite_org_id=request.invite_org_id,
+                invite_event_id=request.invite_event_id,
+                targeted_invite_token=request.targeted_invite_token,
+            )
+        if solo_paused and (not invite_check or not invite_check.get("allowed")):
+            return JSONResponse(
+                status_code=403,
+                content={
+                    "code": "INVITE_ONLY_REGISTRATION",
+                    "detail": (invite_check or {}).get("detail")
+                    or "当前已暂停自由跑者自主注册，请通过跑团团长或教练邀请进入万跑团并加入跑团。",
+                    "solo_registration_paused": True,
+                },
+            )
+
         # 2. Create brand new unique user
         is_new_user = True
         user_id = f"u_wx_{hashlib.md5(openid.encode('utf-8')).hexdigest()[:10]}"
@@ -608,11 +692,41 @@ def wechat_miniapp_login(request: WeChatMiniAppLoginRequest):
             "avatar_url": request.avatar_url or "",
             "phone": phone_number,
             "garmin_connected": 0,
+            "is_solo_runner": 0,
             "created_at": datetime.utcnow().isoformat() + "Z"
         }
         LocalStore.upsert_profile(user_id, profile_data)
-        if request.inviter_uid:
-            referral_recorded = LocalStore.record_referral(request.inviter_uid, user_id)
+
+        effective_inviter = (invite_check or {}).get("inviter_uid") or request.inviter_uid
+        if effective_inviter:
+            referral_recorded = LocalStore.record_referral(effective_inviter, user_id)
+
+        target_cid = (invite_check or {}).get("club_id") if (invite_check and invite_check.get("allowed")) else None
+        if target_cid:
+            try:
+                jres = LocalStore.join_club_by_id(
+                    user_id=user_id,
+                    club_id=target_cid,
+                    privacy_consent=True,
+                    invite_code=(invite_check or {}).get("invite_code") or request.invite_code or None,
+                    inviter_uid=effective_inviter or None,
+                    via_invite=True,
+                )
+                if jres:
+                    joined_club_id = target_cid
+                    joined_club_name = (invite_check or {}).get("club_name") or jres.get("name") or ""
+            except Exception as join_err:
+                logger.warning(f"[wechat_miniapp_login] Auto-join club {target_cid} failed for {user_id}: {join_err}")
+                if solo_paused:
+                    LocalStore.delete_profile(user_id)
+                    return JSONResponse(
+                        status_code=403,
+                        content={
+                            "code": "INVITE_ONLY_REGISTRATION",
+                            "detail": f"无法加入受邀跑团：{join_err}",
+                            "solo_registration_paused": True,
+                        },
+                    )
 
     LocalStore.bind_user_identity(user_id, "wechat_openid", openid)
     if unionid:
@@ -651,7 +765,10 @@ def wechat_miniapp_login(request: WeChatMiniAppLoginRequest):
         "is_admin": LocalStore.is_super_admin(user_id),
         "is_new_user": is_new_user,
         "found_existing": not is_new_user,
-        "referral_recorded": referral_recorded
+        "referral_recorded": referral_recorded,
+        "joined_club_id": joined_club_id,
+        "joined_club_name": joined_club_name,
+        "solo_registration_paused": solo_paused,
     }
 
 
@@ -1258,6 +1375,16 @@ def wechat_confirm_login(request: WeChatConfirmLoginRequest):
         raise HTTPException(
             status_code=403,
             detail="安全保护：该跑者档案已存在，不可无凭证选定登录。请通过微信授权、邮箱密码或运动手表账号验证登录。",
+        )
+
+    if is_solo_registration_paused():
+        return JSONResponse(
+            status_code=403,
+            content={
+                "code": "INVITE_ONLY_REGISTRATION",
+                "detail": "当前已暂停自由跑者自主注册，请通过跑团团长或教练邀请进入万跑团。",
+                "solo_registration_paused": True,
+            },
         )
 
     profile = {
@@ -2274,6 +2401,15 @@ def confirm_wechat_web_qr_login(
             if prof_wx:
                 caller_uid = prof_wx["id"]
             else:
+                if is_solo_registration_paused():
+                    return JSONResponse(
+                        status_code=403,
+                        content={
+                            "code": "INVITE_ONLY_REGISTRATION",
+                            "detail": "当前已暂停自由跑者自主注册，请先通过跑团团长或教练的邀请卡加入跑团后再扫码登录网页端。",
+                            "solo_registration_paused": True,
+                        },
+                    )
                 caller_uid = f"u_wx_{hashlib.md5(openid.encode('utf-8')).hexdigest()[:10]}"
                 LocalStore.upsert_profile(caller_uid, {
                     "id": caller_uid,

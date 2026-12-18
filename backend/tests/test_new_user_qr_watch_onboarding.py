@@ -81,25 +81,40 @@ def test_new_user_club_qr_garmin_mfa_region_fallback_and_merge(sim_env):
     assert "u=" in fallback_scene
     assert len(fallback_scene) <= 32
 
-    # 2. Brand-new user scans QR -> silent WeChat login -> placeholder nickname
+    # 2. Brand-new user scans QR -> preview card via /api/team/invite-by-code, then registers with invite context
+    inv_res = client.get(
+        f"/api/team/invite-by-code?invite_code=sh2026&inviter_uid={owner_uid}"
+    )
+    assert inv_res.status_code == 200
+    inv_json = inv_res.json()
+    assert inv_json["club"]["id"] == club_id
+    assert inv_json["one_click_join"] is True
+    assert inv_json["can_register_new_user"] is True
+
     with patch("routers.auth.wechat_client.code_to_session", return_value={"openid": f"oid_garmin_{ts}"}):
-        login_res = client.post("/api/auth/wechat/miniapp-login", json={"code": f"wx_g_{ts}"})
+        login_res = client.post(
+            "/api/auth/wechat/miniapp-login",
+            json={
+                "code": f"wx_g_{ts}",
+                "invite_club_id": club_id,
+                "invite_code": "SH2026",
+                "inviter_uid": owner_uid,
+            },
+        )
     assert login_res.status_code == 200
     u_data = login_res.json()
     wx_uid = u_data["uid"]
     wx_token = u_data["token"]
     assert u_data["is_new_user"] is True
     assert u_data["display_name"].startswith("跑者_")
+    assert u_data["joined_club_id"] == club_id
 
-    # 3. Scanning fallback scene resolves rich invite card via /api/team/invite-by-code
-    inv_res = client.get(
+    # 3. Verify invite card status after auto-join
+    inv_res_after = client.get(
         f"/api/team/invite-by-code?invite_code=sh2026&user_id={wx_uid}&inviter_uid={owner_uid}"
     )
-    assert inv_res.status_code == 200
-    inv_json = inv_res.json()
-    assert inv_json["club"]["id"] == club_id
-    assert inv_json["one_click_join"] is True
-    assert inv_json["is_club_member"] is False
+    assert inv_res_after.status_code == 200
+    assert inv_res_after.json()["is_club_member"] is True
 
     # 4. User picks WeChat nickname & joins club via invite card
     join_res = client.post(
@@ -238,14 +253,23 @@ def test_new_user_group_run_qr_coros_phone_2fa_resend(sim_env):
     assert evt_res.status_code == 200
     event_id = evt_res.json()["event_id"]
 
-    # 1. Brand-new user scans group run poster -> WeChat login
+    # 1. Brand-new user scans group run poster -> WeChat login with leader/event invite
     with patch("routers.auth.wechat_client.code_to_session", return_value={"openid": f"oid_coros_{ts}"}):
-        login_res = client.post("/api/auth/wechat/miniapp-login", json={"code": f"wx_c_{ts}"})
+        login_res = client.post(
+            "/api/auth/wechat/miniapp-login",
+            json={
+                "code": f"wx_c_{ts}",
+                "invite_club_id": club_id,
+                "invite_event_id": event_id,
+                "inviter_uid": owner_uid,
+            },
+        )
     assert login_res.status_code == 200
     uid = login_res.json()["uid"]
     token = login_res.json()["token"]
+    assert login_res.json()["joined_club_id"] == club_id
 
-    # 2. One-tap join event + auto-join club with real nickname
+    # 2. One-tap join event (already auto-joined club during invited login)
     join_evt = client.post(
         f"/api/team/{club_id}/events/{event_id}/join",
         json={
@@ -259,7 +283,7 @@ def test_new_user_group_run_qr_coros_phone_2fa_resend(sim_env):
         },
     )
     assert join_evt.status_code == 200
-    assert join_evt.json()["auto_joined_club"] is True
+    assert join_evt.json()["is_club_member"] is True
 
     # 3. Bind COROS with messy "+86 138-0013-8000" -> 2FA required -> resend -> submit code
     resend_calls = []
@@ -360,9 +384,17 @@ def test_new_user_share_card_qr_apple_watch_bind_and_track_import(sim_env):
     )
     club_id = club["id"]
 
-    # 1. Brand-new user scans Personal Share Card -> home dashboard loads with default 0 goals
+    # 1. Brand-new user enters via club owner invite / invite code -> home dashboard loads with default 0 goals
     with patch("routers.auth.wechat_client.code_to_session", return_value={"openid": f"oid_aw_{ts}"}):
-        login_res = client.post("/api/auth/wechat/miniapp-login", json={"code": f"wx_a_{ts}"})
+        login_res = client.post(
+            "/api/auth/wechat/miniapp-login",
+            json={
+                "code": f"wx_a_{ts}",
+                "invite_club_id": club_id,
+                "invite_code": "AW8888",
+                "inviter_uid": owner_uid,
+            },
+        )
     assert login_res.status_code == 200
     uid = login_res.json()["uid"]
     token = login_res.json()["token"]
